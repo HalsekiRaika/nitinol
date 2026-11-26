@@ -88,7 +88,7 @@ pub(crate) async fn run<P: Process, D: Driver<P>>(cfg: LifecycleConfig<P, D>) ->
     let stash_driver = StashDriver::<P>::new(stash_capacity);
     let stash_handle = stash_driver.handle();
     let mut finalizer = Finalizer::default();
-    finalizer.register(Box::new(stash_driver.clone()));
+    finalizer.register(Box::new(stash_driver.queue()));
     let core = Combine::new(
         stash_driver,
         Combine::new(

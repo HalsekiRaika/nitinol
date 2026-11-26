@@ -12,6 +12,9 @@
 //!    `AskError::ReplyDropped`.
 //! 5. `ctx.stash` / `ctx.unstash_all` are always operational (Core trio —
 //!    cannot be opted out, even when a user driver is installed).
+//! 6. When a process ends, an `ask` that `unstash_all` has moved to the ready
+//!    queue but the driver has not replayed yet is dropped as well, so a child
+//!    blocked on it observes `AskError::ReplyDropped` and the parent can stop.
 //!
 //! ## Determinism
 //!
@@ -25,13 +28,13 @@
 
 use std::convert::Infallible;
 use std::future::Future;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nitinol_runtime::error::{AskError, HandlerError, StashError};
-use nitinol_runtime::process::{Driver, Process, ProcessContext, Receive};
-use nitinol_runtime::{ProcessSystem, Props, StashCapacity};
+use nitinol_runtime::process::{Driver, Process, ProcessContext, ProcessProxy, Receive};
+use nitinol_runtime::{IdleTimeout, ProcessSystem, Props, StashCapacity};
 
 // Ordering fixture (behaviors 1, 2, 5)
 //
@@ -410,4 +413,185 @@ async fn stash_is_always_operational_even_with_a_user_driver() {
         vec![1, 2],
         "stash/unstash must function end-to-end even when a user driver is installed"
     );
+}
+
+// Finalize fixture (behavior 6)
+//
+// The parent stashes its child's `ask`, then a later handler moves it to the
+// ready queue with `unstash_all` and panics before the driver can replay it.
+// The ask now sits in the ready queue, which the `ProcessContext` keeps alive
+// after the driver tree is dropped. The child is blocked on that ask inside
+// its own handler, so it cannot take the parent's `Stop` until the ask
+// returns: the parent can only finish tearing down if finalize empties the
+// ready queue as well as the stash.
+
+/// How long any one wait in the finalize fixture may take before the test fails.
+const FINALIZE_LIMIT: Duration = Duration::from_secs(5);
+
+const FINALIZE_FIXTURE_LOCK: &str =
+    "a fixture lock guards only a read or a write, so no holder panics";
+
+type AskOutcome = Arc<Mutex<Option<Result<(), AskError<Infallible>>>>>;
+
+#[derive(Clone, Default)]
+struct ReadyAsk {
+    parked: Arc<AtomicBool>,
+    outcome: AskOutcome,
+    child: Arc<Mutex<Option<ProcessProxy<ReadyChild>>>>,
+}
+
+struct ReadyParent {
+    fixture: ReadyAsk,
+}
+
+/// Stashes the in-flight `ask`, so the parent holds its reply channel.
+struct Park;
+
+/// Moves every stashed message to the ready queue, then panics.
+struct UnstashThenPanic;
+
+impl Process for ReadyParent {
+    async fn on_start(&mut self, ctx: &mut ProcessContext<Self>) {
+        let parent = ctx.self_proxy().clone();
+        let outcome = self.fixture.outcome.clone();
+        let child = ctx
+            .spawn_child(
+                Props::new(move || ReadyChild {
+                    parent: parent.clone(),
+                    outcome: outcome.clone(),
+                })
+                .with_idle_timeout(IdleTimeout::Persistent),
+            )
+            .await;
+        *self.fixture.child.lock().expect(FINALIZE_FIXTURE_LOCK) = Some(child);
+    }
+}
+
+impl Receive<Park> for ReadyParent {
+    type Response = ();
+    type Error = Infallible;
+    async fn recv(&mut self, msg: Park, ctx: &mut ProcessContext<Self>) -> Result<(), Infallible> {
+        ctx.stash(msg)
+            .await
+            .expect("the stash has room for one message");
+        self.fixture.parked.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+impl Receive<UnstashThenPanic> for ReadyParent {
+    type Response = ();
+    type Error = Infallible;
+    async fn recv(
+        &mut self,
+        _: UnstashThenPanic,
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), Infallible> {
+        ctx.unstash_all().await;
+        panic!("the fixture handler panics on purpose, after unstashing");
+    }
+}
+
+struct ReadyChild {
+    parent: ProcessProxy<ReadyParent>,
+    outcome: AskOutcome,
+}
+
+/// Makes the child ask its parent `Park`, from inside its own handler.
+struct AskParent;
+
+impl Process for ReadyChild {}
+
+impl Receive<AskParent> for ReadyChild {
+    type Response = ();
+    type Error = Infallible;
+    async fn recv(
+        &mut self,
+        _: AskParent,
+        _ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), Infallible> {
+        let outcome = self.parent.ask(Park).await;
+        *self.outcome.lock().expect(FINALIZE_FIXTURE_LOCK) = Some(outcome);
+        Ok(())
+    }
+}
+
+async fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + FINALIZE_LIMIT;
+    while !ready() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Given a parent that has stashed the `ask` its child is blocked on,
+/// when a later handler of the parent calls `unstash_all` and then panics,
+/// then the ask, left in the ready queue, ends as `AskError::ReplyDropped`,
+/// and the parent finishes its teardown and leaves the registry.
+#[tokio::test]
+async fn a_panic_after_unstash_all_drops_the_ready_ask_its_child_is_waiting_on() {
+    // Given: a parent and its child
+    let system = ProcessSystem::new().await;
+    let fixture = ReadyAsk::default();
+    let parent = {
+        let fixture = fixture.clone();
+        system
+            .spawn(
+                Props::new(move || ReadyParent {
+                    fixture: fixture.clone(),
+                })
+                .with_idle_timeout(IdleTimeout::Persistent),
+            )
+            .await
+    };
+    let slot = fixture.child.clone();
+    wait_until("the parent to spawn its child", || {
+        slot.lock().expect(FINALIZE_FIXTURE_LOCK).is_some()
+    })
+    .await;
+    let child = fixture
+        .child
+        .lock()
+        .expect(FINALIZE_FIXTURE_LOCK)
+        .clone()
+        .expect("the child proxy was just seen");
+
+    // And: the child's ask has been stashed by the parent
+    child
+        .tell(AskParent)
+        .await
+        .expect("a running child accepts a tell");
+    let parked = fixture.parked.clone();
+    wait_until("the parent to stash its child's ask", move || {
+        parked.load(Ordering::SeqCst)
+    })
+    .await;
+
+    // When: the parent moves the ask to the ready queue and panics
+    parent
+        .tell(UnstashThenPanic)
+        .await
+        .expect("a running process accepts a tell");
+
+    // Then: the child's ask is dropped instead of waiting on the ready queue
+    let outcome = fixture.outcome.clone();
+    wait_until("the child's ask to the parent to return", move || {
+        outcome.lock().expect(FINALIZE_FIXTURE_LOCK).is_some()
+    })
+    .await;
+    let outcome = fixture.outcome.lock().expect(FINALIZE_FIXTURE_LOCK).take();
+    assert!(
+        matches!(outcome, Some(Err(AskError::ReplyDropped))),
+        "the child's ask left in the ready queue must end as ReplyDropped, got {outcome:?}"
+    );
+
+    // And: the parent, no longer waiting on its child, leaves the registry
+    let deadline = Instant::now() + FINALIZE_LIMIT;
+    while system.lookup(parent.pid()).await.is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the parent to leave the registry"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
