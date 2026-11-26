@@ -18,7 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - (`nitinol-runtime`): a process whose handler or hook panics no longer stays
   behind as a zombie. Its watchers receive `Terminated { why: Poisoned }`, its
   children are stopped, it leaves the registry and its state reads `Stopped`;
-  `on_stop` is not called and the process is not restarted.
+  `on_stop` is not called and the process is not restarted. When a process
+  stops for any reason, including a normal `Stop`, an `ask` it still holds in
+  its stash is answered `ReplyDropped`, so a child blocked on such an ask no
+  longer keeps its parent from stopping.
 
 ## [0.9.0] - 2026-11-25
 

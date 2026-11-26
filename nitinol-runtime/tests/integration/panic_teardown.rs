@@ -17,6 +17,9 @@
 //! and, for `on_start` that panics, the watcher notification, `Stopped`, the
 //! registry and the closed mailbox. A panic inside `on_stop` itself ends the
 //! process as `Poisoned` without calling `on_stop` a second time.
+//!
+//! The stashed ask is released by the same teardown on a normal `Stop` too, so
+//! a child blocked on it does not keep its parent from stopping.
 
 use super::common;
 
@@ -845,4 +848,57 @@ async fn a_handler_panic_drops_the_stashed_ask_its_child_is_waiting_on() {
         &child_received,
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_stop_drops_the_stashed_ask_its_child_is_waiting_on() {
+    // Given: a parent and a child, each watched
+    let system = ProcessSystem::new().await;
+    let fixture = ChildAsk::default();
+    let (parent, child, parent_received, child_received) =
+        spawn_watched_parent_and_child(&system, &fixture, ChildRequest::Park).await;
+
+    // And: the child's ask has been stashed by the parent
+    fixture.go.notify_one();
+    let asking = fixture.asking.clone();
+    wait_until("the child to be asking its parent", move || {
+        asking.load(Ordering::SeqCst)
+    })
+    .await;
+    parent
+        .ask(Ping)
+        .await
+        .expect("the parent answers a ping queued behind the stashed ask");
+
+    // When: the parent is stopped normally
+    parent
+        .stop()
+        .await
+        .expect("a running process accepts a stop");
+
+    // Then: the parent ends stopped, not poisoned
+    wait_for_terminated(&parent_received).await;
+    let terminated = received_termination(&parent_received).await;
+    assert_eq!(terminated.who, parent.pid());
+    assert_eq!(terminated.why, TerminatedReason::Stopped);
+
+    // And: the child's stashed ask is dropped, and the child is stopped with it
+    wait_for_terminated(&child_received).await;
+    let terminated = received_termination(&child_received).await;
+    assert_eq!(terminated.who, child);
+    assert_eq!(terminated.why, TerminatedReason::Stopped);
+
+    let outcome = fixture.outcome.lock().expect(FIXTURE_LOCK).take();
+    assert!(
+        matches!(outcome, Some(Err(AskError::ReplyDropped))),
+        "the child's stashed ask must end as ReplyDropped, got {outcome:?}"
+    );
+    assert!(
+        fixture.child_stopped.load(Ordering::SeqCst),
+        "the child is stopped through its on_stop"
+    );
+
+    // And: both have left the registry
+    wait_until_unregistered(&system, parent.pid()).await;
+    wait_until_unregistered(&system, child).await;
 }

@@ -268,14 +268,11 @@ impl<P: Process> ProcessContext<P> {
         )
     }
 
-    /// Drops every reply channel this context still holds for a caller: the
-    /// one of the in-flight `ask` and those of stashed `ask`s, so each caller
-    /// observes `ReplyDropped` instead of waiting on a process that has died.
-    pub(crate) fn drop_held_replies(&mut self) {
+    /// Drops the reply of an in-flight `ask` that a handler panic left behind
+    /// here, so its caller observes `ReplyDropped` instead of waiting on a
+    /// process that is ending.
+    pub(crate) fn finalize(&mut self) {
         self.pending_reply = None;
-        if let Some(stash) = &self.stash_handle {
-            stash.discard_all();
-        }
     }
 
     pub(crate) fn set_pending_reply(&mut self, reply: Box<dyn Any + Send + Sync>) {

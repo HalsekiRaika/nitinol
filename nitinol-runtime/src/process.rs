@@ -23,6 +23,7 @@
 mod context;
 mod dead_letter;
 mod driver;
+mod finalize;
 mod lifecycle;
 mod message;
 mod pid_set;

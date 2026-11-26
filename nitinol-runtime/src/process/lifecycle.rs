@@ -15,6 +15,7 @@ use crate::process::driver::{
     Combine, Driver, FusedDriver, MessageDriver, PipeDriver, PipePanic, ProcessWaker, StashDriver,
     StashHandle,
 };
+use crate::process::finalize::Finalizer;
 use crate::process::pid_set::PidSet;
 use crate::process::props::{MailboxCapacity, PipeCapacity, StashCapacity, SupervisionStrategy};
 use crate::process::registry::ProcessRegistry;
@@ -86,6 +87,8 @@ pub(crate) async fn run<P: Process, D: Driver<P>>(cfg: LifecycleConfig<P, D>) ->
 
     let stash_driver = StashDriver::<P>::new(stash_capacity);
     let stash_handle = stash_driver.handle();
+    let mut finalizer = Finalizer::default();
+    finalizer.register(Box::new(stash_driver.clone()));
     let core = Combine::new(
         stash_driver,
         Combine::new(
@@ -102,6 +105,7 @@ pub(crate) async fn run<P: Process, D: Driver<P>>(cfg: LifecycleConfig<P, D>) ->
         pid,
         driver: driver_tree,
         stash_handle,
+        finalizer,
         sys_tx,
         sys_rx,
         timeout,
@@ -156,6 +160,7 @@ struct LifecycleLoopArgs<P: Process, D: Driver<P>> {
     pid: Pid,
     driver: D,
     stash_handle: StashHandle<P>,
+    finalizer: Finalizer,
     sys_tx: mpsc::Sender<SystemSignal>,
     sys_rx: mpsc::Receiver<SystemSignal>,
     timeout: Option<Duration>,
@@ -177,6 +182,7 @@ async fn lifecycle_loop<P: Process, D: Driver<P>>(args: LifecycleLoopArgs<P, D>)
         pid,
         driver,
         stash_handle,
+        mut finalizer,
         sys_tx,
         mut sys_rx,
         timeout,
@@ -353,13 +359,15 @@ async fn lifecycle_loop<P: Process, D: Driver<P>>(args: LifecycleLoopArgs<P, D>)
             // As with `poison()`, `on_stop` is not called, and the strategy's
             // restart does not apply.
             lifecycle_state.store(ProcessState::Stopping);
-            // The unwind dropped the driver, but `ctx` outlives it and still
-            // holds reply channels. A child blocked on one of them cannot take
-            // the `Stop` sent below, so release them before waiting on it.
-            ctx.drop_held_replies();
             TerminatedReason::Poisoned
         }
     };
+
+    // Dropping the driver did not release what `ctx` and the stash still hold
+    // for a caller. A child blocked on one of those replies cannot take the
+    // `Stop` sent below, so they are released first, however the process ended.
+    finalizer.finalize().await;
+    ctx.finalize();
 
     stop_children_and_wait(&mut ctx, &mut sys_rx, &mut watchers).await;
 
@@ -534,9 +542,14 @@ async fn stop_children_for_restart<P: Process>(
 mod tests {
     use super::*;
     use std::future::Future;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
+    use async_trait::async_trait;
+
     use crate::error::HandlerError;
+    use crate::process::finalize::Finalize;
     use crate::process::props::SupervisionStrategy;
     use crate::process::supervision::SupervisionConfig;
     use crate::process::task::UserTask;
@@ -567,31 +580,19 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn lifecycle_loop_disarms_idle_timer_when_driver_opts_out() {
-        let registry = ProcessRegistry::new();
+    /// Arguments for a loop over `driver` under a fresh pid, with the sender
+    /// of its system channel.
+    fn loop_args<D: Driver<NoOpProcess>>(
+        registry: ProcessRegistry,
+        driver: D,
+        timeout: Option<Duration>,
+        finalizer: Finalizer,
+    ) -> (
+        LifecycleLoopArgs<NoOpProcess, D>,
+        mpsc::Sender<SystemSignal>,
+    ) {
         let pid = Pid::next();
         let (sys_tx, sys_rx) = mpsc::channel::<SystemSignal>(32);
-
-        let watcher_pid = Pid::next();
-        let (watcher_user_tx, _watcher_user_rx) = mpsc::channel::<UserTask<NoOpProcess>>(32);
-        let (watcher_sys_tx, mut watcher_sys_rx) = mpsc::channel::<SystemSignal>(32);
-        let watcher_proxy = ProcessProxy::<NoOpProcess> {
-            pid: watcher_pid,
-            user_tx: watcher_user_tx,
-            sys_tx: watcher_sys_tx,
-            dead_letter: None,
-            registry: registry.clone(),
-            state: SharedProcessState::new(),
-        };
-        registry
-            .register(watcher_pid, watcher_proxy.into(), None)
-            .await;
-
-        sys_tx
-            .send(SystemSignal::Watch { watcher_pid })
-            .await
-            .expect("system channel must accept Watch before the loop starts");
 
         let supervision = SupervisionConfig {
             producer: Box::new(|| NoOpProcess),
@@ -618,11 +619,12 @@ mod tests {
             process_name: None,
             registry,
             pid,
-            driver: PendingNeverIdleDriver,
+            driver,
             stash_handle,
+            finalizer,
             sys_tx: sys_tx.clone(),
             sys_rx,
-            timeout: Some(Duration::from_millis(50)),
+            timeout,
             dead_letter: None,
             supervision,
             self_proxy,
@@ -632,6 +634,40 @@ mod tests {
             default_stash_capacity: StashCapacity::Inherit,
             default_pipe_capacity: PipeCapacity::Inherit,
         };
+        (args, sys_tx)
+    }
+
+    #[tokio::test]
+    async fn lifecycle_loop_disarms_idle_timer_when_driver_opts_out() {
+        let registry = ProcessRegistry::new();
+
+        let watcher_pid = Pid::next();
+        let (watcher_user_tx, _watcher_user_rx) = mpsc::channel::<UserTask<NoOpProcess>>(32);
+        let (watcher_sys_tx, mut watcher_sys_rx) = mpsc::channel::<SystemSignal>(32);
+        let watcher_proxy = ProcessProxy::<NoOpProcess> {
+            pid: watcher_pid,
+            user_tx: watcher_user_tx,
+            sys_tx: watcher_sys_tx,
+            dead_letter: None,
+            registry: registry.clone(),
+            state: SharedProcessState::new(),
+        };
+        registry
+            .register(watcher_pid, watcher_proxy.into(), None)
+            .await;
+
+        let (args, sys_tx) = loop_args(
+            registry,
+            PendingNeverIdleDriver,
+            Some(Duration::from_millis(50)),
+            Finalizer::default(),
+        );
+        let pid = args.pid;
+
+        sys_tx
+            .send(SystemSignal::Watch { watcher_pid })
+            .await
+            .expect("system channel must accept Watch before the loop starts");
 
         let loop_handle = tokio::spawn(lifecycle_loop(args));
 
@@ -667,6 +703,100 @@ mod tests {
             }
             other => panic!("expected SystemSignal::Terminated, got {other:?}"),
         }
+    }
+
+    /// Waits forever for an event, and lets the idle timer run.
+    struct PendingDriver;
+
+    impl Driver<NoOpProcess> for PendingDriver {
+        type Event = ();
+
+        fn next(&mut self) -> impl Future<Output = Option<Self::Event>> + Send {
+            std::future::pending()
+        }
+
+        async fn apply(
+            &mut self,
+            _state: &mut NoOpProcess,
+            _ctx: &mut ProcessContext<NoOpProcess>,
+            _ev: (),
+        ) -> Result<(), HandlerError> {
+            Ok(())
+        }
+    }
+
+    /// Delivers an event at once, and panics while applying it.
+    struct PanickingDriver;
+
+    impl Driver<NoOpProcess> for PanickingDriver {
+        type Event = ();
+
+        async fn next(&mut self) -> Option<()> {
+            Some(())
+        }
+
+        async fn apply(
+            &mut self,
+            _state: &mut NoOpProcess,
+            _ctx: &mut ProcessContext<NoOpProcess>,
+            _ev: (),
+        ) -> Result<(), HandlerError> {
+            panic!("the handler panics");
+        }
+    }
+
+    struct FlagOnFinalize(Arc<AtomicBool>);
+
+    #[async_trait]
+    impl Finalize for FlagOnFinalize {
+        async fn finalize(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Runs a loop over `driver` to its end, after sending it `signal` if one
+    /// is given, and reports whether the loop finalized what was registered.
+    async fn loop_finalized<D: Driver<NoOpProcess>>(
+        driver: D,
+        timeout: Option<Duration>,
+        signal: Option<SystemSignal>,
+    ) -> bool {
+        let finalized = Arc::new(AtomicBool::new(false));
+        let mut finalizer = Finalizer::default();
+        finalizer.register(Box::new(FlagOnFinalize(finalized.clone())));
+        let (args, sys_tx) = loop_args(ProcessRegistry::new(), driver, timeout, finalizer);
+
+        if let Some(signal) = signal {
+            sys_tx
+                .send(signal)
+                .await
+                .expect("system channel must accept a signal before the loop starts");
+        }
+        tokio::spawn(lifecycle_loop(args))
+            .await
+            .expect("lifecycle_loop task panicked");
+
+        finalized.load(Ordering::SeqCst)
+    }
+
+    #[tokio::test]
+    async fn lifecycle_loop_finalizes_on_stop() {
+        assert!(loop_finalized(PendingDriver, None, Some(SystemSignal::Stop)).await);
+    }
+
+    #[tokio::test]
+    async fn lifecycle_loop_finalizes_on_poison() {
+        assert!(loop_finalized(PendingDriver, None, Some(SystemSignal::Poison)).await);
+    }
+
+    #[tokio::test]
+    async fn lifecycle_loop_finalizes_on_idle_timeout() {
+        assert!(loop_finalized(PendingDriver, Some(Duration::from_millis(10)), None).await);
+    }
+
+    #[tokio::test]
+    async fn lifecycle_loop_finalizes_after_a_handler_panic() {
+        assert!(loop_finalized(PanickingDriver, None, None).await);
     }
 
     // Regression: watch / unwatch must take &self, not &mut self.

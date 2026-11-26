@@ -1,10 +1,13 @@
 use std::collections::VecDeque;
 use std::future::Future;
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use async_trait::async_trait;
 
 use crate::error::HandlerError;
 use crate::process::driver::Driver;
+use crate::process::finalize::Finalize;
 use crate::process::task::UserTask;
 use crate::process::{Process, ProcessContext};
 
@@ -64,6 +67,31 @@ impl<P: Process> Driver<P> for StashDriver<P> {
     }
 }
 
+/// A clone shares the same queues, so the lifecycle can keep one to finalize
+/// after the driver tree holding the other has been dropped.
+impl<P: Process> Clone for StashDriver<P> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
+/// Empties both queues, so the caller of every `ask` still in them observes
+/// `ReplyDropped`.
+#[async_trait]
+impl<P: Process> Finalize for StashDriver<P> {
+    async fn finalize(&mut self) {
+        // Finalize runs outside the lifecycle's panic guard, so a lock poisoned
+        // by an earlier panic must not end the task here. Clearing under the
+        // lock is sound: dropping a task drops its reply sender and never takes
+        // this lock again.
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.stashed.clear();
+        inner.ready.clear();
+    }
+}
+
 pub(crate) struct StashHandle<P: Process> {
     inner: Arc<Mutex<StashInner<P>>>,
 }
@@ -102,26 +130,6 @@ impl<P: Process> StashHandle<P> {
                 .expect("count is bounded by stashed.len()");
             inner.ready.push_back(task);
         }
-    }
-
-    /// Drops every stashed and every ready task. An `ask` among them is
-    /// answered `ReplyDropped`.
-    ///
-    /// The tasks are dropped after the lock is released, so a task's own drop
-    /// can never run under it.
-    pub(crate) fn discard_all(&self) {
-        let (stashed, ready) = {
-            let mut inner = self
-                .inner
-                .lock()
-                .expect("stash lock was poisoned by a panicking holder");
-            (
-                std::mem::take(&mut inner.stashed),
-                std::mem::take(&mut inner.ready),
-            )
-        };
-        drop(stashed);
-        drop(ready);
     }
 
     pub(crate) fn unstash_all(&self) {
