@@ -104,6 +104,26 @@ impl<P: Process> StashHandle<P> {
         }
     }
 
+    /// Drops every stashed and every ready task. An `ask` among them is
+    /// answered `ReplyDropped`.
+    ///
+    /// The tasks are dropped after the lock is released, so a task's own drop
+    /// can never run under it.
+    pub(crate) fn discard_all(&self) {
+        let (stashed, ready) = {
+            let mut inner = self
+                .inner
+                .lock()
+                .expect("stash lock was poisoned by a panicking holder");
+            (
+                std::mem::take(&mut inner.stashed),
+                std::mem::take(&mut inner.ready),
+            )
+        };
+        drop(stashed);
+        drop(ready);
+    }
+
     pub(crate) fn unstash_all(&self) {
         let mut inner = self
             .inner

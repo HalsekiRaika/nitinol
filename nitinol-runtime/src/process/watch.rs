@@ -73,7 +73,8 @@ pub enum TerminatedReason {
     NotFound,
     /// The process stopped because it was idle for longer than its configured timeout.
     Timeout,
-    /// The process was force-terminated without cleanup (via `Poison` directive).
+    /// The process ended without cleanup, through
+    /// [`poison()`](crate::process::ProcessProxy::poison) or a panic in its task.
     Poisoned,
 }
 

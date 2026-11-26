@@ -25,10 +25,14 @@ mod lifecycle;
 mod lookup;
 #[path = "integration/messaging.rs"]
 mod messaging;
+#[path = "integration/panic_teardown.rs"]
+mod panic_teardown;
 #[path = "integration/pipe_bounded.rs"]
 mod pipe_bounded;
 #[path = "integration/pipe_to_self.rs"]
 mod pipe_to_self;
+#[path = "integration/process_span.rs"]
+mod process_span;
 #[path = "integration/process_state.rs"]
 mod process_state;
 #[path = "integration/process_waker.rs"]

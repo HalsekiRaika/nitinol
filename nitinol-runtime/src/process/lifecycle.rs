@@ -1,15 +1,19 @@
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
+use std::panic::AssertUnwindSafe;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use futures_util::future::Either;
+use futures_util::FutureExt;
 use tokio::sync::mpsc;
+use tracing::Instrument;
 
 use crate::ident::{Pid, ProcessName};
 use crate::process::dead_letter::DeadLetterProxy;
 use crate::process::driver::{
-    Combine, Driver, FusedDriver, MessageDriver, PipeDriver, ProcessWaker, StashDriver, StashHandle,
+    Combine, Driver, FusedDriver, MessageDriver, PipeDriver, PipePanic, ProcessWaker, StashDriver,
+    StashHandle,
 };
 use crate::process::pid_set::PidSet;
 use crate::process::props::{MailboxCapacity, PipeCapacity, StashCapacity, SupervisionStrategy};
@@ -109,7 +113,8 @@ pub(crate) async fn run<P: Process, D: Driver<P>>(cfg: LifecycleConfig<P, D>) ->
         default_mailbox_capacity,
         default_stash_capacity,
         default_pipe_capacity,
-    });
+    })
+    .instrument(process_span(pid, process_name.as_ref()));
 
     #[cfg(tokio_unstable)]
     let task_name = match &process_name {
@@ -129,6 +134,16 @@ pub(crate) async fn run<P: Process, D: Driver<P>>(cfg: LifecycleConfig<P, D>) ->
     }
 
     proxy
+}
+
+/// The span a process's whole task runs in. `name` is declared empty and
+/// recorded only for a named process, so an unnamed one carries no `name`.
+fn process_span(pid: Pid, name: Option<&ProcessName>) -> tracing::Span {
+    let span = tracing::info_span!("process", pid = %pid, name = tracing::field::Empty);
+    if let Some(name) = name {
+        span.record("name", tracing::field::display(name));
+    }
+    span
 }
 
 /// Per-loop arguments. Same collapsing rationale as `LifecycleConfig` but
@@ -175,7 +190,6 @@ async fn lifecycle_loop<P: Process, D: Driver<P>>(args: LifecycleLoopArgs<P, D>)
         default_pipe_capacity,
     } = args;
 
-    let mut state = process;
     let mut driver = driver;
     let mut watchers: HashSet<Pid> = HashSet::new();
     let mut restart_tracker = RestartTracker::new();
@@ -205,119 +219,147 @@ async fn lifecycle_loop<P: Process, D: Driver<P>>(args: LifecycleLoopArgs<P, D>)
         explicit_watches: Mutex::new(HashSet::new()),
     };
 
-    // A driver that opts out (e.g., tick / poll sources) has no meaningful
-    // "idle" notion, so the idle-timeout timer must stay disarmed even when
-    // the caller configured `IdleTimeout::After(_)`.
-    let timeout = if driver.supports_idle_timeout() {
-        timeout
-    } else {
-        None
-    };
+    // Everything that runs user code (hooks, handlers, the user driver) is
+    // polled under this one `catch_unwind`, and a panic there is the death of
+    // the process. The teardown after it is runtime code only and runs either
+    // way, on the same `ctx` and `watchers` the guarded future only borrows.
+    // The guarded future owns `state` and `driver`, so the unwind drops them
+    // and the mailbox is closed before the state reads `Stopping`.
+    let guarded = async {
+        let mut state = process;
+        let mut driver = driver;
 
-    let timeout_fn = move || match timeout {
-        Some(dur) => Either::Left(tokio::time::sleep(dur)),
-        None => Either::Right(std::future::pending::<()>()),
-    };
+        // A driver that opts out (e.g., tick / poll sources) has no meaningful
+        // "idle" notion, so the idle-timeout timer must stay disarmed even when
+        // the caller configured `IdleTimeout::After(_)`.
+        let timeout = if driver.supports_idle_timeout() {
+            timeout
+        } else {
+            None
+        };
 
-    tokio::pin! {
-        let timeout = timeout_fn();
-    }
+        let timeout_fn = move || match timeout {
+            Some(dur) => Either::Left(tokio::time::sleep(dur)),
+            None => Either::Right(std::future::pending::<()>()),
+        };
 
-    state.on_start(&mut ctx).await;
-    lifecycle_state.store(ProcessState::Running);
+        tokio::pin! {
+            let timeout = timeout_fn();
+        }
 
-    // Set when `on_stop` is called at the start of a restart sequence so the
-    // post-loop cleanup knows not to call it again for the same state.
-    let mut on_stop_called_in_restart = false;
+        state.on_start(&mut ctx).await;
+        lifecycle_state.store(ProcessState::Running);
 
-    let reason: TerminatedReason = loop {
-        tokio::select! {
-            biased;
-            Some(sys_sig) = sys_rx.recv() => {
-                match sys_sig {
-                    SystemSignal::Stop => break TerminatedReason::Stopped,
-                    SystemSignal::Poison => break TerminatedReason::Poisoned,
-                    SystemSignal::Watch { watcher_pid } => {
-                        watchers.insert(watcher_pid);
-                    }
-                    SystemSignal::Unwatch { watcher_pid } => {
-                        watchers.remove(&watcher_pid);
-                    }
-                    SystemSignal::Terminated { who, why } => {
-                        if ctx.children.contains(&who) {
-                            ctx.children.remove(&who);
-                            let was_explicit =
+        // Set when `on_stop` is called at the start of a restart sequence so the
+        // post-loop cleanup knows not to call it again for the same state.
+        let mut on_stop_called_in_restart = false;
+
+        let reason: TerminatedReason = loop {
+            tokio::select! {
+                biased;
+                Some(sys_sig) = sys_rx.recv() => {
+                    match sys_sig {
+                        SystemSignal::Stop => break TerminatedReason::Stopped,
+                        SystemSignal::Poison => break TerminatedReason::Poisoned,
+                        SystemSignal::Watch { watcher_pid } => {
+                            watchers.insert(watcher_pid);
+                        }
+                        SystemSignal::Unwatch { watcher_pid } => {
+                            watchers.remove(&watcher_pid);
+                        }
+                        SystemSignal::Terminated { who, why } => {
+                            if ctx.children.contains(&who) {
+                                ctx.children.remove(&who);
+                                let was_explicit =
+                                    ctx.untrack_explicit_watch(&who);
+                                if was_explicit {
+                                    state.on_terminated(Terminated { who, why }, &mut ctx).await;
+                                }
+                            } else {
                                 ctx.untrack_explicit_watch(&who);
-                            if was_explicit {
                                 state.on_terminated(Terminated { who, why }, &mut ctx).await;
                             }
-                        } else {
-                            ctx.untrack_explicit_watch(&who);
-                            state.on_terminated(Terminated { who, why }, &mut ctx).await;
                         }
                     }
                 }
-            }
-            event = driver.next() => {
-                match event {
-                    Some(ev) => {
-                        let result = driver.apply(&mut state, &mut ctx, ev).await;
-                        timeout.set(timeout_fn());
-                        if result.is_ok() {
-                            continue;
-                        }
-                        match &supervision.strategy {
-                            SupervisionStrategy::Resume => continue,
-                            SupervisionStrategy::Stop => break TerminatedReason::Stopped,
-                            SupervisionStrategy::Restart(config) => {
-                                if restart_tracker.should_restart(config.max_retries(), config.within()) {
-                                    state.on_stop(&mut ctx).await;
-                                    on_stop_called_in_restart = true;
-                                    let deferred = stop_children_for_restart(
-                                        &mut ctx,
-                                        &mut sys_rx,
-                                        &mut watchers,
-                                    )
-                                    .await;
-                                    if let Some(abort_reason) = deferred.abort {
-                                        // Stop/Poison arrived during the child-drain wait.
-                                        // on_stop was already called above; the post-loop
-                                        // must not call it again.
-                                        break abort_reason;
+                event = driver.next() => {
+                    match event {
+                        Some(ev) => {
+                            let result = driver.apply(&mut state, &mut ctx, ev).await;
+                            timeout.set(timeout_fn());
+                            if result.is_ok() {
+                                continue;
+                            }
+                            match &supervision.strategy {
+                                SupervisionStrategy::Resume => continue,
+                                SupervisionStrategy::Stop => break TerminatedReason::Stopped,
+                                SupervisionStrategy::Restart(config) => {
+                                    if restart_tracker.should_restart(config.max_retries(), config.within()) {
+                                        state.on_stop(&mut ctx).await;
+                                        on_stop_called_in_restart = true;
+                                        let deferred = stop_children_for_restart(
+                                            &mut ctx,
+                                            &mut sys_rx,
+                                            &mut watchers,
+                                        )
+                                        .await;
+                                        if let Some(abort_reason) = deferred.abort {
+                                            // Stop/Poison arrived during the child-drain wait.
+                                            // on_stop was already called above; the post-loop
+                                            // must not call it again.
+                                            break abort_reason;
+                                        }
+                                        state = (supervision.producer)();
+                                        on_stop_called_in_restart = false;
+                                        state.on_start(&mut ctx).await;
+                                        for (who, why) in deferred.pending_terminated {
+                                            state.on_terminated(Terminated { who, why }, &mut ctx).await;
+                                        }
+                                    } else {
+                                        break TerminatedReason::Stopped;
                                     }
-                                    state = (supervision.producer)();
-                                    on_stop_called_in_restart = false;
-                                    state.on_start(&mut ctx).await;
-                                    for (who, why) in deferred.pending_terminated {
-                                        state.on_terminated(Terminated { who, why }, &mut ctx).await;
-                                    }
-                                } else {
-                                    break TerminatedReason::Stopped;
                                 }
                             }
-                        }
-                    },
-                    None => break TerminatedReason::Stopped,
+                        },
+                        None => break TerminatedReason::Stopped,
+                    }
+                }
+                _ = &mut timeout => {
+                    break TerminatedReason::Timeout;
                 }
             }
-            _ = &mut timeout => {
-                break TerminatedReason::Timeout;
-            }
+        };
+
+        // A child may be blocked inside its own handler on an `ask` that waits in
+        // this mailbox, and that child cannot take the `Stop` sent below until
+        // the ask returns. Dropping the driver tree closes the mailbox and drops
+        // every queued task, so such an ask returns `ReplyDropped` and the wait
+        // for the children can end. The mailbox is closed before the state reads
+        // `Stopping`, so a sender that sees `Stopping` is always refused.
+        drop(driver);
+        lifecycle_state.store(ProcessState::Stopping);
+
+        if reason != TerminatedReason::Poisoned && !on_stop_called_in_restart {
+            state.on_stop(&mut ctx).await;
+        }
+
+        reason
+    };
+    let outcome = AssertUnwindSafe(guarded).catch_unwind().await;
+    let reason = match outcome {
+        Ok(reason) => reason,
+        Err(payload) => {
+            tracing::error!(panic = %PipePanic::new(payload), "process panicked");
+            // As with `poison()`, `on_stop` is not called, and the strategy's
+            // restart does not apply.
+            lifecycle_state.store(ProcessState::Stopping);
+            // The unwind dropped the driver, but `ctx` outlives it and still
+            // holds reply channels. A child blocked on one of them cannot take
+            // the `Stop` sent below, so release them before waiting on it.
+            ctx.drop_held_replies();
+            TerminatedReason::Poisoned
         }
     };
-
-    // A child may be blocked inside its own handler on an `ask` that waits in
-    // this mailbox, and that child cannot take the `Stop` sent below until
-    // the ask returns. Dropping the driver tree closes the mailbox and drops
-    // every queued task, so such an ask returns `ReplyDropped` and the wait
-    // for the children can end. The mailbox is closed before the state reads
-    // `Stopping`, so a sender that sees `Stopping` is always refused.
-    drop(driver);
-    lifecycle_state.store(ProcessState::Stopping);
-
-    if reason != TerminatedReason::Poisoned && !on_stop_called_in_restart {
-        state.on_stop(&mut ctx).await;
-    }
 
     stop_children_and_wait(&mut ctx, &mut sys_rx, &mut watchers).await;
 

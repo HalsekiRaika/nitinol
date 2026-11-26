@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- (`nitinol-runtime`): each process runs inside a `process` tracing span
+  carrying its `pid` and, when it has one, its `name`, so the events its
+  handlers and hooks emit are tied to it.
+
+### Fixed
+
+- (`nitinol-runtime`): a process whose handler or hook panics no longer stays
+  behind as a zombie. Its watchers receive `Terminated { why: Poisoned }`, its
+  children are stopped, it leaves the registry and its state reads `Stopped`;
+  `on_stop` is not called and the process is not restarted.
+
 ## [0.9.0] - 2026-11-25
 
 ### Added

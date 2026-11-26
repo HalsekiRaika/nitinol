@@ -65,6 +65,18 @@ use std::future::Future;
 /// Each spawned process runs on its own Tokio task and handles its messages
 /// one at a time. The lifecycle hooks `on_start`, `on_stop` and
 /// `on_terminated` do nothing unless overridden.
+///
+/// A panic in a hook or a handler is the death of the process. Its watchers
+/// receive [`Terminated`] with [`TerminatedReason::Poisoned`], `on_stop` is
+/// not called, the processes it spawned as children are stopped, and no
+/// [`SupervisionStrategy`] restarts it.
+///
+/// Each process runs inside a `process` tracing span, with the field `pid` and,
+/// for a named process, `name`, so a tracing event emitted in a handler is tied
+/// to its process. The context of a panic (its location, its backtrace) is
+/// known only to the panic hook: a hook that records the panic as a tracing
+/// event, as `tracing-panic` does, emits that event inside the span too. The
+/// runtime does not set a panic hook.
 #[allow(unused_variables)]
 pub trait Process: 'static + Sync + Send {
     /// Called when the process starts and again after each restart, before it
