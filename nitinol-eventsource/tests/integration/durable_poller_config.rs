@@ -323,8 +323,7 @@ async fn poller_child_restart_does_not_accumulate_stale_watchers() {
     use std::sync::atomic::AtomicBool;
     use tokio::sync::Mutex as TokioMutex;
 
-    use nitinol_runtime::error::HandlerError;
-    use nitinol_runtime::{IdleTimeout, SupervisionStrategy, Terminated};
+    use nitinol_runtime::{Failure, IdleTimeout, SupervisionStrategy, Terminated};
 
     let system = ProcessSystem::new().await;
     let store = InMemoryEventStore::default();
@@ -333,7 +332,7 @@ async fn poller_child_restart_does_not_accumulate_stale_watchers() {
     let on_start_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let child_pids_after_start: Arc<TokioMutex<Vec<Pid>>> = Arc::new(TokioMutex::new(Vec::new()));
 
-    /// Request that the subscriber trigger a handler error to provoke a restart.
+    /// Request that the subscriber declare a failure to provoke a restart.
     struct TriggerRestart;
 
     struct RestartableSubscriber {
@@ -390,13 +389,17 @@ async fn poller_child_restart_does_not_accumulate_stale_watchers() {
 
     impl Receive<TriggerRestart> for RestartableSubscriber {
         type Response = ();
-        type Error = HandlerError;
+        type Error = std::convert::Infallible;
         async fn recv(
             &mut self,
             _msg: TriggerRestart,
-            _ctx: &mut ProcessContext<Self>,
-        ) -> Result<(), HandlerError> {
-            Err(HandlerError)
+            ctx: &mut ProcessContext<Self>,
+        ) -> Result<(), Self::Error> {
+            ctx.fail(Failure::Unavailable {
+                source: "restart requested by the test".into(),
+                retry_after: None,
+            });
+            Ok(())
         }
     }
 

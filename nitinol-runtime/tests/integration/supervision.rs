@@ -1,14 +1,10 @@
-use super::common;
-
 use std::future::Future;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nitinol_runtime::process::{Process, ProcessContext, Receive};
-use nitinol_runtime::{ProcessSystem, Props, SupervisionStrategy};
-
-use common::TestError;
+use nitinol_runtime::{Failure, ProcessSystem, Props, SupervisionStrategy};
 
 /// Process that counts on_start and on_stop calls, and fails on demand.
 struct SupervisedProcess {
@@ -28,14 +24,22 @@ impl Process for SupervisedProcess {
     }
 }
 
-/// Message whose handler always returns Err (triggers supervision).
+/// Message whose handler always declares a failure (triggers supervision).
 struct Fail;
 
 impl Receive<Fail> for SupervisedProcess {
     type Response = ();
-    type Error = TestError;
-    async fn recv(&mut self, _: Fail, _ctx: &mut ProcessContext<Self>) -> Result<(), TestError> {
-        Err(TestError("intentional failure".to_string()))
+    type Error = std::convert::Infallible;
+    async fn recv(
+        &mut self,
+        _: Fail,
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
+        ctx.fail(Failure::Unavailable {
+            source: "intentional failure".into(),
+            retry_after: None,
+        });
+        Ok(())
     }
 }
 
@@ -79,7 +83,7 @@ fn supervised_props(
     props.with_supervision_strategy(strategy)
 }
 
-/// Stop strategy: a handler failure causes the process to stop cleanly.
+/// Stop strategy: a declared failure causes the process to stop cleanly.
 /// on_stop is called exactly once; no restart occurs.
 #[tokio::test]
 async fn stop_strategy_failure_stops_process() {
@@ -132,7 +136,7 @@ async fn stop_strategy_failure_unregisters_process() {
     assert!(found.is_none(), "stopped process should be unregistered");
 }
 
-/// Restart strategy: a handler failure restarts the process (on_start called again).
+/// Restart strategy: a declared failure restarts the process (on_start called again).
 #[tokio::test]
 async fn restart_strategy_failure_restarts_process() {
     // Given: a process with the Restart supervision strategy
@@ -432,7 +436,7 @@ async fn restart_strategy_with_zero_within_returns_config_error() {
     );
 }
 
-/// Resume strategy: a handler failure is ignored and the process continues running.
+/// Resume strategy: a declared failure is ignored and the process continues running.
 /// Subsequent messages are handled normally without any restart.
 #[tokio::test]
 async fn resume_strategy_ignores_handler_error() {
@@ -456,11 +460,11 @@ async fn resume_strategy_ignores_handler_error() {
     let result = proxy.ask(Ping).await;
     assert!(
         result.is_ok(),
-        "process should still handle messages after a handler error under Resume"
+        "process should still handle messages after a declared failure under Resume"
     );
 }
 
-/// Resume strategy: handler failures do not trigger a restart.
+/// Resume strategy: declared failures do not trigger a restart.
 /// on_start is called exactly once regardless of how many failures occur.
 #[tokio::test]
 async fn resume_strategy_does_not_restart() {
@@ -488,11 +492,11 @@ async fn resume_strategy_does_not_restart() {
     assert_eq!(
         start_count.load(Ordering::SeqCst),
         1,
-        "Resume must not restart on handler error"
+        "Resume must not restart on declared failure"
     );
 }
 
-/// Resume strategy: on_stop is not called when a handler error occurs.
+/// Resume strategy: on_stop is not called when a failure is declared.
 /// on_stop is only called when the process is explicitly stopped.
 #[tokio::test]
 async fn resume_strategy_does_not_call_on_stop_on_error() {
@@ -518,7 +522,7 @@ async fn resume_strategy_does_not_call_on_stop_on_error() {
     assert_eq!(
         stop_count.load(Ordering::SeqCst),
         0,
-        "Resume must not call on_stop on handler error"
+        "Resume must not call on_stop on declared failure"
     );
 
     // When: the process is explicitly stopped
@@ -529,7 +533,7 @@ async fn resume_strategy_does_not_call_on_stop_on_error() {
     assert_eq!(stop_count.load(Ordering::SeqCst), 1);
 }
 
-/// Resume strategy: the process remains registered in the registry after a handler failure.
+/// Resume strategy: the process remains registered in the registry after a declared failure.
 #[tokio::test]
 async fn resume_strategy_keeps_process_in_registry() {
     // Given: a process with the Resume supervision strategy
@@ -555,7 +559,7 @@ async fn resume_strategy_keeps_process_in_registry() {
     let found = system.lookup(pid).await;
     assert!(
         found.is_some(),
-        "process with Resume strategy must remain in registry after handler error"
+        "process with Resume strategy must remain in registry after declared failure"
     );
 }
 

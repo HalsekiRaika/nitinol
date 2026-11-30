@@ -12,6 +12,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - (`nitinol-runtime`): each process runs inside a `process` tracing span
   carrying its `pid` and, when it has one, its `name`, so the events its
   handlers and hooks emit are tied to it.
+- (`nitinol-runtime`): `Failure` and `ProcessContext::fail`, the channel a
+  process declares its own failure on, from `on_start`, a handler,
+  `on_terminated`, `on_stop` or a driver's `apply`. `Failure::Unavailable`
+  (the state is sound but a dependency is missing, with an optional
+  `retry_after`) and `Failure::Corrupt` (the state cannot be trusted) carry a
+  `source` of the new `BoxError` type, which the runtime logs in the
+  process's span, as `WARN` and `ERROR` respectively. The last declaration in
+  one handler is the one taken. Under `Restart`, the rebuild waits the
+  failure's `retry_after`, and a `stop()` during the wait ends the process
+  without a rebuild; `Resume` does not resume a `Corrupt` failure.
+- (`nitinol-runtime`): `TerminatedReason::Failed { at, expected, exhausted }`
+  and `FailedAt`, which tell watchers that a process ended on a failure it
+  declared: where (`Start`, `Running` or `Stop`), whether it was
+  `Unavailable`, and whether its `Restart` strategy had used up its restarts.
+  A failure declared in `on_stop` does not apply the strategy; it turns a
+  `Stopped` or `Timeout` end into `Failed { at: Stop, .. }`.
+
+### Changed
+
+- **BREAKING** (`nitinol-runtime`): a handler's `Receive::Error` no longer
+  reaches the `SupervisionStrategy`. It is the reply to the caller of an `ask`
+  and nothing more, and the process goes on to its next message; declare a
+  `Failure` with `ctx.fail` to have the strategy applied.
+- **BREAKING** (`nitinol-runtime`): `Driver::apply` returns `()` instead of
+  `Result<(), HandlerError>`, and `error::HandlerError` is removed. A driver
+  declares a failure with `ctx.fail`.
+- **BREAKING** (`nitinol-runtime`): `TerminatedReason` has a new variant,
+  `Failed`, so an exhaustive `match` on it needs an arm for it. A process whose
+  `Restart` strategy has used up its restarts now ends as
+  `Failed { exhausted: true, .. }` rather than `Stopped`.
+- (`nitinol-eventsource`, `nitinol-saga`): a poller or partition driver that
+  catches a panic declares `Failure::Unavailable` for its supervisor to
+  restart it, as it did with `Err(HandlerError)` before. The projection
+  activator treats a projector that ended `Failed` as it treats one that
+  ended `Stopped`.
 
 ### Fixed
 

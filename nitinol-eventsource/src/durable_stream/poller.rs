@@ -11,11 +11,11 @@ use futures_util::future;
 use futures_util::{FutureExt, StreamExt};
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::LoadedEvent;
-use nitinol_runtime::error::{AskError, HandlerError};
+use nitinol_runtime::error::AskError;
 use nitinol_runtime::process::{
     Driver, Process, ProcessContext, ProcessProxy, ProcessWaker, Receive, Terminated,
 };
-use nitinol_runtime::Stream;
+use nitinol_runtime::{Failure, Stream};
 
 use crate::durable_stream::batch::{PolledBatch, SettledThrough};
 use crate::durable_stream::cursor::SequenceCursor;
@@ -98,7 +98,7 @@ pub(crate) trait Poll: Process {
     fn poll_tick(
         &mut self,
         ctx: &mut ProcessContext<Self>,
-    ) -> impl Future<Output = Result<NextRead, HandlerError>> + Send
+    ) -> impl Future<Output = NextRead> + Send
     where
         Self: Sized;
 }
@@ -186,21 +186,18 @@ where
         Some(())
     }
 
-    async fn apply(
-        &mut self,
-        state: &mut P,
-        ctx: &mut ProcessContext<P>,
-        _ev: (),
-    ) -> Result<(), HandlerError> {
-        let outcome = AssertUnwindSafe(state.poll_tick(ctx))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|_panic| {
+    async fn apply(&mut self, state: &mut P, ctx: &mut ProcessContext<P>, _ev: ()) {
+        match AssertUnwindSafe(state.poll_tick(ctx)).catch_unwind().await {
+            Ok(next) => self.read_at_once = matches!(next, NextRead::AtOnce),
+            Err(_panic) => {
                 tracing::warn!("durable_stream: poller panic caught — supervisor will restart");
-                Err(HandlerError)
-            });
-        self.read_at_once = matches!(outcome, Ok(NextRead::AtOnce));
-        outcome.map(|_| ())
+                ctx.fail(Failure::Unavailable {
+                    source: "durable_stream: the poller panicked".into(),
+                    retry_after: None,
+                });
+                self.read_at_once = false;
+            }
+        }
     }
 
     fn supports_idle_timeout(&self) -> bool {
@@ -225,21 +222,17 @@ impl<T> Poll for DurablePollerProcess<T>
 where
     T: 'static + Send + Sync + Clone,
 {
-    async fn poll_tick(
-        &mut self,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<NextRead, HandlerError> {
-        if !self.shared.is_open() {
-            return Ok(NextRead::AfterInterval);
+    async fn poll_tick(&mut self, _ctx: &mut ProcessContext<Self>) -> NextRead {
+        if self.shared.is_open() {
+            poll_once(
+                &self.store,
+                &self.publisher,
+                self.shared.transform(),
+                &mut self.cursor,
+            )
+            .await;
         }
-        poll_once(
-            &self.store,
-            &self.publisher,
-            self.shared.transform(),
-            &mut self.cursor,
-        )
-        .await?;
-        Ok(NextRead::AfterInterval)
+        NextRead::AfterInterval
     }
 }
 
@@ -304,18 +297,15 @@ where
     T: 'static + Send + Sync,
     P: Process + Receive<T, Response = ()>,
 {
-    async fn poll_tick(
-        &mut self,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<NextRead, HandlerError> {
+    async fn poll_tick(&mut self, _ctx: &mut ProcessContext<Self>) -> NextRead {
         poll_direct_once(
             &self.store,
             &self.subscriber,
             &self.transform,
             &mut self.cursor,
         )
-        .await?;
-        Ok(NextRead::AfterInterval)
+        .await;
+        NextRead::AfterInterval
     }
 }
 
@@ -362,10 +352,7 @@ where
         + Receive<PolledBatch<T>, Response = SettledThrough>
         + Receive<ReachedEnd, Response = ()>,
 {
-    async fn poll_tick(
-        &mut self,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<NextRead, HandlerError> {
+    async fn poll_tick(&mut self, _ctx: &mut ProcessContext<Self>) -> NextRead {
         let read = poll_batch_once(
             &self.store,
             &self.subscriber,
@@ -384,7 +371,7 @@ where
                 );
             }
         }
-        Ok(read.next)
+        read.next
     }
 }
 
@@ -531,8 +518,7 @@ async fn poll_direct_once<T, P>(
     proxy: &ProcessProxy<P>,
     transform: &TransformFn<T>,
     cursor: &mut SequenceCursor,
-) -> Result<(), HandlerError>
-where
+) where
     T: 'static + Send + Sync,
     P: Process + Receive<T, Response = ()>,
 {
@@ -541,7 +527,7 @@ where
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(error = ?e, "durable_stream: subscriber direct poll load failed");
-            return Ok(());
+            return;
         }
     };
 
@@ -551,7 +537,7 @@ where
             Ok(ev) => ev,
             Err(e) => {
                 tracing::warn!(error = ?e, "durable_stream: subscriber direct stream error");
-                return Ok(());
+                return;
             }
         };
 
@@ -572,14 +558,13 @@ where
                             "durable_stream: subscriber direct ask failed; \
                              cursor not advanced — upstream message not treated as processed"
                         );
-                        return Ok(());
+                        return;
                     }
                 }
             }
             None => cursor.advance(observed),
         }
     }
-    Ok(())
 }
 
 async fn poll_once<T>(
@@ -587,8 +572,7 @@ async fn poll_once<T>(
     stream_proxy: &ProcessProxy<Stream<T>>,
     transform: &TransformFn<T>,
     cursor: &mut SequenceCursor,
-) -> Result<(), HandlerError>
-where
+) where
     T: 'static + Send + Sync + Clone,
 {
     let query = cursor.to_load_query();
@@ -596,7 +580,7 @@ where
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(error = ?e, "durable_stream: event store load failed");
-            return Ok(());
+            return;
         }
     };
 
@@ -606,7 +590,7 @@ where
             Ok(ev) => ev,
             Err(e) => {
                 tracing::warn!(error = ?e, "durable_stream: event store stream error");
-                return Ok(());
+                return;
             }
         };
 
@@ -619,13 +603,12 @@ where
                         error = %e,
                         "durable_stream: publish failed, will retry on next poll"
                     );
-                    return Ok(());
+                    return;
                 }
             },
             None => cursor.advance(observed),
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

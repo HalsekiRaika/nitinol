@@ -13,8 +13,8 @@ use nitinol_eventsource::system::ContingentSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::store::{Journal, OffsetScope, OffsetStore};
 use nitinol_persistence::{LoadQuery, LoadedEvent};
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::process::{Driver, Process, ProcessContext, Receive};
+use nitinol_runtime::Failure;
 
 use crate::delivery::error::SagaDeliveryError;
 use crate::delivery::id::SagaDeliveryId;
@@ -406,22 +406,22 @@ where
     async fn apply(
         &mut self,
         state: &mut SagaDeliveryPartition<S, Cs>,
-        _ctx: &mut ProcessContext<SagaDeliveryPartition<S, Cs>>,
+        ctx: &mut ProcessContext<SagaDeliveryPartition<S, Cs>>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
-        // A panic in a store a partition was handed is reported as a handler
-        // failure, so supervision rebuilds the partition — which is also what
-        // has it read its recorded progress again.
-        match AssertUnwindSafe(state.tick()).catch_unwind().await {
-            Ok(()) => Ok(()),
-            Err(_panic) => {
-                tracing::warn!(
-                    partition = state.partition,
-                    delivery_id = state.delivery_id.as_str(),
-                    "a saga delivery partition panicked; supervision will restart it",
-                );
-                Err(HandlerError)
-            }
+    ) {
+        // A panic in a store a partition was handed is declared as a failure,
+        // so supervision rebuilds the partition — which is also what has it
+        // read its recorded progress again.
+        if AssertUnwindSafe(state.tick()).catch_unwind().await.is_err() {
+            tracing::warn!(
+                partition = state.partition,
+                delivery_id = state.delivery_id.as_str(),
+                "a saga delivery partition panicked; supervision will restart it",
+            );
+            ctx.fail(Failure::Unavailable {
+                source: "a saga delivery partition panicked".into(),
+                retry_after: None,
+            });
         }
     }
 

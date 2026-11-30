@@ -14,6 +14,7 @@
 use std::fmt;
 
 use nitinol_runtime::process::{Process, ProcessContext, Receive};
+use nitinol_runtime::Failure;
 use tracing::info;
 
 // ─── Messages ────────────────────────────────────────────────────────────────
@@ -21,9 +22,17 @@ use tracing::info;
 /// Request: parse the numeric string, double it, and return a formatted result.
 ///
 /// Returns `Ok("n * 2 = result")` on success, or `Err(ParseError)` if the
-/// string cannot be parsed as an integer — which triggers the supervision
-/// strategy configured on `Props`.
+/// string cannot be parsed as an integer. The error is the asker's answer: the
+/// input was bad, not the process, so the process goes on and the supervision
+/// strategy is not involved.
 pub struct Parse(pub String);
+
+/// Event: the upstream the transformer depends on has gone away.
+///
+/// The handler declares `Failure::Unavailable` with `ctx.fail`: the process
+/// itself cannot go on, so this goes to the supervisor, and the supervision
+/// strategy configured on `Props` decides what happens next.
+pub struct UpstreamDown;
 
 /// Query: return the number of successful `Parse` operations since the last
 /// (re)start.  Demonstrates that `Restart` resets in-memory state to zero.
@@ -98,6 +107,38 @@ impl Receive<Parse> for DataTransformer {
         })?;
         self.success_count += 1;
         Ok(format!("{} * 2 = {}", n, n * 2))
+    }
+}
+
+// ─── Receive<UpstreamDown> ───────────────────────────────────────────────────
+
+/// Returned as the source of the `Failure` the transformer declares when its
+/// upstream goes away.
+#[derive(Debug)]
+pub struct UpstreamUnavailable;
+
+impl fmt::Display for UpstreamUnavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the upstream is unavailable")
+    }
+}
+
+impl std::error::Error for UpstreamUnavailable {}
+
+impl Receive<UpstreamDown> for DataTransformer {
+    type Response = ();
+    type Error = std::convert::Infallible;
+
+    async fn recv(
+        &mut self,
+        _msg: UpstreamDown,
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
+        ctx.fail(Failure::Unavailable {
+            source: Box::new(UpstreamUnavailable),
+            retry_after: None,
+        });
+        Ok(())
     }
 }
 

@@ -12,11 +12,10 @@ use futures_util::{FutureExt, StreamExt};
 use nitinol_eventsource::{SequenceCursor, DEFAULT_POLL_INTERVAL};
 use nitinol_persistence::store::{Journal, OffsetScope};
 use nitinol_persistence::{AggregateId, EventType, LoadQuery, LoadedEvent};
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::process::{
     Driver, Process, ProcessContext, ProcessProxy, SupervisionStrategy,
 };
-use nitinol_runtime::{IdleTimeout, Props};
+use nitinol_runtime::{Failure, IdleTimeout, Props};
 
 use crate::consumed::PositionSource;
 use crate::delivery::{partition_of, SagaDeliveryId, RESTART_MAX_RETRIES, RESTART_WITHIN};
@@ -518,22 +517,26 @@ impl<S: Saga> Driver<SagaSourcePartition<S>> for SourcePartitionDriver<S> {
     async fn apply(
         &mut self,
         state: &mut SagaSourcePartition<S>,
-        _ctx: &mut ProcessContext<SagaSourcePartition<S>>,
+        ctx: &mut ProcessContext<SagaSourcePartition<S>>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
-        // A panic in a store a partition was handed is reported as a handler
-        // failure, so supervision rebuilds the partition — which is also what
-        // has it read its recorded offset again.
-        match AssertUnwindSafe(state.poll_once()).catch_unwind().await {
-            Ok(()) => Ok(()),
-            Err(_panic) => {
-                tracing::warn!(
-                    source = %state.source.event_type,
-                    partition = state.partition,
-                    "a saga manager source partition panicked; supervision will restart it",
-                );
-                Err(HandlerError)
-            }
+    ) {
+        // A panic in a store a partition was handed is declared as a failure,
+        // so supervision rebuilds the partition — which is also what has it
+        // read its recorded offset again.
+        if AssertUnwindSafe(state.poll_once())
+            .catch_unwind()
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                source = %state.source.event_type,
+                partition = state.partition,
+                "a saga manager source partition panicked; supervision will restart it",
+            );
+            ctx.fail(Failure::Unavailable {
+                source: "a saga manager source partition panicked".into(),
+                retry_after: None,
+            });
         }
     }
 

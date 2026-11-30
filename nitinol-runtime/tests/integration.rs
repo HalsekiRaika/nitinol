@@ -15,6 +15,8 @@ mod dead_letter;
 mod driver;
 #[path = "integration/error_types.rs"]
 mod error_types;
+#[path = "integration/failure.rs"]
+mod failure;
 #[path = "integration/idle_timeout.rs"]
 mod idle_timeout;
 #[path = "integration/integration.rs"]

@@ -2,7 +2,6 @@ use std::future::Future;
 
 use tokio::sync::mpsc;
 
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::process::{Driver, Process, ProcessContext};
 
 struct DummyProcess;
@@ -25,8 +24,7 @@ impl Driver<DummyProcess> for IntDriver {
         _state: &mut DummyProcess,
         _ctx: &mut ProcessContext<DummyProcess>,
         _ev: Self::Event,
-    ) -> Result<(), HandlerError> {
-        Ok(())
+    ) {
     }
 }
 
@@ -44,8 +42,7 @@ impl Driver<DummyProcess> for NeverIdleDriver {
         _state: &mut DummyProcess,
         _ctx: &mut ProcessContext<DummyProcess>,
         _ev: Self::Event,
-    ) -> Result<(), HandlerError> {
-        Ok(())
+    ) {
     }
 
     fn supports_idle_timeout(&self) -> bool {
@@ -67,8 +64,7 @@ impl Driver<DummyProcess> for DefaultDriver {
         _state: &mut DummyProcess,
         _ctx: &mut ProcessContext<DummyProcess>,
         _ev: Self::Event,
-    ) -> Result<(), HandlerError> {
-        Ok(())
+    ) {
     }
 }
 

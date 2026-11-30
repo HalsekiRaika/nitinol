@@ -2,14 +2,16 @@ use std::fmt;
 
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{Process, ProcessContext, Receive, Terminated, TerminatedReason};
+use nitinol_runtime::Failure;
 use tracing::info;
 
 /// Pipeline middle stage: converts text to uppercase and watches the downstream Collector.
 ///
 /// Demonstrates `on_terminated` + cascade-stop: when the Collector stops, the
 /// transformer marks its downstream as dead. The next `Transform` message then
-/// returns `Err(DownstreamTerminated)`, which causes `SupervisionStrategy::Stop`
-/// to fire and propagate the termination signal up to the Producer.
+/// answers `Err(DownstreamTerminated)` and declares `Failure::Unavailable`,
+/// which causes `SupervisionStrategy::Stop` to fire and propagate the
+/// termination signal up to the Producer.
 pub struct Transformer {
     /// Pid of the downstream Collector, used in `on_start` to register a watch.
     collector_pid: Pid,
@@ -54,8 +56,9 @@ impl Process for Transformer {
 
 /// Error returned by `Transform` when the downstream Collector has already stopped.
 ///
-/// Returning this error triggers `SupervisionStrategy::Stop`, which stops the
-/// Transformer and notifies its own watchers (the Producer).
+/// It is the asker's answer, and also the source of the `Failure` the
+/// Transformer declares: that failure triggers `SupervisionStrategy::Stop`,
+/// which stops the Transformer and notifies its own watchers (the Producer).
 #[derive(Debug)]
 pub struct DownstreamTerminated;
 
@@ -70,7 +73,8 @@ impl std::error::Error for DownstreamTerminated {}
 /// Request-response command: transforms the input text to uppercase.
 ///
 /// Returns `Err(DownstreamTerminated)` if the downstream Collector has stopped,
-/// causing the lifecycle loop to apply the supervision strategy.
+/// and declares `Failure::Unavailable`, causing the lifecycle loop to apply
+/// the supervision strategy.
 pub struct Transform(pub String);
 
 /// Fire-and-forget command: unregisters the watch on the downstream Collector.
@@ -90,9 +94,15 @@ impl Receive<Transform> for Transformer {
     async fn recv(
         &mut self,
         msg: Transform,
-        _ctx: &mut ProcessContext<Self>,
+        ctx: &mut ProcessContext<Self>,
     ) -> Result<String, DownstreamTerminated> {
         if !self.downstream_alive {
+            // The asker learns this request failed; the supervisor learns the
+            // Transformer cannot go on without its downstream.
+            ctx.fail(Failure::Unavailable {
+                source: Box::new(DownstreamTerminated),
+                retry_after: None,
+            });
             return Err(DownstreamTerminated);
         }
         Ok(msg.0.to_uppercase())

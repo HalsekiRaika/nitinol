@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, Notify};
 
-use nitinol_runtime::error::{AskError, HandlerError, SendError};
+use nitinol_runtime::error::{AskError, SendError};
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{Driver, Process, ProcessContext, ProcessProxy, Receive};
 use nitinol_runtime::{
@@ -76,11 +76,7 @@ async fn settle_terminated(received: &Arc<Mutex<Option<Terminated>>>) {
 }
 
 async fn received_termination(received: &Arc<Mutex<Option<Terminated>>>) -> Terminated {
-    received
-        .lock()
-        .await
-        .clone()
-        .expect("a Terminated notification was just waited for")
+    (*received.lock().await).expect("a Terminated notification was just waited for")
 }
 
 /// A watcher of `pid` that has registered its watch by the time this returns.
@@ -698,7 +694,7 @@ impl Driver<AskingChild> for ParentAsker {
         _state: &mut AskingChild,
         _ctx: &mut ProcessContext<AskingChild>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
+    ) {
         let mut ask: Pin<Box<dyn Future<Output = Result<(), AskError<Infallible>>> + Send + '_>> =
             match self.request {
                 ChildRequest::Boom => Box::pin(self.parent.ask(Boom)),
@@ -713,7 +709,6 @@ impl Driver<AskingChild> for ParentAsker {
             Poll::Pending => ask.await,
         };
         *self.outcome.lock().expect(FIXTURE_LOCK) = Some(outcome);
-        Ok(())
     }
 
     fn supports_idle_timeout(&self) -> bool {

@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 
-use crate::error::HandlerError;
 use crate::process::driver::Driver;
 use crate::process::finalize::Finalize;
 use crate::process::task::UserTask;
@@ -137,12 +136,7 @@ impl<P: Process> Driver<P> for StashDriver<P> {
         }
     }
 
-    async fn apply(
-        &mut self,
-        state: &mut P,
-        ctx: &mut ProcessContext<P>,
-        ev: Self::Event,
-    ) -> Result<(), HandlerError> {
+    async fn apply(&mut self, state: &mut P, ctx: &mut ProcessContext<P>, ev: Self::Event) {
         ev.run(state, ctx).await
     }
 }

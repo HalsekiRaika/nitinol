@@ -7,9 +7,11 @@
 //!   `name` when it has none
 //! - a handler panic is logged as an `ERROR` event in that span, carrying the
 //!   panic's text, whether the payload is a `&'static str` or a `String`
+//! - a `Failure` declared with `ctx.fail` is logged in that span, carrying its
+//!   source's text: as `ERROR` for `Corrupt`, as `WARN` for `Unavailable`
 //!
 //! What is not pinned: the event's message, the name of the field that holds
-//! the panic's text, and the target.
+//! the panic's or the source's text, and the target.
 //!
 //! The capture is a `tracing::Subscriber` written out here and installed with
 //! `set_default`, so it sees only this thread. Each test runs on a
@@ -28,7 +30,7 @@ use tracing::{Event, Level, Metadata, Subscriber};
 
 use nitinol_runtime::ident::ProcessName;
 use nitinol_runtime::process::{Process, ProcessContext, Receive};
-use nitinol_runtime::{IdleTimeout, ProcessSystem, Props};
+use nitinol_runtime::{Failure, IdleTimeout, ProcessSystem, Props, SupervisionStrategy};
 
 /// How long any one wait here may take before the test fails.
 const LIMIT: Duration = Duration::from_secs(5);
@@ -256,6 +258,43 @@ impl Receive<PanicWithString> for Emitter {
     }
 }
 
+/// Declares `Failure::Unavailable` whose source reads the given text.
+struct DeclareUnavailable(&'static str);
+
+/// Declares `Failure::Corrupt` whose source reads the given text.
+struct DeclareCorrupt(&'static str);
+
+impl Receive<DeclareUnavailable> for Emitter {
+    type Response = ();
+    type Error = std::convert::Infallible;
+    async fn recv(
+        &mut self,
+        msg: DeclareUnavailable,
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
+        ctx.fail(Failure::Unavailable {
+            source: msg.0.into(),
+            retry_after: None,
+        });
+        Ok(())
+    }
+}
+
+impl Receive<DeclareCorrupt> for Emitter {
+    type Response = ();
+    type Error = std::convert::Infallible;
+    async fn recv(
+        &mut self,
+        msg: DeclareCorrupt,
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
+        ctx.fail(Failure::Corrupt {
+            source: msg.0.into(),
+        });
+        Ok(())
+    }
+}
+
 fn emitter_props() -> Props<Emitter> {
     Props::new(|| Emitter).with_idle_timeout(IdleTimeout::Persistent)
 }
@@ -400,4 +439,107 @@ async fn a_handler_panic_with_a_string_payload_is_logged_in_its_process_span() {
         span.get("pid").map(String::as_str),
         Some(proxy.pid().to_string().as_str())
     );
+}
+
+/// Every captured event one of whose fields contains `text`.
+fn events_carrying(capture: &Capture, text: &str) -> Vec<CapturedEvent> {
+    capture
+        .events()
+        .into_iter()
+        .filter(|event| event.fields.values().any(|value| value.contains(text)))
+        .collect()
+}
+
+const UNAVAILABLE_SOURCE: &str = "the fixture's upstream is unreachable";
+
+const CORRUPT_SOURCE: &str = "the fixture's invariant is broken";
+
+#[tokio::test]
+async fn an_unavailable_failure_is_logged_as_warn_in_its_process_span() {
+    // Given: a capture on this thread, and a running process under Resume
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+    let system = ProcessSystem::new().await;
+    let proxy = system
+        .spawn(emitter_props().with_supervision_strategy(SupervisionStrategy::Resume))
+        .await;
+
+    // When: its handler declares `Unavailable`, and a later ask has returned
+    proxy
+        .tell(DeclareUnavailable(UNAVAILABLE_SOURCE))
+        .await
+        .expect("a running process accepts a tell");
+    proxy
+        .ask(Emit("after-the-unavailable"))
+        .await
+        .expect("Resume keeps the process running after Unavailable");
+
+    // Then: the source's text is logged, only as WARN, in the process's span
+    let events = events_carrying(&capture, UNAVAILABLE_SOURCE);
+    assert!(
+        !events.is_empty(),
+        "an Unavailable failure must be logged with its source"
+    );
+    for event in &events {
+        assert_eq!(
+            event.level,
+            Level::WARN,
+            "an Unavailable failure is logged as WARN, got {event:?}"
+        );
+        let span = event
+            .process_span
+            .as_ref()
+            .expect("the failure is logged inside a `process` span");
+        assert_eq!(
+            span.get("pid").map(String::as_str),
+            Some(proxy.pid().to_string().as_str())
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_corrupt_failure_is_logged_as_error_in_its_process_span() {
+    // Given: a capture on this thread, and a running process under Stop
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+    let system = ProcessSystem::new().await;
+    let proxy = system.spawn(emitter_props()).await;
+    let pid = proxy.pid();
+
+    // When: its handler declares `Corrupt`, and the process has left the
+    // registry
+    proxy
+        .tell(DeclareCorrupt(CORRUPT_SOURCE))
+        .await
+        .expect("a running process accepts a tell");
+    let deadline = Instant::now() + LIMIT;
+    while system.lookup(pid).await.is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the failed process to leave the registry"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    // Then: the source's text is logged, only as ERROR, in the process's span
+    let events = events_carrying(&capture, CORRUPT_SOURCE);
+    assert!(
+        !events.is_empty(),
+        "a Corrupt failure must be logged with its source"
+    );
+    for event in &events {
+        assert_eq!(
+            event.level,
+            Level::ERROR,
+            "a Corrupt failure is logged as ERROR, got {event:?}"
+        );
+        let span = event
+            .process_span
+            .as_ref()
+            .expect("the failure is logged inside a `process` span");
+        assert_eq!(
+            span.get("pid").map(String::as_str),
+            Some(pid.to_string().as_str())
+        );
+    }
 }

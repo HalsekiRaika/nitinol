@@ -13,8 +13,8 @@ use nitinol_eventsource::SystemEvent;
 use nitinol_persistence::error::LoadError;
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::{is_within_reserved_namespace, EventType, LoadQuery, LoadedEvent};
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::process::{Driver, Process, ProcessContext, ProcessProxy};
+use nitinol_runtime::Failure;
 
 use crate::components::deadline::due_at;
 use crate::deadline_index::index::DeadlineIndex;
@@ -305,24 +305,24 @@ impl<S: Saga> Driver<SagaDeadlineIndexPartition<S>> for IndexDriver<S> {
     async fn apply(
         &mut self,
         state: &mut SagaDeadlineIndexPartition<S>,
-        _ctx: &mut ProcessContext<SagaDeadlineIndexPartition<S>>,
+        ctx: &mut ProcessContext<SagaDeadlineIndexPartition<S>>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
-        // A panic in the journal a partition was handed is reported as a
-        // handler failure, so supervision rebuilds the partition — which reads
-        // the facts again from the start.
+    ) {
+        // A panic in the journal a partition was handed is declared as a
+        // failure, so supervision rebuilds the partition — which reads the
+        // facts again from the start.
         match AssertUnwindSafe(state.tick()).catch_unwind().await {
-            Ok(()) => {
-                self.wait = state.wait(self.poll);
-                Ok(())
-            }
+            Ok(()) => self.wait = state.wait(self.poll),
             Err(_panic) => {
                 tracing::warn!(
                     message_type = state.message_type,
                     partition = state.partition,
                     "a saga deadline index partition panicked; supervision will restart it",
                 );
-                Err(HandlerError)
+                ctx.fail(Failure::Unavailable {
+                    source: "a saga deadline index partition panicked".into(),
+                    retry_after: None,
+                });
             }
         }
     }

@@ -15,7 +15,10 @@
 //! - [`AnyProxy`]: a handle whose process type is not known, as returned by
 //!   lookups.
 //! - [`Props`]: how to start a process.
-//! - [`SupervisionStrategy`]: what happens when a handler returns an error.
+//! - [`Failure`]: what a process declares with
+//!   [`ProcessContext::fail`] when it cannot go on as it is.
+//! - [`SupervisionStrategy`]: what happens when a process declares a
+//!   [`Failure`].
 //! - [`Terminated`]: the notice a watcher receives when a process ends.
 //! - [`Stream`], [`StreamProps`] and [`Subscriber`]: publish/subscribe.
 //! - [`DeadLetter`]: a message that could not be delivered.
@@ -23,6 +26,7 @@
 mod context;
 mod dead_letter;
 mod driver;
+mod failure;
 mod finalize;
 mod lifecycle;
 mod message;
@@ -45,6 +49,7 @@ pub use self::{
     context::ProcessContext,
     dead_letter::{DeadLetter, SuppressDeadLetterLog},
     driver::{Combine, DefaultDriver, Driver, PipeDriver, PipeHandle, PipePanic, ProcessWaker},
+    failure::Failure,
     message::*,
     pid_set::PidSet,
     props::*,
@@ -52,8 +57,10 @@ pub use self::{
     resident::Resident,
     stream::{Stream, StreamProps},
     subscriber::{Subscriber, SubscriberContext},
-    watch::{ProcessState, Terminated, TerminatedReason},
+    watch::{FailedAt, ProcessState, Terminated, TerminatedReason},
 };
+
+pub use crate::error::BoxError;
 
 pub(crate) use self::dead_letter::{DeadLetterProcess, DeadLetterProxy};
 pub(crate) use self::registry::*;
@@ -116,15 +123,26 @@ pub trait Process: 'static + Sync + Send {
 
 /// The handler for messages of type `M`.
 ///
-/// `Response` is the reply that [`ProcessProxy::ask`] returns. Returning
-/// `Err` hands the error to the process's [`SupervisionStrategy`].
+/// `Response` is the reply that [`ProcessProxy::ask`] returns, and `Error` is
+/// the reply when the request does not succeed. Either way the process goes on
+/// to its next message: an `Err` does not reach the process's
+/// [`SupervisionStrategy`]. A handler that finds the process itself cannot go
+/// on declares a [`Failure`] with [`ProcessContext::fail`].
 pub trait Receive<M>: Process {
     /// The reply to a message of type `M`.
     type Response: 'static + Send;
     /// The error a handler for `M` returns.
+    ///
+    /// It is an answer to the caller of an `ask`, who receives it as
+    /// [`AskError::Handler`](crate::error::AskError::Handler) and decides what
+    /// to do next: the domain's verdict on one request, such as a failed
+    /// validation or a missing entity. It says nothing about the process, which
+    /// handles its next message as usual; a `tell` drops it. The process's own
+    /// ability to go on is declared to its supervisor with a [`Failure`]
+    /// instead.
     type Error: std::error::Error + Send + Sync + 'static;
     /// Called for each message of type `M` the process receives. Returns the
-    /// reply, or an error that is handed to the [`SupervisionStrategy`].
+    /// reply, or an error that goes to the caller as the reply.
     fn recv(
         &mut self,
         msg: M,

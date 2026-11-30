@@ -37,7 +37,6 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use nitinol_runtime::combine_drivers;
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::process::{Combine, Driver, Process, ProcessContext};
 use nitinol_runtime::{ProcessSystem, Props};
 
@@ -67,14 +66,8 @@ impl<P: Process> Driver<P> for TickDriver<P> {
         self.rx.recv()
     }
 
-    async fn apply(
-        &mut self,
-        _state: &mut P,
-        _ctx: &mut ProcessContext<P>,
-        _ev: (),
-    ) -> Result<(), HandlerError> {
+    async fn apply(&mut self, _state: &mut P, _ctx: &mut ProcessContext<P>, _ev: ()) {
         self.counter.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 
     // Tests are about the macro expansion, not idle-timeout interaction —
@@ -101,14 +94,8 @@ impl<P: Process> Driver<P> for OtherDriver<P> {
         self.rx.recv()
     }
 
-    async fn apply(
-        &mut self,
-        _state: &mut P,
-        _ctx: &mut ProcessContext<P>,
-        _ev: (),
-    ) -> Result<(), HandlerError> {
+    async fn apply(&mut self, _state: &mut P, _ctx: &mut ProcessContext<P>, _ev: ()) {
         self.counter.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 
     fn supports_idle_timeout(&self) -> bool {

@@ -452,7 +452,9 @@ impl Process for ProjectionActivator {
                     self.activate_after_poll_interval(ctx, &id);
                 }
             }
-            TerminatedReason::Stopped | TerminatedReason::Poisoned => {}
+            TerminatedReason::Stopped
+            | TerminatedReason::Poisoned
+            | TerminatedReason::Failed { .. } => {}
         }
     }
 }

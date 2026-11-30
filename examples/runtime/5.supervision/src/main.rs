@@ -17,14 +17,20 @@
 //!    fresh `DataTransformer` with `success_count = 0`.  Moving an instance
 //!    directly into a task would make restart impossible.
 //!
-//! 2. **Stop strategy** (default)
-//!    One handler error → process is stopped and unregistered.
+//! 2. **`Error` goes to the asker, `Failure` goes to the supervisor**
+//!    A handler's `Err` (`Parse("oops")` → `ParseError`) is the answer to the
+//!    asker; the process goes on to its next message.  When the process itself
+//!    cannot go on (`UpstreamDown`), the handler declares a `Failure` with
+//!    `ctx.fail`, and only that reaches the supervision strategy.
+//!
+//! 3. **Stop strategy** (default)
+//!    One declared failure → process is stopped and unregistered.
 //!    Use when partial failure is unacceptable.
 //!
-//! 3. **Restart strategy**
-//!    Handler errors within the sliding time window are retried up to
+//! 4. **Restart strategy**
+//!    Failures within the sliding time window are retried up to
 //!    `max_retries` times.  Exceeding the limit causes a permanent stop.
-//!    Use for transient errors that a fresh instance can recover from.
+//!    Use for transient failures that a fresh instance can recover from.
 //!
 //! # Future note
 //! After CQRS+ES integration, replaying events from the event store will allow
@@ -36,7 +42,7 @@ use std::time::Duration;
 use nitinol_runtime::{ProcessSystem, Props, SupervisionStrategy};
 use tracing::info;
 
-use supervision::transformer::{DataTransformer, GetSuccessCount, Parse};
+use supervision::transformer::{DataTransformer, GetSuccessCount, Parse, UpstreamDown};
 
 // noinspection DuplicatedCode
 /// Initialise tracing for this example.
@@ -97,12 +103,22 @@ async fn demo_stop_strategy() {
     info!("Parse(\"21\") → {ok}");
 
     let err = proxy.ask(Parse("oops".to_string())).await;
-    info!("Parse(\"oops\") → {err:?}  (handler returned ParseError)");
+    info!("Parse(\"oops\") → {err:?}  (handler returned ParseError to the asker)");
+
+    let found = system.lookup(proxy.pid()).await;
+    let status = if found.is_some() { "Some(..)" } else { "None" };
+    info!("lookup after error → {status}  (Some = the error did not stop the process)");
+
+    proxy
+        .ask(UpstreamDown)
+        .await
+        .expect("UpstreamDown answers Ok before the failure it declares is acted on");
+    info!("UpstreamDown → the handler declared Failure::Unavailable");
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     let found = system.lookup(proxy.pid()).await;
     let status = if found.is_some() { "Some(..)" } else { "None" };
-    info!("lookup after error → {status}  (None = process stopped)");
+    info!("lookup after failure → {status}  (None = process stopped)");
 }
 
 // ─── Restart strategy ────────────────────────────────────────────────────────
@@ -129,10 +145,10 @@ async fn demo_restart_strategy() {
         .ask(GetSuccessCount)
         .await
         .expect("GetSuccessCount never fails and the process has not been stopped yet");
-    info!("success_count before error = {count}");
+    info!("success_count before failure = {count}");
 
     // Trigger a restart — factory closure re-invoked, success_count resets.
-    let _ = proxy.ask(Parse("bad".to_string())).await;
+    let _ = proxy.ask(UpstreamDown).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     let count_after = proxy.ask(GetSuccessCount).await.expect(
@@ -163,8 +179,8 @@ async fn demo_rate_limit_exceeded() {
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     // 3 consecutive failures: restarts #1 and #2 are allowed, #3 exceeds max_retries.
-    for i in 1..=3 {
-        let _ = proxy.ask(Parse(format!("bad{i}"))).await;
+    for _ in 1..=3 {
+        let _ = proxy.ask(UpstreamDown).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 

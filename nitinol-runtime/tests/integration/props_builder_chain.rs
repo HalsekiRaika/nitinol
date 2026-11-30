@@ -38,7 +38,6 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::ident::ProcessName;
 use nitinol_runtime::process::{Driver, Process, ProcessContext};
 use nitinol_runtime::{
@@ -221,9 +220,8 @@ impl Driver<DrivenProcess> for TickDriver {
         state: &mut DrivenProcess,
         _ctx: &mut ProcessContext<DrivenProcess>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
+    ) {
         state.ticks.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 }
 
@@ -312,8 +310,7 @@ impl Driver<MessageCounter> for NeverDriver {
         _state: &mut MessageCounter,
         _ctx: &mut ProcessContext<MessageCounter>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
-        Ok(())
+    ) {
     }
     fn supports_idle_timeout(&self) -> bool {
         false

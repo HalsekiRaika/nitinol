@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nitinol_runtime::error::{AskError, HandlerError, StashError};
+use nitinol_runtime::error::{AskError, StashError};
 use nitinol_runtime::process::{Driver, Process, ProcessContext, ProcessProxy, Receive};
 use nitinol_runtime::{IdleTimeout, ProcessSystem, Props, StashCapacity};
 
@@ -380,8 +380,7 @@ impl Driver<OrderProcess> for InertDriver {
         _state: &mut OrderProcess,
         _ctx: &mut ProcessContext<OrderProcess>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
-        Ok(())
+    ) {
     }
 }
 

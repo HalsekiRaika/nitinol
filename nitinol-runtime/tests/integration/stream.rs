@@ -6,14 +6,9 @@ use std::time::{Duration, Instant};
 use nitinol_runtime::ident::{Pid, ProcessName};
 use nitinol_runtime::process::{Process, ProcessContext, ProcessProxy, Receive, SubscriberContext};
 use nitinol_runtime::{
-    BoxedMessage, DeadLetter, Message, ProcessState, ProcessSystem, Props, Stream, Subscriber,
-    SupervisionStrategy,
+    BoxedMessage, DeadLetter, Failure, Message, ProcessState, ProcessSystem, Props, Stream,
+    Subscriber, SupervisionStrategy,
 };
-
-/// Error type for handlers that intentionally fail.
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-struct RecvTestError(String);
 
 /// A process that counts received Boxed messages via shared atomic state.
 struct ReceivingProcess {
@@ -640,8 +635,8 @@ fn stop_tracking_props(
     })
 }
 
-/// A process that can fail on the next `Boxed` message receive when `fail_next`
-/// is set. Counts successful receives and tracks restart count via `start_count`.
+/// A process that declares a failure on the next `Boxed` message receive when
+/// `fail_next` is set. Counts successful receives and tracks restart count via `start_count`.
 struct FaultyReceivingProcess {
     count: Arc<AtomicU32>,
     start_count: Arc<AtomicU32>,
@@ -657,14 +652,18 @@ impl Process for FaultyReceivingProcess {
 
 impl Receive<BoxedMessage> for FaultyReceivingProcess {
     type Response = ();
-    type Error = RecvTestError;
+    type Error = std::convert::Infallible;
     async fn recv(
         &mut self,
         _msg: BoxedMessage,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<(), RecvTestError> {
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
         if self.fail_next.swap(false, Ordering::SeqCst) {
-            return Err(RecvTestError("intentional failure".to_string()));
+            ctx.fail(Failure::Unavailable {
+                source: "intentional failure".into(),
+                retry_after: None,
+            });
+            return Ok(());
         }
         self.count.fetch_add(1, Ordering::SeqCst);
         Ok(())

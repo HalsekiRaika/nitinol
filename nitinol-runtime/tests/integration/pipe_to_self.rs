@@ -24,7 +24,6 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, Mutex};
 
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::process::{Driver, PipeDriver, Process, ProcessContext, Receive};
 use nitinol_runtime::{ProcessSystem, Props};
 
@@ -533,7 +532,7 @@ impl Driver<ProbeProcess> for ProbeDriver {
         _state: &mut ProbeProcess,
         ctx: &mut ProcessContext<ProbeProcess>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
+    ) {
         // `pipe_to_self` panics synchronously before any future is enqueued,
         // so wrapping the sync call site in `catch_unwind` captures it.
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -555,7 +554,6 @@ impl Driver<ProbeProcess> for ProbeDriver {
                 *self.captured.lock().await = Some(msg);
             }
         }
-        Ok(())
     }
 
     fn supports_idle_timeout(&self) -> bool {
@@ -623,8 +621,7 @@ impl Driver<ProbeProcess> for NoPipeDriver {
         _state: &mut ProbeProcess,
         _ctx: &mut ProcessContext<ProbeProcess>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
-        Ok(())
+    ) {
     }
 }
 
