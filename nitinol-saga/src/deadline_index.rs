@@ -21,8 +21,7 @@
 //! It reads no deadline's message and delivers nothing: a request names an
 //! instance and no more. It writes nothing either, not even how far it has
 //! read: the index is a cache of the schedule facts, and every partition reads
-//! them again from the start of the journal when it starts and whenever it is
-//! rebuilt. What that costs is time proportional to the schedule and lifecycle
+//! them from the start of the journal when it starts. What that costs is time proportional to the schedule and lifecycle
 //! facts, because the store is asked for those two event types alone.
 //!
 //! # Which facts are this saga type's
@@ -45,11 +44,10 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use nitinol_persistence::store::Journal;
-use nitinol_runtime::process::{ProcessProxy, SupervisionStrategy};
+use nitinol_runtime::process::ProcessProxy;
 use nitinol_runtime::{IdleTimeout, ProcessSystem, Props};
 
 use crate::deadline_index::process::{IndexDriver, SagaDeadlineIndexPartition};
-use crate::delivery::{RESTART_MAX_RETRIES, RESTART_WITHIN};
 use crate::process::manager::SagaManagerProcess;
 use crate::saga::Saga;
 use crate::subscribe::{DeclaresDeadline, SagaSubscribe};
@@ -79,9 +77,9 @@ pub(crate) async fn start_for<S: Saga>(
         let manager = manager.clone();
 
         let props = Props::new(move || {
-            // Nothing of what the partition had read is captured here: a
-            // rebuilt partition starts with an empty index at the start of the
-            // journal, which is what makes losing it cost only time.
+            // Nothing of what the partition reads is captured here: a partition
+            // starts with an empty index at the start of the journal, which is
+            // what makes an index started again cost only time.
             SagaDeadlineIndexPartition::<S>::new(
                 message_type,
                 partition,
@@ -90,10 +88,6 @@ pub(crate) async fn start_for<S: Saga>(
                 manager.clone(),
             )
         })
-        .with_supervision_strategy(
-            SupervisionStrategy::restart(RESTART_MAX_RETRIES, RESTART_WITHIN)
-                .expect("the restart window is a positive duration constant"),
-        )
         // A quiet journal is an index with nothing due, not one to stop:
         // nothing would be left to revive it.
         .with_idle_timeout(IdleTimeout::Persistent)

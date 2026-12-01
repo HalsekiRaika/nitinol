@@ -7,7 +7,6 @@ use std::time::Duration;
 use nitinol_eventsource::system::ContingentSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::store::{Journal, OffsetStore};
-use nitinol_runtime::process::SupervisionStrategy;
 use nitinol_runtime::{IdleTimeout, Props};
 
 use crate::delivery::id::SagaDeliveryId;
@@ -25,16 +24,6 @@ const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// slowest delivery, which is why anything with throughput to lose names a
 /// number here.
 const DEFAULT_PARTITIONS: NonZeroUsize = NonZeroUsize::MIN;
-
-/// How many times a panicking partition is rebuilt before it is left stopped.
-///
-/// Shared with the deadline index's partitions, which are rebuilt on the same
-/// terms: both are pull consumers of the journal that lose nothing by being
-/// rebuilt.
-pub(crate) const RESTART_MAX_RETRIES: u32 = 5;
-
-/// The window the retries above are counted in.
-pub(crate) const RESTART_WITHIN: Duration = Duration::from_secs(60);
 
 /// Wiring for a delivery host over the saga type `S`.
 ///
@@ -175,9 +164,9 @@ impl<S: Saga> SagaDeliveryProps<S> {
 
             let props = Props::new(move || {
                 // Nothing of where the partition had got to is captured here:
-                // a rebuilt partition reads its recorded progress again, so a
-                // restart resumes from what the store holds then rather than
-                // from what it held when the host was wired.
+                // the partition reads its recorded progress as it runs, so it
+                // starts from what the store holds then rather than from what
+                // it held when the host was wired.
                 SagaDeliveryPartition::<S, Cs>::new(
                     delivery_id.clone(),
                     partition,
@@ -188,13 +177,6 @@ impl<S: Saga> SagaDeliveryProps<S> {
                     poll_interval,
                 )
             })
-            // A partition holds a position and a hold, both of which it can
-            // read back from the store, so rebuilding it loses nothing — and
-            // rebuilding is what has it read the store again.
-            .with_supervision_strategy(
-                SupervisionStrategy::restart(RESTART_MAX_RETRIES, RESTART_WITHIN)
-                    .expect("the restart window is a positive duration constant"),
-            )
             // A quiet journal is a host with nothing to deliver, not one to
             // stop: there would be nothing left to revive it.
             .with_idle_timeout(IdleTimeout::Persistent)

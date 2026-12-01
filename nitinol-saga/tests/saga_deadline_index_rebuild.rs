@@ -1,32 +1,30 @@
-//! Losing the index costs time, never a deadline.
+//! An index partition that panics is not rebuilt.
 //!
 //! ```gherkin
-//!   Scenario: losing the index only makes it slower
+//!   Scenario: an index partition that panics
 //!     Given several sagas with pending deadlines
-//!     When the index's contents (and its offset, if it had one) are thrown
-//!          away and the index is restarted
-//!     Then the index is rebuilt from the schedule facts, and every pending
-//!          deadline is restored
+//!     When the index rebuilds from the schedule facts, and a later schedule
+//!          load of its partition panics
+//!     Then the partition ends, and no second incarnation rebuilds the index
 //! ```
 //!
-//! The index is a cache of the schedule facts, so throwing it away is what a
-//! supervised restart of its partition does: the incarnation that comes back
-//! holds nothing and reads the facts again from the start of the journal. The
-//! restart here is caused by the journal panicking on the index's second
-//! schedule load — after the first incarnation has rebuilt, and long before any
-//! deadline is due — so every deadline that reaches `handle` afterwards was
-//! asked for by the incarnation that rebuilt.
+//! A panic in a reader is a bug, and the partition it ended is not rebuilt in
+//! place to read on as if it had not happened. The panic here is the journal's,
+//! on the index's second schedule load — after the first incarnation has
+//! rebuilt, and long before any deadline is due.
 //!
 //! Each incarnation reports its rebuild once, with the number of deadlines it
-//! restored; two reports with the full count are the two rebuilds.
+//! restored, so a single report is a single incarnation; a schedule load after
+//! the one that panicked could only have come from a partition put back in its
+//! place.
 
 #[path = "common/helpers.rs"]
 mod common;
 #[path = "common/deadline_index.rs"]
 mod deadline_index;
 use deadline_index::{
-    field, fired, now_millis, probe_system, seed_scheduled, spawn_index_saga, wait_until_fired,
-    Capture, ProbeJournal, COUNT, REBUILT, REMINDER,
+    field, fired, is_schedule_load, now_millis, probe_system, seed_scheduled, spawn_index_saga,
+    wait_until_queries, Capture, ProbeJournal, COUNT, REBUILT, REMINDER, TEST_POLL_INTERVAL,
 };
 
 use std::time::Duration;
@@ -40,14 +38,14 @@ const SAGAS: [&str; 3] = [
     "deadline-index-rebuild-3",
 ];
 
-/// Far enough out that the restart below has happened before any is due.
+/// Far enough out that the panic below has happened before any is due.
 const AFTER: Duration = Duration::from_millis(1_500);
 
 /// The index's schedule load that panics: the first incarnation's second tick.
 const FAILING_SCHEDULE_LOAD: usize = 2;
 
 #[tokio::test]
-async fn a_restarted_index_rebuilds_from_the_schedule_facts_and_restores_every_deadline() {
+async fn an_index_partition_that_panics_is_not_rebuilt() {
     // Given
     let capture = Capture::installed();
     let probe = ProbeJournal::panicking_on_schedule_load(
@@ -70,7 +68,7 @@ async fn a_restarted_index_rebuilds_from_the_schedule_facts_and_restores_every_d
     }
     let system = probe_system(&probe).await;
 
-    // When: the index starts, rebuilds, and its partition is restarted.
+    // When: the index starts, rebuilds, and a later schedule load panics.
     let fired = fired();
     let _host = spawn_index_saga(
         &system,
@@ -79,31 +77,32 @@ async fn a_restarted_index_rebuilds_from_the_schedule_facts_and_restores_every_d
         &fired,
     )
     .await;
-
-    // Then: every pending deadline is restored.
-    let mut seen = wait_until_fired(
-        &fired,
-        SAGAS.len(),
-        "every deadline must still reach handle after the index lost its contents",
+    wait_until_queries(
+        &probe,
+        is_schedule_load,
+        FAILING_SCHEDULE_LOAD,
+        "the index must load the schedule facts up to the load that panics",
     )
     .await;
-    seen.sort();
+
+    // Then: no partition loads the schedule facts in its place.
+    tokio::time::sleep(TEST_POLL_INTERVAL * 8).await;
+    let schedule_loads = probe.queries().into_iter().filter(is_schedule_load).count();
     assert_eq!(
-        seen,
-        SAGAS.map(str::to_owned).to_vec(),
-        "each pending deadline reaches handle once, carrying its own message"
+        schedule_loads, FAILING_SCHEDULE_LOAD,
+        "an index partition whose schedule load panicked must not be rebuilt to load \
+         them again"
     );
 
-    // And: the index was rebuilt from the facts, once per incarnation.
+    // And: the index was rebuilt once, by the one incarnation.
     let rebuilt = capture.rebuilt();
     let counts: Vec<Option<&str>> = rebuilt.iter().map(|fields| field(fields, COUNT)).collect();
     let expected = SAGAS.len().to_string();
     assert_eq!(
         counts,
-        vec![Some(expected.as_str()), Some(expected.as_str())],
-        "the first incarnation and the restarted one must each report `{REBUILT}` \
-         once with all {expected} pending deadlines: an incarnation that kept \
-         its predecessor's contents or position would report no rebuild, or a \
-         smaller one; the capture held {rebuilt:?}"
+        vec![Some(expected.as_str())],
+        "the first incarnation must report `{REBUILT}` once with all {expected} pending \
+         deadlines, and no second incarnation may report another; the capture held \
+         {rebuilt:?}"
     );
 }

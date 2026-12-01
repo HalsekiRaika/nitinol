@@ -4,21 +4,18 @@
 
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
-use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
-use futures_util::{FutureExt, StreamExt};
+use futures_util::StreamExt;
 
 use nitinol_eventsource::{SequenceCursor, DEFAULT_POLL_INTERVAL};
 use nitinol_persistence::store::{Journal, OffsetScope};
 use nitinol_persistence::{AggregateId, EventType, LoadQuery, LoadedEvent};
-use nitinol_runtime::process::{
-    Driver, Process, ProcessContext, ProcessProxy, SupervisionStrategy,
-};
-use nitinol_runtime::{Failure, IdleTimeout, Props};
+use nitinol_runtime::process::{Driver, Process, ProcessContext, ProcessProxy};
+use nitinol_runtime::{IdleTimeout, Props};
 
 use crate::consumed::PositionSource;
-use crate::delivery::{partition_of, SagaDeliveryId, RESTART_MAX_RETRIES, RESTART_WITHIN};
+use crate::delivery::{partition_of, SagaDeliveryId};
 use crate::process::manager::SagaManagerProcess;
 use crate::process::manager_offsets::SagaManagerOffsets;
 use crate::process::saga_process::{UpstreamMessage, UpstreamSettlement};
@@ -176,8 +173,7 @@ impl<A> UpstreamSource<A> {
 
 /// Where a partition has got to, once it has read its recorded offset.
 ///
-/// Absent until then, which is what a partition rebuilt by supervision starts
-/// from again.
+/// Absent until then, which is what a partition starts from.
 #[derive(Clone, Copy)]
 struct Position {
     /// The last record this incarnation read and finished asking about, every
@@ -271,16 +267,9 @@ impl<S: Saga> SagaSourcePartition<S> {
     pub(crate) fn into_props(self) -> Props<Self, SourcePartitionDriver<S>> {
         let poll_interval = self.source.poll_interval;
         // Built before it has read anything, so nothing of where it got to is
-        // captured here: a rebuilt partition reads its recorded offset again,
+        // captured here: the partition reads its recorded offset as it runs,
         // and resumes from what the store holds then.
         Props::new(move || self.clone())
-            // A partition holds a position it can read back from the store, so
-            // rebuilding it loses nothing — and rebuilding is what has it read
-            // the store again.
-            .with_supervision_strategy(
-                SupervisionStrategy::restart(RESTART_MAX_RETRIES, RESTART_WITHIN)
-                    .expect("the restart window is a positive duration constant"),
-            )
             // A quiet source is a partition with nothing to read, not one to
             // stop: there would be nothing left to revive it.
             .with_idle_timeout(IdleTimeout::Persistent)
@@ -361,8 +350,8 @@ impl<S: Saga> SagaSourcePartition<S> {
         self.position = Some(position);
     }
 
-    /// Where this partition resumes from, reading the store the first time and
-    /// after every rebuild; `None` for a turn whose offset could not be read,
+    /// Where this partition resumes from, reading the store until a read of it
+    /// succeeds; `None` for a turn whose offset could not be read,
     /// which then reads nothing.
     ///
     /// The higher of the floor and the recorded offset: the floor is never
@@ -480,9 +469,10 @@ impl<S: Saga> Process for SagaSourcePartition<S> {}
 ///
 /// Poll first, then sleep, the cadence the delivery host's partitions keep: a
 /// source partition reads as soon as it starts, and waits the interval between
-/// one read and the next. The driver lives as long as its process: a
-/// supervised restart rebuilds the partition but not this, so a rebuilt
-/// partition waits the interval before its first read.
+/// one read and the next.
+///
+/// A turn that panics ends the partition as poisoned, and nothing rebuilds it;
+/// its manager, which watches it, ends as well.
 pub(crate) struct SourcePartitionDriver<S: Saga> {
     interval: Duration,
     has_ticked: bool,
@@ -517,27 +507,10 @@ impl<S: Saga> Driver<SagaSourcePartition<S>> for SourcePartitionDriver<S> {
     async fn apply(
         &mut self,
         state: &mut SagaSourcePartition<S>,
-        ctx: &mut ProcessContext<SagaSourcePartition<S>>,
+        _ctx: &mut ProcessContext<SagaSourcePartition<S>>,
         _ev: (),
     ) {
-        // A panic in a store a partition was handed is declared as a failure,
-        // so supervision rebuilds the partition — which is also what has it
-        // read its recorded offset again.
-        if AssertUnwindSafe(state.poll_once())
-            .catch_unwind()
-            .await
-            .is_err()
-        {
-            tracing::warn!(
-                source = %state.source.event_type,
-                partition = state.partition,
-                "a saga manager source partition panicked; supervision will restart it",
-            );
-            ctx.fail(Failure::Unavailable {
-                source: "a saga manager source partition panicked".into(),
-                retry_after: None,
-            });
-        }
+        state.poll_once().await;
     }
 
     /// A partition is driven by its own cadence, so there is no idleness for a

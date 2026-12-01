@@ -508,8 +508,7 @@ pub fn is_lifecycle_load(query: &LoadQuery) -> bool {
 }
 
 /// An [`EventStore`] that records every query it is handed and can panic on the
-/// index's `nth` schedule load, so the index partition is restarted under
-/// supervision.
+/// index's `nth` schedule load, so the index partition ends on the panic.
 ///
 /// Its `Clone` is the handle's: the record and the counter are one region
 /// behind every handle, so a fixture keeping a handle reads what the wiring

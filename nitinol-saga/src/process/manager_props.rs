@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -250,6 +250,7 @@ where
             instance_idle_timeout,
             scheduler: scheduler.clone(),
             instances: HashMap::new(),
+            source_partitions: HashSet::new(),
         })
         // An instance that could not settle a record is reported by holding
         // its source partition, not by taking the manager down: stopping it

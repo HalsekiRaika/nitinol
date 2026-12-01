@@ -734,8 +734,12 @@ async fn durable_stream_shared_poller_observable_via_registry_lookup_by_name() {
     );
 }
 
+/// A panic in the shared poller's read ends the poller, which is not rebuilt:
+/// it leaves the registry, and nothing reads for the stream's subscribers
+/// afterwards. The registry is what says it is gone, since it is unregistered
+/// as the last step of its own termination.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn durable_stream_poller_panic_is_recovered_by_supervision_restart() {
+async fn durable_stream_poller_panic_ends_the_poller_without_a_rebuild() {
     let store = InMemoryEventStore::default();
     let system = EventSourceSystem::builder(ProcessSystem::new().await)
         .with_persistence(PersistenceProvider::new(Journal::from(store.clone())))
@@ -780,22 +784,38 @@ async fn durable_stream_poller_panic_is_recovered_by_supervision_restart() {
     .await
     .expect("DurableStream::spawn must succeed");
 
+    let poller_name = ProcessName::new(format!("durable-poller-{}", ds.pid()));
+    assert!(
+        ps.lookup_by_name(&poller_name).await.is_some(),
+        "the shared poller must be registered under '{poller_name}' before it reads"
+    );
+
     ds.subscribe(sub_proxy)
         .await
         .expect("subscribe must succeed");
 
-    wait_for_count(&recorder, 3).await;
-    assert_eq!(
-        recorder.seen_sequences(),
-        vec![1, 2, 3],
-        "subscriber must receive every event after a poller panic — \
-         supervision must restart the poller and the retry must replay from the \
-         initial cursor"
-    );
-
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while ps.lookup_by_name(&poller_name).await.is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "the shared poller '{poller_name}' must leave the registry once its read \
+             panicked, not be rebuilt in place"
+        )
+    });
     assert!(
         !panic_armed.load(Ordering::SeqCst),
-        "the one-shot panic must have been triggered to exercise the supervision path"
+        "the one-shot panic must have been triggered to end the poller"
+    );
+
+    tokio::time::sleep(TEST_POLL_INTERVAL * 4).await;
+    assert_eq!(
+        recorder.seen_sequences(),
+        Vec::<u64>::new(),
+        "no poller may read for the stream after its poller panicked"
     );
 }
 

@@ -42,11 +42,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Failed`, so an exhaustive `match` on it needs an arm for it. A process whose
   `Restart` strategy has used up its restarts now ends as
   `Failed { exhausted: true, .. }` rather than `Stopped`.
-- (`nitinol-eventsource`, `nitinol-saga`): a poller or partition driver that
-  catches a panic declares `Failure::Unavailable` for its supervisor to
-  restart it, as it did with `Err(HandlerError)` before. The projection
-  activator treats a projector that ended `Failed` as it treats one that
-  ended `Stopped`.
+- (`nitinol-eventsource`, `nitinol-saga`): a poller or partition whose read
+  panics ends `Poisoned` and is not rebuilt; the `Restart` strategies they ran
+  under are gone. A projector whose poller panicked ends
+  `Failed { expected: false }`, and the projection activator does not activate
+  it again for that end. A saga manager whose source partition panicked ends
+  `Failed { expected: false }`.
+- (`nitinol-eventsource`): a projector that cannot load its projection's
+  offset ends `Failed { at: Start, expected: true }`, and the projection
+  activator activates it again once its poll interval has passed. The journal
+  is not read until the offset is known, where before the projector read it
+  from the start and loaded the offset again with each batch.
 
 ### Fixed
 

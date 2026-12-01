@@ -6,7 +6,7 @@ use nitinol_persistence::provider::Store;
 use nitinol_persistence::LoadedEvent;
 use nitinol_runtime::error::SpawnError;
 use nitinol_runtime::ident::ProcessName;
-use nitinol_runtime::process::{Props, StreamProps, SupervisionStrategy};
+use nitinol_runtime::process::{Props, StreamProps};
 
 use crate::durable_stream::cursor::SequenceCursor;
 use crate::durable_stream::poller::{
@@ -14,9 +14,6 @@ use crate::durable_stream::poller::{
 };
 use crate::durable_stream::proxy::{self, DurableStreamProxy};
 use crate::system::{EventSourceSystem, Hosted, Unhosted};
-
-const POLLER_RESTART_MAX_RETRIES: u32 = 5;
-const POLLER_RESTART_WITHIN: Duration = Duration::from_secs(60);
 
 /// Typestate marker: the builder has no cursor configured yet.
 ///
@@ -209,10 +206,6 @@ where
         let producer_publisher = publisher.clone();
         let producer_cursor = initial_cursor;
 
-        let restart_strategy =
-            SupervisionStrategy::restart(POLLER_RESTART_MAX_RETRIES, POLLER_RESTART_WITHIN)
-                .expect("POLLER_RESTART_WITHIN is a positive duration constant");
-
         let driver = IntervalDriver::<DurablePollerProcess<T>>::new(poll_interval);
         let poller_name = proxy::shared_poller_name(stream_proxy.pid());
         let props = Props::new(move || DurablePollerProcess {
@@ -221,7 +214,6 @@ where
             shared: producer_shared.clone(),
             cursor: producer_cursor.clone(),
         })
-        .with_supervision_strategy(restart_strategy)
         .with_name(poller_name)
         .with_driver(driver);
         let shared_poller = ps.spawn(props).await;

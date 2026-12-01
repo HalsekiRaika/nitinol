@@ -391,7 +391,9 @@ enum Claim {
 /// Whoever holds this owns the key's placeholder.  Dropping it without
 /// completing removes the placeholder, so a resolve abandoned mid-spawn (a
 /// cancelled task, a timed-out caller) can never leave waiters parked on a
-/// promise nobody will keep.
+/// promise nobody will keep. It is `Drop` rather than a lifecycle hook because
+/// it is a scope guard one caller owns outright, and withdrawing the entry is
+/// synchronous.
 struct Activating {
     registry: AggregateRegistry,
     key: ResolveKey,

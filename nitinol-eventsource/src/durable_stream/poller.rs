@@ -2,20 +2,19 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
-use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future;
-use futures_util::{FutureExt, StreamExt};
+use futures_util::StreamExt;
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::LoadedEvent;
 use nitinol_runtime::error::AskError;
 use nitinol_runtime::process::{
     Driver, Process, ProcessContext, ProcessProxy, ProcessWaker, Receive, Terminated,
 };
-use nitinol_runtime::{Failure, Stream};
+use nitinol_runtime::Stream;
 
 use crate::durable_stream::batch::{PolledBatch, SettledThrough};
 use crate::durable_stream::cursor::SequenceCursor;
@@ -37,10 +36,10 @@ pub(crate) type TransformFn<T> = Arc<dyn Fn(LoadedEvent) -> Option<T> + Send + S
 ///
 /// # Why it is one cheap-clone value
 ///
-/// The poller's declaration is rebuilt on every supervised restart, so a
-/// restarted poller has to find the gate its stream's handle already opened —
-/// which it does because a clone of this names the one state rather than a copy
-/// of it.
+/// The poller is made from its declaration's clone and the stream's handle
+/// keeps another, so the poller has to find the gate the handle opens — which
+/// it does because a clone of this names the one state rather than a copy of
+/// it.
 pub(crate) struct SharedPollState<T> {
     inner: Arc<SharedPollStateInner<T>>,
 }
@@ -122,10 +121,10 @@ pub(crate) struct ReachedEnd;
 ///
 /// The interval is the wait between consecutive reads, so a poller started
 /// over a backlog reads it at once rather than an interval later. A tick that
-/// answers [`NextRead::AtOnce`] has the next one follow without the wait. The
-/// driver lives as long as its process: a supervised restart rebuilds the
-/// poller's state but not this, so a restarted poller waits the interval before
-/// its first read.
+/// answers [`NextRead::AtOnce`] has the next one follow without the wait.
+///
+/// A [`Poll::poll_tick`] that panics ends the poller as poisoned, and nothing
+/// rebuilds it: a panic in a read is a bug to be seen, not a fault to retry.
 ///
 /// Skipping the wait still hands each read back to the lifecycle loop, which
 /// looks for a system signal before it asks for the next tick, so a stop
@@ -187,17 +186,7 @@ where
     }
 
     async fn apply(&mut self, state: &mut P, ctx: &mut ProcessContext<P>, _ev: ()) {
-        match AssertUnwindSafe(state.poll_tick(ctx)).catch_unwind().await {
-            Ok(next) => self.read_at_once = matches!(next, NextRead::AtOnce),
-            Err(_panic) => {
-                tracing::warn!("durable_stream: poller panic caught — supervisor will restart");
-                ctx.fail(Failure::Unavailable {
-                    source: "durable_stream: the poller panicked".into(),
-                    retry_after: None,
-                });
-                self.read_at_once = false;
-            }
-        }
+        self.read_at_once = matches!(state.poll_tick(ctx).await, NextRead::AtOnce);
     }
 
     fn supports_idle_timeout(&self) -> bool {

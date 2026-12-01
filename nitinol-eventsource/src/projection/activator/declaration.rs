@@ -10,7 +10,7 @@ use nitinol_persistence::store::{DeliveryMode, Journal, OffsetScope, OffsetStore
 use nitinol_persistence::EventType;
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{AnyProxy, ProcessProxy};
-use nitinol_runtime::{IdleTimeout, ProcessSystem, Props, SupervisionStrategy};
+use nitinol_runtime::{IdleTimeout, ProcessSystem, Props};
 
 use super::ProjectionActivator;
 use crate::durable_stream::ReadNow;
@@ -137,14 +137,11 @@ where
             restored: None,
             poller: None,
         })
-        // An event the projector could not apply is reported by returning
-        // `Err`, which is also what supervision sees.  Under the runtime's
-        // default `Stop` the first such failure would take the projector down,
-        // so the event held for redelivery would not be polled again until
-        // something woke the projection.  `Restart` is no better here: it
-        // rebuilds the projector from `producer()`, discarding the state a
-        // stateful projector accumulated and the offset it was restored with.
-        .with_supervision_strategy(SupervisionStrategy::Resume)
+        // The runtime's default `Stop`. An event the projector could not apply
+        // is answered to its poller with `Err`, which supervision never sees,
+        // so such an event does not take the projector down. Whether a
+        // projector that ended is started again is the activator's to decide,
+        // not a strategy's.
         .with_idle_timeout(self.idle_timeout);
 
         let projector = system.spawn(props).await;

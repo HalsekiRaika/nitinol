@@ -6,9 +6,7 @@ use nitinol_persistence::store::Journal;
 use nitinol_persistence::LoadedEvent;
 use nitinol_runtime::error::SendError;
 use nitinol_runtime::ident::{Pid, ProcessName};
-use nitinol_runtime::process::{
-    Process, ProcessContext, ProcessProxy, Receive, SupervisionStrategy,
-};
+use nitinol_runtime::process::{Process, ProcessContext, ProcessProxy, Receive};
 use nitinol_runtime::{ProcessSystem, Props, Stream};
 
 use crate::durable_stream::batch::{PolledBatch, SettledThrough};
@@ -17,9 +15,6 @@ use crate::durable_stream::poller::{
     BatchPollerProcess, DirectPollerProcess, DurablePollerProcess, IntervalDriver, Poll,
     ReachedEnd, SharedPollState, TransformFn,
 };
-
-const POLLER_RESTART_MAX_RETRIES: u32 = 5;
-const POLLER_RESTART_WITHIN: Duration = Duration::from_secs(60);
 
 /// Minimal configuration needed to spawn a `DirectPollerProcess` as a
 /// runtime child of any subscriber process via [`Self::spawn_child`].
@@ -73,10 +68,9 @@ where
         self
     }
 
-    /// Wire the supervision strategy and the interval driver every direct
-    /// poller runs under around `make`, so a per-record poller and a batch
-    /// poller are supervised and timed alike, and a change to either is made
-    /// exactly once.
+    /// Wire the interval driver every direct poller runs under around `make`,
+    /// so a per-record poller and a batch poller are timed alike, and a change
+    /// to it is made exactly once.
     fn poller_props<Pl>(
         &self,
         make: impl Fn() -> Pl + Send + Sync + 'static,
@@ -86,12 +80,7 @@ where
         Pl: Poll,
     {
         let driver = IntervalDriver::<Pl>::new(self.poll_interval);
-        let restart_strategy =
-            SupervisionStrategy::restart(POLLER_RESTART_MAX_RETRIES, POLLER_RESTART_WITHIN)
-                .expect("POLLER_RESTART_WITHIN is a positive duration constant");
-        let mut props = Props::new(make)
-            .with_supervision_strategy(restart_strategy)
-            .with_driver(driver);
+        let mut props = Props::new(make).with_driver(driver);
         if let Some(n) = name {
             props = props.with_name(n);
         }
@@ -146,7 +135,7 @@ where
     /// that hands it each read as one [`PolledBatch`] of at most `batch_limit`
     /// records, instead of a record at a time.
     ///
-    /// The lifetime, supervision and interval are those of
+    /// The lifetime and interval are those of
     /// [`Self::spawn_child`]; what differs is the unit of delivery, that a read
     /// which came back full and settled whole is followed by the next one at
     /// once, that the poller reads at once when told
@@ -249,7 +238,9 @@ pub(crate) fn direct_poller_name(subscriber_pid: Pid) -> ProcessName {
 /// Handle to a running [`crate::DurableStream`].
 ///
 /// The `Drop` impl signals the shared poller to stop when the handle is
-/// released.
+/// released. It is `Drop` rather than a lifecycle hook because this handle is
+/// the one owner of the shared poller's lifetime, not a resource some process
+/// holds in trust for others.
 pub struct DurableStreamProxy<T> {
     stream_proxy: ProcessProxy<Stream<T>>,
     store: Journal,

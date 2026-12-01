@@ -834,7 +834,7 @@ pub async fn wait_until_loads(
 pub enum LoadFault {
     /// Answer the query from the inner store.
     None,
-    /// Panic, so whatever is driving the load is taken down by supervision.
+    /// Panic, so whatever is driving the load ends on the panic.
     Panic,
 }
 

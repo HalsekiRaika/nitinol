@@ -3,10 +3,9 @@
 
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
-use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
-use futures_util::{FutureExt, StreamExt};
+use futures_util::StreamExt;
 
 use nitinol_eventsource::codec;
 use nitinol_eventsource::system::ContingentSystem;
@@ -14,7 +13,6 @@ use nitinol_eventsource::Event;
 use nitinol_persistence::store::{Journal, OffsetScope, OffsetStore};
 use nitinol_persistence::{LoadQuery, LoadedEvent};
 use nitinol_runtime::process::{Driver, Process, ProcessContext, Receive};
-use nitinol_runtime::Failure;
 
 use crate::delivery::error::SagaDeliveryError;
 use crate::delivery::id::SagaDeliveryId;
@@ -54,8 +52,8 @@ struct Position {
 ///
 /// Addressed to the partition rather than written straight to the store: a
 /// write the running partition did not see would leave it reading from where it
-/// was, so the operation would appear to work and change nothing until the next
-/// restart.
+/// was, so the operation would appear to work and change nothing until the host
+/// was started again.
 pub(crate) struct AdvanceOffset {
     pub(crate) to: u64,
 }
@@ -72,9 +70,9 @@ pub struct SagaDeliveryPartition<S: Saga, Cs: OffsetStore> {
     poll_interval: Duration,
     /// Absent until the recorded progress has been read.
     ///
-    /// A partition rebuilt by supervision starts here again, so a restart
-    /// resumes from what the store holds then rather than from a cursor
-    /// captured when the host was wired.
+    /// Read on the partition's first turn rather than captured when the host
+    /// was wired, so the partition starts from what the store holds when it
+    /// runs.
     position: Option<Position>,
     /// How many turns in a row have ended held, which is what the pause grows
     /// with.
@@ -200,8 +198,8 @@ where
         }
     }
 
-    /// Where this partition resumes from, reading the store the first time and
-    /// after every restart.
+    /// Where this partition resumes from, reading the store until a read of it
+    /// succeeds.
     async fn resolved_position(&mut self) -> Result<Position, Hold> {
         if let Some(position) = self.position {
             return Ok(position);
@@ -365,9 +363,11 @@ where
 /// Poll first, then sleep: a partition reads as soon as it starts, and waits
 /// the interval between one read and the next. A hold's pause is the
 /// partition's own and is measured from the turn that held, so the first turn
-/// holding waits the same as any other. The driver lives as long as its
-/// process: a supervised restart rebuilds the partition but not this, so a
-/// rebuilt partition waits the interval before its first read.
+/// holding waits the same as any other.
+///
+/// A turn that panics ends the partition as poisoned, and nothing rebuilds it:
+/// a panic in a store the partition was handed is a bug to be seen, not a
+/// fault to retry.
 pub struct PartitionDriver<S: Saga, Cs: OffsetStore> {
     interval: Duration,
     has_ticked: bool,
@@ -406,23 +406,10 @@ where
     async fn apply(
         &mut self,
         state: &mut SagaDeliveryPartition<S, Cs>,
-        ctx: &mut ProcessContext<SagaDeliveryPartition<S, Cs>>,
+        _ctx: &mut ProcessContext<SagaDeliveryPartition<S, Cs>>,
         _ev: (),
     ) {
-        // A panic in a store a partition was handed is declared as a failure,
-        // so supervision rebuilds the partition — which is also what has it
-        // read its recorded progress again.
-        if AssertUnwindSafe(state.tick()).catch_unwind().await.is_err() {
-            tracing::warn!(
-                partition = state.partition,
-                delivery_id = state.delivery_id.as_str(),
-                "a saga delivery partition panicked; supervision will restart it",
-            );
-            ctx.fail(Failure::Unavailable {
-                source: "a saga delivery partition panicked".into(),
-                retry_after: None,
-            });
-        }
+        state.tick().await;
     }
 
     /// A partition is driven by its own cadence, so there is no idleness for a

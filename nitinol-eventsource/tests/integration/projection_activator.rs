@@ -94,11 +94,11 @@
 //!          journal's head as the first projector was spawned, not from its
 //!          beginning
 //!
-//!   Scenario: a poller restarted by its supervision starts no second projector
-//!     Given a projector whose poller's first read panics
-//!     When the poller's supervision restarts it and it reads again
-//!     Then the one projector projects the event once, and no second
-//!          activation starts
+//!   Scenario: a poller that panics ends its projector, and none is started again
+//!     Given a projector with no idle timeout whose poller's first read panics
+//!     When the poller ends on the panic
+//!     Then the projector ends with it, having projected nothing
+//!     And no second activation starts, with nothing appended
 //!
 //!   Scenario: a read that failed does not hold back the next append's wake
 //!     Given a running projector polling every 10 s, and a journal whose reads
@@ -113,12 +113,22 @@
 //!     When the watcher reads it
 //!     Then no further activation follows
 //!
-//!   Scenario: an offset that could not be loaded is loaded again after an
-//!             idle stop, though the journal is empty
-//!     Given an empty journal, an offset store whose loads fail, and an idle
-//!           timeout shorter than the poll interval
+//!   Scenario: an offset that could not be loaded ends the activation, which is
+//!             tried again a poll interval later
+//!     Given an empty journal, and an offset store whose loads fail
+//!     When a projector with no idle timeout is spawned
+//!     Then its activation ends, and is tried again against the store once
+//!          the poll interval has passed, not at once
 //!     When the offset store recovers, with nothing appended
 //!     Then the activator activates the projector again and it starts
+//!
+//!   Scenario: the journal is not read while the offset cannot be loaded
+//!     Given an event in the journal, and an offset store whose loads fail
+//!     When a projector following every stream is spawned and its activation
+//!          is tried again
+//!     Then nothing has read the journal
+//!     When the offset store recovers
+//!     Then the projector reads the journal and projects the event
 //!
 //!   Scenario: a watcher whose head could not be read passes over no write
 //!     Given a journal whose head cannot be read as the first projector is
@@ -416,8 +426,8 @@ impl Projector<Watched> for CountingProjector {
 /// An in-memory journal whose next `load`, once armed, panics instead of
 /// reading, and counts the loads it panicked in; appends are never touched.
 ///
-/// A panic is what a poller's supervision answers with a restart: the poller
-/// turns a panicking read into a handler error, and it runs under `Restart`.
+/// A panic ends the poller that read: nothing catches it, and the poller is not
+/// rebuilt.
 #[derive(Clone, Default)]
 struct PanickyJournal {
     inner: InMemoryEventStore,
@@ -612,7 +622,8 @@ type HeadlessAtFirstStore = CustomStore<Unprovided, InMemoryOffsetStore, Unprovi
 /// leaves everything else to the journal it wraps.
 ///
 /// A projector following one stream loads that stream alone, so where no
-/// projector follows every stream, a load of every stream is the watcher's.
+/// projector follows every stream, a load of every stream is the watcher's;
+/// where the watcher is disabled, it is the poller's of a projector that does.
 #[derive(Clone, Default)]
 struct CountedJournal {
     inner: InMemoryEventStore,
@@ -748,6 +759,25 @@ async fn counted_journal_system(
                 .build(),
         ))
         .with_projection_watcher_interval(WATCHER_INTERVAL)
+        .build()
+        .await
+}
+
+/// A system with no watcher, reading `journal` and keeping its projection
+/// offsets in `offsets`.
+async fn counted_flaky_system(
+    process_system: ProcessSystem,
+    journal: &CountedJournal,
+    offsets: &FlakyOffsets,
+) -> EventSourceSystem<FlakyStore> {
+    EventSourceSystem::builder(process_system)
+        .with_persistence(PersistenceProvider::new(
+            CustomStore::builder()
+                .eventstore(journal.clone())
+                .projection_offsets(offsets.clone())
+                .build(),
+        ))
+        .without_projection_watcher()
         .build()
         .await
 }
@@ -1887,60 +1917,64 @@ async fn an_at_most_once_offset_save_that_failed_does_not_repeat_an_event() {
     );
 }
 
-// Scenario: a poller restarted by its supervision starts no second projector
+// Scenario: a poller that panics ends its projector, and none is started again
 
-/// The poller's first read panics, which its supervision answers by restarting
-/// it; the restarted poller reads again a poll interval later. A restart is
-/// finished inside the supervised process and ends nothing, so the projector
-/// that owns the poller runs on throughout: nothing may take the restart for
-/// the projector having stopped and start a second one beside it. The
-/// projector has no idle timeout, so no idle stop can be what activates it
-/// again either.
+/// The poller's first read panics. A panic ends the poller, which is not
+/// rebuilt, and the projector that owns it takes it for a bug in its own I/O
+/// layer: it ends too, failed, rather than run on with nothing reading for it.
+/// A projector that ended so is a bug to look at, which the activator does not
+/// start again. The projector has no idle timeout and nothing is appended
+/// afterwards, so neither an idle stop nor a notification can be what would
+/// activate it again; the wait afterwards outlasts the poll interval an
+/// activation that failed at its start is tried again after.
 #[tokio::test(start_paused = true)]
-async fn a_poller_restarted_by_its_supervision_starts_no_second_projector() {
+async fn a_poller_that_panics_ends_its_projector_and_no_second_one_starts() {
     // Given: an event in the journal, and a journal whose next read panics
     let journal_store = PanickyJournal::default();
     let system = panicky_journal_system(without_default_idle().await, &journal_store).await;
     let journal = system.event_store();
-    let id = ProjectionId::new("projection-activator-poller-restart");
-    let stream = AggregateId::new("projection-activator-poller-restart");
-    let event = append(&journal, &stream, 1, Watched::EVENT_TYPE).await;
+    let id = ProjectionId::new("projection-activator-poller-panic");
+    let stream = AggregateId::new("projection-activator-poller-panic");
+    append(&journal, &stream, 1, Watched::EVENT_TYPE).await;
     journal_store.panic_on_next_load();
 
-    // When: the projector is spawned, its poller's first read panics, and the
-    // restarted poller reads again
+    // When: the projector is spawned, and its poller's first read panics
     let projection = Projection::default();
     let handle = ProjectorProps::new(id.clone(), projection.producer())
         .with_event::<Watched>()
         .catchup_from_global()
         .spawn(&system)
         .await;
-    projection
-        .counted(1, "the restarted poller must hand the event over")
-        .await;
+    let handle_ref = &handle;
+    until(
+        "the projector ending with the poller that panicked",
+        move || async move { !handle_ref.is_active().await },
+    )
+    .await;
+
+    // Then: the projector ended having projected nothing
     assert_eq!(
         journal_store.panicked(),
         1,
-        "the poller's first read must have panicked, for its supervision to restart it"
+        "the poller's first read must have panicked, and nothing may have read again"
     );
-    let (system_ref, scope) = (&system, &OffsetScope::from(&id));
-    until("the projector settling the event", move || async move {
-        recorded(system_ref, scope).await == Some(event)
-    })
-    .await;
-    tokio::time::sleep(QUIET).await;
-
-    // Then
     assert_eq!(
-        (projection.activations(), projection.applied()),
-        (1, 1),
-        "a poller restarted by its supervision must leave the one projector running, so \
-         the event is projected once and no second activation starts — \
-         (activations, applied)"
+        projection.applied(),
+        0,
+        "the read that would have handed the event over panicked, and no poller may be \
+         rebuilt to read it again"
+    );
+
+    // And: no second activation starts
+    tokio::time::sleep(QUIET.max(DEFAULT_POLL_INTERVAL) * 2).await;
+    assert_eq!(
+        projection.activations(),
+        1,
+        "a projector whose poller panicked must not be activated again by the activator"
     );
     assert!(
-        handle.is_active().await,
-        "the projector must still be running: its poller's restart is not its stop"
+        !handle.is_active().await,
+        "the projector must stay ended: its poller's panic is a bug, not an outage"
     );
 }
 
@@ -2151,45 +2185,64 @@ async fn a_re_registered_projections_restored_offset_is_not_owed_again() {
     assert!(!handle.is_active().await);
 }
 
-// Scenario: an offset that could not be loaded is loaded again after an idle
-// stop, though the journal is empty
+// Scenario: an offset that could not be loaded ends the activation, which is
+// tried again a poll interval later
 
-/// With nothing in the journal the poller's read finds nothing, whether or not
-/// the offset was loaded; that is not what the activator may take for a first
-/// activation settled, or the projector would never be started again.
+/// The projector has no idle timeout, so it is not an idle stop that ends it:
+/// an activation whose offset could not be loaded fails as it starts, its
+/// store being out. The activator tries it again once the poll interval has
+/// passed rather than at once, against a store that has only just refused.
+/// With nothing in the journal and nothing appended, nothing else can be what
+/// starts it again once the store recovers.
 #[tokio::test(start_paused = true)]
-async fn an_offset_that_could_not_be_loaded_is_loaded_again_though_the_journal_is_empty() {
+async fn an_offset_that_could_not_be_loaded_ends_the_activation_and_it_is_tried_again_a_poll_interval_later(
+) {
     // Given: an empty journal, and an offset store that refuses loads
     let offsets = FlakyOffsets::default();
     let system = flaky_system(without_default_idle().await, &offsets).await;
     offsets.fail_loads(true);
     let projection = Projection::default();
 
-    // When: a projector is spawned, and stops on its idle timeout
-    assert!(IDLE < DEFAULT_POLL_INTERVAL);
+    // When: a projector with no idle timeout is spawned
+    let spawned_at = Instant::now();
     let handle = ProjectorProps::new(
-        ProjectionId::new("projection-activator-empty-journal"),
+        ProjectionId::new("projection-activator-offset-unloaded"),
         projection.producer(),
     )
     .with_event::<Watched>()
     .catchup_from_global()
-    .with_idle_timeout(IdleTimeout::After(IDLE))
     .spawn(&system)
     .await;
+
+    // Then: its activation ends, though it has no idle timeout
     let handle_ref = &handle;
     until(
-        "the projector stopping on its idle timeout",
+        "the activation ending on the offset it could not load",
         move || async move { !handle_ref.is_active().await },
     )
     .await;
 
-    // And: the offset store recovers, with nothing appended
+    // And: it is tried again against the store once the poll interval passed
     let offsets_ref = &offsets;
     until(
         "the activation being tried again against the failing store",
         move || async move { offsets_ref.refused() >= 2 },
     )
     .await;
+    let tried_again_after = spawned_at.elapsed();
+    assert!(
+        tried_again_after >= DEFAULT_POLL_INTERVAL,
+        "the activation was tried again {tried_again_after:?} after the first; an \
+         activation whose offset store was out is tried again once the poll interval \
+         ({DEFAULT_POLL_INTERVAL:?}) has passed, not at once"
+    );
+    assert_eq!(
+        projection.activations(),
+        0,
+        "no projector may be built from an offset that was not loaded"
+    );
+
+    // When: the offset store recovers, with nothing appended
     offsets.fail_loads(false);
 
     // Then: the activator starts the projector again, which builds its projector
@@ -2198,6 +2251,78 @@ async fn an_offset_that_could_not_be_loaded_is_loaded_again_though_the_journal_i
         "the projector being started with the recovered offset",
         move || async move { projection_ref.activations() >= 1 },
     )
+    .await;
+}
+
+// Scenario: the journal is not read while the offset cannot be loaded
+
+/// The projector follows every stream and the watcher is disabled, so every
+/// load of every stream the journal is handed is that projector's poller's.
+/// Read from anywhere but the offset, the journal would be read from its start
+/// with what the offset covers only skipped once it is known; an activation
+/// whose offset could not be loaded reads nothing.
+#[tokio::test(start_paused = true)]
+async fn the_journal_is_not_read_while_the_offset_cannot_be_loaded() {
+    // Given: an event in the journal, and an offset store that refuses loads
+    let journal_store = CountedJournal::default();
+    let offsets = FlakyOffsets::default();
+    let system = counted_flaky_system(without_default_idle().await, &journal_store, &offsets).await;
+    let journal = system.event_store();
+    let id = ProjectionId::new("projection-activator-unread-journal");
+    let event = append(
+        &journal,
+        &AggregateId::new("projection-activator-unread-journal"),
+        1,
+        Watched::EVENT_TYPE,
+    )
+    .await;
+    offsets.fail_loads(true);
+
+    // When: a projector following every stream is spawned, and its activation
+    // is tried again against the failing store
+    let projection = Projection::default();
+    let _handle = ProjectorProps::new(id.clone(), projection.producer())
+        .with_event::<Watched>()
+        .catchup_from_global()
+        .spawn(&system)
+        .await;
+    let offsets_ref = &offsets;
+    until(
+        "the activation being tried again against the failing store",
+        move || async move { offsets_ref.refused() >= 2 },
+    )
+    .await;
+
+    // Then: nothing has read the journal
+    assert_eq!(
+        journal_store.whole_journal_loads(),
+        0,
+        "the journal must not be read while the projector's offset cannot be loaded"
+    );
+    assert_eq!(
+        projection.activations(),
+        0,
+        "no projector may be built from an offset that was not loaded"
+    );
+
+    // When: the offset store recovers
+    offsets.fail_loads(false);
+
+    // Then: the projector reads the journal and projects the event
+    projection
+        .counted(
+            1,
+            "the projector must read the journal once its offset has been loaded",
+        )
+        .await;
+    assert!(
+        journal_store.whole_journal_loads() >= 1,
+        "the event can only have been projected from a read of the journal"
+    );
+    let (system_ref, scope) = (&system, &OffsetScope::from(&id));
+    until("the projector settling the event", move || async move {
+        recorded(system_ref, scope).await == Some(event)
+    })
     .await;
 }
 
