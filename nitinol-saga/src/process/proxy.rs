@@ -19,8 +19,7 @@ use crate::saga::Saga;
 /// The manager's source partitions — one per declared source and partition —
 /// and every instance it spawned are runtime children of the manager process, so its
 /// lifetime bounds the whole fan-out. Dropping every copy of this handle does
-/// not affect them — only stopping the manager (e.g. via [`Self::stop`] or
-/// supervision) does.
+/// not affect them — only stopping the manager (e.g. via [`Self::stop`]) does.
 pub struct SagaManagerProxy<S: Saga> {
     inner: ProcessProxy<SagaManagerProcess<S>>,
 }

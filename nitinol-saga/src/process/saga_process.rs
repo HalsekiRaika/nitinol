@@ -466,14 +466,13 @@ impl<S: Saga> Receive<UpstreamMessage<S::Subscribe>> for SagaProcess<S> {
         let mut ictx = self.interpreter_ctx(ctx, Some(input_position));
         // An append the effect required never landed, so no position was
         // written and this input is not consumed.  Reported and answered as
-        // unsettled rather than as an error: raising it would put this process
-        // through handler-failure supervision, and a saga that stops here is
-        // exactly what must not happen — staying alive is what lets the *next*
-        // input retry the decision, including an `End` whose `Ended` fact did
-        // not land. Nothing durable claims the record either, so the source
-        // partition reads no further and hands it again on its next turn, and
-        // a restart reads it again from the offset below it: the journal names
-        // no position for it, which this failure left exactly where it was.
+        // unsettled rather than as an error: the record did reach `handle`,
+        // only the decision it led to is in no store. Nothing durable claims
+        // the record, so the source partition reads no further and hands it
+        // again on its next turn, which retries the decision, including an
+        // `End` whose `Ended` fact did not land; a restart reads it again from
+        // the offset below it: the journal names no position for it, which
+        // this failure left exactly where it was.
         match interpreter::run_saga_effect(effect, &mut ictx).await {
             InterpretOutcome::AppendFailed => {
                 tracing::error!(

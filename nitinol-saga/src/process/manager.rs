@@ -184,10 +184,10 @@ impl<S: Saga> Process for SagaManagerProcess<S> {
             PartitionNotice::Pending | PartitionNotice::Ended => return,
             PartitionNotice::NotAPartition => {}
         }
-        // However an instance stopped — passivated by its idle timeout, or
-        // stopped by its own handler-failure supervision — it must leave the
-        // registry, so the next event for that correlation id spawns a replayed
-        // successor instead of being delivered into a dead process.
+        // However an instance stopped — by its idle timeout, `stop_self`, a
+        // `Failure` it declared or a panic — it must leave the registry, so
+        // the next event for that correlation id spawns a replayed successor
+        // instead of being delivered into a dead process.
         self.instances
             .retain(|_, proxy| proxy.pid() != terminated.who);
     }

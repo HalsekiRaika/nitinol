@@ -123,16 +123,15 @@ pub(crate) struct SagaInstanceSpec<S: Saga> {
 
 /// How a saga instance is built: the capabilities in, the saga out.
 ///
-/// Shared because the runtime rebuilds the process from it on every supervised
-/// restart, and a manager hands the same one to every instance it spawns.
+/// Shared because `Props` builds the process from a producer, and a manager
+/// hands the same one to every instance it spawns.
 pub(crate) type SagaProducer<S> = Arc<dyn Fn(SagaComponents<S>) -> S + Send + Sync>;
 
 impl<S: Saga> SagaInstanceSpec<S> {
     /// Declare the runtime process for this instance.
     ///
     /// The ingredients are captured by the producer closure rather than moved
-    /// out of it, because the runtime rebuilds the process from that closure on
-    /// every supervised restart.
+    /// out of it, because `Props` takes the producer as an `Fn`.
     pub(crate) fn into_props(self) -> Props<SagaProcess<S>> {
         Props::new(move || {
             // One view per incarnation, shared between the saga's own `Deadline`
