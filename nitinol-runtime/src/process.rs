@@ -62,7 +62,7 @@ pub use self::{
 
 pub use crate::error::BoxError;
 
-pub(crate) use self::dead_letter::{DeadLetterProcess, DeadLetterProxy};
+pub(crate) use self::dead_letter::{DeadLetterProcess, DeadLetterProxy, Flush};
 pub(crate) use self::registry::*;
 pub(crate) use self::resident::ResidentTable;
 

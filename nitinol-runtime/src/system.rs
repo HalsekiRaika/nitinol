@@ -1,14 +1,15 @@
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::error::SendError;
+use crate::error::{SendError, ShutdownTimeout};
 use crate::ident::{Pid, ProcessName};
 use crate::process::spawn::SpawnEnv;
 use crate::process::spawnable::SpawnDispatch;
 use crate::process::{
-    AnyProxy, BoxedMessage, DeadLetterProcess, DeadLetterProxy, MailboxCapacity, PipeCapacity,
-    Process, ProcessProxy, ProcessRegistry, Props, Receive, Resident, ResidentTable, StashCapacity,
-    Stream, SupervisionStrategy,
+    AnyProxy, BoxedMessage, DeadLetterProcess, DeadLetterProxy, Flush, MailboxCapacity,
+    PipeCapacity, Process, ProcessProxy, ProcessRegistry, Props, Receive, Resident, ResidentTable,
+    StashCapacity, Stream, SupervisionStrategy,
 };
 
 /// The well-known topic name for the dead-letter stream.
@@ -135,7 +136,7 @@ impl ProcessSystemBuilder {
         ProcessSystem {
             inner: Arc::new(SystemInner {
                 registry,
-                dead_letter_proxy: DeadLetterProxy::new(dl_process.user_tx.clone()),
+                dead_letter_process: dl_process,
                 dead_letter_stream: DeadLetterStream(dl_stream),
                 residents: ResidentTable::new(),
                 default_idle_timeout: self.default_idle_timeout,
@@ -161,6 +162,9 @@ impl ProcessSystemBuilder {
 /// [`build`][ProcessSystemBuilder::build] settles them; a built system has no
 /// way to be reconfigured, so no clone can observe defaults that differ from
 /// another's.
+///
+/// Dropping a `ProcessSystem`, even its last clone, stops no process; stop them
+/// all with [`Shutdown`].
 #[derive(Clone)]
 pub struct ProcessSystem {
     inner: Arc<SystemInner>,
@@ -169,7 +173,7 @@ pub struct ProcessSystem {
 /// The instance every [`ProcessSystem`] handle shares.
 struct SystemInner {
     registry: ProcessRegistry,
-    dead_letter_proxy: DeadLetterProxy,
+    dead_letter_process: ProcessProxy<DeadLetterProcess>,
     dead_letter_stream: DeadLetterStream,
     residents: ResidentTable,
     default_idle_timeout: Option<Duration>,
@@ -248,6 +252,14 @@ impl ProcessSystem {
     /// [`SpawnError`](crate::error::SpawnError) if a stream already exists for
     /// its topic.
     ///
+    /// # Shutdown
+    ///
+    /// Once a [`shutdown`](Shutdown::shutdown) has begun, the process is not
+    /// started: the proxy returned names a process that never ran, whose
+    /// [`state`](ProcessProxy::state) is
+    /// [`Stopped`](crate::ProcessState::Stopped). A `StreamProps` is still
+    /// `Ok` with such a proxy.
+    ///
     /// # Panics
     ///
     /// Panics if called outside a Tokio runtime.
@@ -264,6 +276,15 @@ impl ProcessSystem {
     /// same process, and concurrent first calls start only one. The process is
     /// never reaped by an idle timeout (see [`Resident`]).
     ///
+    /// # Shutdown
+    ///
+    /// Once a [`shutdown`](Shutdown::shutdown) has begun, a type not started
+    /// before is not started now: the proxy returned names a process that never
+    /// ran, whose [`state`](ProcessProxy::state) is
+    /// [`Stopped`](crate::ProcessState::Stopped), and later calls return it
+    /// too. A type started before returns its process, stopped by the
+    /// shutdown.
+    ///
     /// # Panics
     ///
     /// Panics if called outside a Tokio runtime, or if the task that starts the
@@ -279,7 +300,7 @@ impl ProcessSystem {
     fn spawn_env(&self) -> SpawnEnv {
         SpawnEnv::top_level(
             self.inner.registry.clone(),
-            self.inner.dead_letter_proxy.clone(),
+            DeadLetterProxy::new(self.inner.dead_letter_process.user_tx.clone()),
             self.inner.default_idle_timeout,
             self.inner.default_mailbox_capacity,
             self.inner.default_stash_capacity,
@@ -296,5 +317,186 @@ impl ProcessSystem {
     /// is none.
     pub async fn lookup_by_name(&self, name: &ProcessName) -> Option<AnyProxy> {
         self.inner.registry.lookup_by_name(name).await
+    }
+
+    /// Returns where the system is in its lifecycle now.
+    ///
+    /// Every clone of this system reads the same state.
+    pub fn state(&self) -> SystemState {
+        let registry = &self.inner.registry;
+        // Two reads, yet consistent: a closed registry never reopens, and once
+        // closed it only loses processes, so an empty one stays empty.
+        if !registry.is_closed() {
+            SystemState::Running
+        } else if registry.pids().is_empty() {
+            SystemState::Stopped
+        } else {
+            SystemState::ShuttingDown
+        }
+    }
+
+    /// Every registered process but the dead-letter stream and process.
+    fn user_pids(&self) -> Vec<Pid> {
+        let infrastructure = [
+            self.inner.dead_letter_process.pid(),
+            self.inner.dead_letter_stream.pid(),
+        ];
+        self.inner
+            .registry
+            .pids()
+            .into_iter()
+            .filter(|pid| !infrastructure.contains(pid))
+            .collect()
+    }
+
+    /// Returns once `done` holds, re-checking it after each process leaves the
+    /// registry.
+    async fn wait_until(&self, mut done: impl FnMut() -> bool) {
+        // Subscribed before `done` is first read, so a process leaving between
+        // that read and the wait still wakes it.
+        let mut unregistered = self.inner.registry.subscribe_unregistered();
+        while !done() {
+            unregistered
+                .changed()
+                .await
+                .expect("the registry this system holds keeps the sender alive");
+        }
+    }
+
+    /// Stops `proxy`'s process and returns once it has left the registry.
+    async fn stop_and_wait<P: Process>(&self, proxy: &ProcessProxy<P>) {
+        // A process already stopped by a concurrent shutdown refuses the Stop,
+        // and has left or is leaving the registry all the same.
+        let _ = proxy.stop().await;
+        let pid = proxy.pid();
+        self.wait_until(|| !self.inner.registry.pids().contains(&pid))
+            .await;
+    }
+}
+
+/// Where a [`ProcessSystem`] is in its lifecycle.
+///
+/// Read with [`ProcessSystem::state`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemState {
+    /// No [`shutdown`](Shutdown::shutdown) has begun, and spawns start
+    /// processes.
+    Running,
+    /// A shutdown has begun, and some process, perhaps one of the dead-letter
+    /// processes, has not stopped yet. Spawns are refused.
+    ShuttingDown,
+    /// Every process has stopped, the dead-letter processes included. Spawns
+    /// are refused.
+    Stopped,
+}
+
+/// A system that can stop every process it hosts.
+///
+/// [`shutdown`](Self::shutdown) sends a stop to every process without a
+/// parent, refuses every later spawn, and returns once every process has
+/// stopped.
+///
+/// # The order of a shutdown
+///
+/// 1. Spawns are refused from here on, through every handle and from inside
+///    any process.
+/// 2. Every process without a parent is sent a stop, as by
+///    [`ProcessProxy::stop`]: it finishes the message it is handling, runs
+///    [`on_stop`](Process::on_stop), and stops its children.
+///    A child is not sent one; its parent stops it. Nor is the process that
+///    waits for the reply of an
+///    [`ask_with_timeout`](ProcessProxy::ask_with_timeout): it leaves once the
+///    reply arrives or its destination stops, so the asker gets the reply
+///    rather than a timeout.
+/// 3. Once every one of those processes has left, the dead-letter process
+///    handles every dead letter already sent to it, including those sent from
+///    `on_stop`, and stops.
+/// 4. The dead-letter stream stops last.
+///
+/// # A refused spawn
+///
+/// A spawn made after the shutdown began returns a proxy, as ever, to a process
+/// that never started: its [`state`](ProcessProxy::state) is
+/// [`Stopped`](crate::ProcessState::Stopped) from the start, its
+/// [`on_start`](Process::on_start) does not run, and
+/// [`tell`](ProcessProxy::tell), [`ask`](ProcessProxy::ask) and
+/// [`stop`](ProcessProxy::stop) fail as they do for a stopped process.
+///
+/// # When the time runs out
+///
+/// [`shutdown_with_timeout`](Self::shutdown_with_timeout) forces nothing. The
+/// processes still registered keep running towards their end, spawns stay
+/// refused, the system reads [`SystemState::ShuttingDown`], and a later
+/// `shutdown` waits for the rest. A process that must not be waited for can be
+/// found with [`ProcessSystem::lookup`] and poisoned.
+///
+/// # What this is not
+///
+/// - **Not [`Drop`].** Dropping a system stops nothing: stopping takes an
+///   `.await`, and other clones may still be in use. A shutdown is the explicit
+///   step that stops processes, in the order above.
+/// - **Not [`ProcessProxy::stop`].** `stop` asks one process to stop, and that
+///   process stops its own children. A shutdown asks the system: it stops every
+///   process without a parent, refuses later spawns, and waits for every
+///   process to leave.
+/// - **Like a graceful server shutdown, with two differences.** As with axum or
+///   Tokio, new work is refused at once and the work in progress is waited for.
+///   Here a refusal appears as the proxy of a process that never started rather
+///   than as an error, and a timeout hands back what is still running rather
+///   than ending it.
+pub trait Shutdown {
+    /// Sends a stop to every process without a parent, refuses every later
+    /// spawn, and returns once every process has stopped.
+    ///
+    /// Calling it again, from any clone, at the same time or later, returns
+    /// once the same is true.
+    fn shutdown(&self) -> impl Future<Output = ()> + Send;
+
+    /// [`shutdown`](Self::shutdown), waited for at most `timeout`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ShutdownTimeout`] naming the processes still registered if
+    /// they have not all stopped within `timeout`. Nothing is forced; see
+    /// [the trait docs](Self#when-the-time-runs-out).
+    fn shutdown_with_timeout(
+        &self,
+        timeout: Duration,
+    ) -> impl Future<Output = Result<(), ShutdownTimeout>> + Send;
+}
+
+impl Shutdown for ProcessSystem {
+    async fn shutdown(&self) {
+        let registry = &self.inner.registry;
+        registry.close();
+
+        // `close` and `register` take the same lock, so no top-level process
+        // joins after this read: one pass reaches each of them.
+        for pid in registry.top_level_pids() {
+            if let Some(proxy) = registry.lookup(pid).await {
+                // A process that has already stopped refuses the Stop, and
+                // needs none.
+                let _ = proxy.stop().await;
+            }
+        }
+        self.wait_until(|| self.user_pids().is_empty()).await;
+
+        // A lifecycle loop takes a Stop ahead of its mailbox and drops what is
+        // still queued, which here is the dead letters the user processes sent
+        // from `on_stop`. `Flush` is answered only after every envelope queued
+        // ahead of it, so they are handled before the Stop is sent. It fails
+        // only if a concurrent shutdown already stopped the process.
+        let dead_letter_process = &self.inner.dead_letter_process;
+        let _ = dead_letter_process.ask(Flush).await;
+        self.stop_and_wait(dead_letter_process).await;
+        self.stop_and_wait(&self.inner.dead_letter_stream.0).await;
+    }
+
+    async fn shutdown_with_timeout(&self, timeout: Duration) -> Result<(), ShutdownTimeout> {
+        tokio::time::timeout(timeout, self.shutdown())
+            .await
+            .map_err(|_| ShutdownTimeout {
+                remaining: self.user_pids(),
+            })
     }
 }

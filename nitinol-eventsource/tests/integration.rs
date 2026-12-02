@@ -103,6 +103,8 @@ mod query;
 mod replay;
 #[path = "integration/retry_policy.rs"]
 mod retry_policy;
+#[path = "integration/shutdown.rs"]
+mod shutdown;
 #[path = "integration/snapshot_persistor.rs"]
 mod snapshot_persistor;
 #[path = "integration/snapshot_uses_the_codec_its_aggregate_names.rs"]

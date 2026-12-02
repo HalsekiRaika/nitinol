@@ -28,6 +28,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Unavailable`, and whether its `Restart` strategy had used up its restarts.
   A failure declared in `on_stop` does not apply the strategy; it turns a
   `Stopped` or `Timeout` end into `Failed { at: Stop, .. }`.
+- (`nitinol-runtime`): `Shutdown`, implemented by `ProcessSystem`, stops every
+  process of a system. `shutdown()` refuses every later spawn, sends a stop to
+  each process without a parent (a child is stopped by its parent), and
+  returns once every process has left, the dead-letter process (after
+  handling the dead letters sent from `on_stop`) and the dead-letter stream
+  last. A spawn refused this way still returns a proxy, to a process that
+  never started: its `state()` is `Stopped`, its `on_start` does not run, and
+  `tell`, `ask` and `stop` fail as for a stopped process; a `StreamProps` is
+  `Ok` with such a proxy. `shutdown_with_timeout` returns
+  `error::ShutdownTimeout`, whose `remaining` names the processes still
+  registered, and forces nothing: a later `shutdown()` waits for the rest.
+  Dropping a `ProcessSystem` still stops nothing.
+- (`nitinol-runtime`): `SystemState` and `ProcessSystem::state`, which read
+  `Running` until a shutdown begins, `ShuttingDown` while any process is
+  still registered, and `Stopped` once none is.
+- (`nitinol-eventsource`): `EventSourceSystem` and `ContingentSystem`
+  implement `Shutdown` by shutting down their `ProcessSystem`, and
+  `Shutdown` is re-exported so they can be shut down without a direct
+  dependency on `nitinol-runtime`.
 
 ### Changed
 

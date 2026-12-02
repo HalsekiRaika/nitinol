@@ -2,13 +2,13 @@
 //!
 //! [`SpawnEnv`] captures the resolved parameters that are constant for all spawns
 //! within a single call site (`ProcessSystem` or `ProcessContext`) — registry,
-//! dead-letter proxy, default idle timeout, default capacities, and optional
-//! parent Pid.
+//! dead-letter proxy, default idle timeout, default capacities, and the
+//! [`Origin`] each spawn is registered with.
 //!
 //! Both `ProcessSystem` (top-level spawns, no parent) and `ProcessContext`
 //! (child spawns, parent = self) construct a `SpawnEnv` and delegate to
 //! `spawn`, so that `Props` decomposition, idle-timeout / capacity
-//! resolution, and parent-Pid propagation are handled exactly once.
+//! resolution, and origin propagation are handled exactly once.
 
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use crate::process::dead_letter::DeadLetterProxy;
 use crate::process::driver::Driver;
 use crate::process::lifecycle::{self, LifecycleConfig};
 use crate::process::props::{self, MailboxCapacity, PipeCapacity, Props, StashCapacity};
-use crate::process::registry::ProcessRegistry;
+use crate::process::registry::{Origin, ProcessRegistry};
 use crate::process::{Process, ProcessProxy};
 
 /// Resolved spawn context — the parameters common to all spawns within one
@@ -37,7 +37,7 @@ pub(crate) struct SpawnEnv {
     default_mailbox_capacity: MailboxCapacity,
     default_stash_capacity: StashCapacity,
     default_pipe_capacity: PipeCapacity,
-    parent: Option<Pid>,
+    origin: Origin,
 }
 
 impl SpawnEnv {
@@ -58,7 +58,7 @@ impl SpawnEnv {
             default_mailbox_capacity,
             default_stash_capacity,
             default_pipe_capacity,
-            parent: None,
+            origin: Origin::TopLevel,
         }
     }
 
@@ -80,7 +80,7 @@ impl SpawnEnv {
             default_mailbox_capacity,
             default_stash_capacity,
             default_pipe_capacity,
-            parent: Some(parent_pid),
+            origin: Origin::Child(parent_pid),
         }
     }
 
@@ -98,7 +98,7 @@ impl SpawnEnv {
             default_mailbox_capacity: MailboxCapacity::Inherit,
             default_stash_capacity: StashCapacity::Inherit,
             default_pipe_capacity: PipeCapacity::Inherit,
-            parent: None,
+            origin: Origin::Detached,
         }
     }
 
@@ -128,7 +128,7 @@ impl SpawnEnv {
             timeout,
             dead_letter: self.dead_letter.clone(),
             supervision: parts.supervision,
-            parent: self.parent,
+            origin: self.origin,
             default_idle_timeout: self.default_idle_timeout,
             default_mailbox_capacity: self.default_mailbox_capacity,
             default_stash_capacity: self.default_stash_capacity,

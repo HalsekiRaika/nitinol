@@ -1,8 +1,12 @@
+use std::future::Future;
+use std::time::Duration;
+
 use nitinol_contract::Aggregate;
 use nitinol_persistence::provider::Store;
 use nitinol_persistence::store::{Album, Journal};
 use nitinol_persistence::AggregateId;
-use nitinol_runtime::{IdleTimeout, ProcessSystem};
+use nitinol_runtime::error::ShutdownTimeout;
+use nitinol_runtime::{IdleTimeout, ProcessSystem, Shutdown};
 
 use super::{Node, SnapshotSource};
 use crate::process::props::resolving_reference;
@@ -53,6 +57,21 @@ impl Store for ErasedStore {
 
     fn snapshot_slot(&self) -> Option<Album> {
         self.snapshots.clone()
+    }
+}
+
+/// Shuts down the [`ProcessSystem`] this system runs on, the one its typed
+/// system runs on too.
+impl Shutdown for ContingentSystem {
+    fn shutdown(&self) -> impl Future<Output = ()> + Send {
+        self.process_system().shutdown()
+    }
+
+    fn shutdown_with_timeout(
+        &self,
+        timeout: Duration,
+    ) -> impl Future<Output = Result<(), ShutdownTimeout>> + Send {
+        self.process_system().shutdown_with_timeout(timeout)
     }
 }
 

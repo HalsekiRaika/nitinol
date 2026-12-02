@@ -18,7 +18,7 @@ use crate::process::driver::{
 use crate::process::finalize::Finalizer;
 use crate::process::pid_set::PidSet;
 use crate::process::props::{MailboxCapacity, PipeCapacity, StashCapacity};
-use crate::process::registry::ProcessRegistry;
+use crate::process::registry::{Origin, ProcessRegistry};
 use crate::process::signal::SystemSignal;
 use crate::process::supervision::{
     supervise, Recovery, RestartTracker, StopFailure, SupervisionConfig,
@@ -42,7 +42,7 @@ pub(crate) struct LifecycleConfig<P: Process, D: Driver<P>> {
     pub(crate) timeout: Option<Duration>,
     pub(crate) dead_letter: Option<DeadLetterProxy>,
     pub(crate) supervision: SupervisionConfig<P>,
-    pub(crate) parent: Option<Pid>,
+    pub(crate) origin: Origin,
     pub(crate) default_idle_timeout: Option<Duration>,
     pub(crate) default_mailbox_capacity: MailboxCapacity,
     pub(crate) default_stash_capacity: StashCapacity,
@@ -61,7 +61,7 @@ pub(crate) async fn run<P: Process, D: Driver<P>>(cfg: LifecycleConfig<P, D>) ->
         timeout,
         dead_letter,
         supervision,
-        parent,
+        origin,
         default_idle_timeout,
         default_mailbox_capacity,
         default_stash_capacity,
@@ -83,9 +83,16 @@ pub(crate) async fn run<P: Process, D: Driver<P>>(cfg: LifecycleConfig<P, D>) ->
     };
 
     let any_proxy = proxy.clone().into();
-    registry
-        .register(pid, any_proxy, process_name.as_ref())
+    let registered = registry
+        .register(pid, any_proxy, process_name.as_ref(), origin)
         .await;
+    if registered.is_err() {
+        // The registry closed for a shutdown: the process never starts. Its
+        // receivers are dropped on return, so the proxy's channels are closed
+        // and every send through it is refused.
+        proxy.state.store(ProcessState::Stopped);
+        return proxy;
+    }
 
     let stash_driver = StashDriver::<P>::new(stash_capacity);
     let stash_handle = stash_driver.handle();
@@ -114,7 +121,7 @@ pub(crate) async fn run<P: Process, D: Driver<P>>(cfg: LifecycleConfig<P, D>) ->
         dead_letter,
         supervision,
         self_proxy: proxy.clone(),
-        parent,
+        parent: origin.parent(),
         default_idle_timeout,
         default_mailbox_capacity,
         default_stash_capacity,
@@ -821,8 +828,9 @@ mod tests {
             state: SharedProcessState::new(),
         };
         registry
-            .register(watcher_pid, watcher_proxy.into(), None)
-            .await;
+            .register(watcher_pid, watcher_proxy.into(), None, Origin::TopLevel)
+            .await
+            .expect("a new registry is open");
 
         let (args, sys_tx) = loop_args(
             registry,

@@ -26,6 +26,11 @@ use crate::process::{AnyProxy, IdleTimeout, Process, ProcessProxy, Props};
 /// `spawn_resident` settles that over whatever `props` returned, so an
 /// implementor has no reason to reach for
 /// [`Props::with_idle_timeout`](crate::Props::with_idle_timeout).
+///
+/// A resident type never started before the system's
+/// [`shutdown`](crate::Shutdown) began resolves to a stopped one. A resident
+/// already started keeps its proxy, so it reads as stopped once the shutdown
+/// has completed, not while its `on_stop` is still running.
 pub trait Resident: Process + Sized {
     /// The lifecycle to start the first time this type is asked for.
     fn props() -> Props<Self>;

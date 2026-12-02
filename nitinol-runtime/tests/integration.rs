@@ -1,5 +1,7 @@
 //! The integration tests of `nitinol-runtime`, compiled into one binary.
 
+#[path = "common/capture.rs"]
+mod capture;
 #[path = "common/helpers.rs"]
 mod common;
 
@@ -51,6 +53,8 @@ mod props_supervision_smart_ctor;
 mod props_with_driver;
 #[path = "integration/self_proxy.rs"]
 mod self_proxy;
+#[path = "integration/shutdown.rs"]
+mod shutdown;
 #[path = "integration/spawn.rs"]
 mod spawn;
 #[path = "integration/spawn_identity.rs"]

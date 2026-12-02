@@ -18,6 +18,9 @@
 //!   [`MailboxCapacity::bounded`](crate::MailboxCapacity::bounded) or
 //!   [`SupervisionStrategy::restart`](crate::SupervisionStrategy::restart) is
 //!   given an invalid argument.
+//! - [`ShutdownTimeout`] is returned when
+//!   [`Shutdown::shutdown_with_timeout`](crate::Shutdown::shutdown_with_timeout)
+//!   runs out of time before every process has stopped.
 //!
 //! [`BoxError`] is not returned by an operation: it is the cause a process
 //! gives when it declares a [`Failure`](crate::process::Failure).
@@ -68,6 +71,21 @@ pub enum AskError<E: std::error::Error> {
 pub struct SpawnError {
     /// The topic that already has a stream.
     pub topic: String,
+}
+
+/// The error returned by
+/// [`Shutdown::shutdown_with_timeout`](crate::Shutdown::shutdown_with_timeout)
+/// when processes are still registered as the time runs out.
+///
+/// Nothing is forced: the system stays
+/// [`ShuttingDown`](crate::SystemState::ShuttingDown), and a later
+/// [`shutdown`](crate::Shutdown::shutdown) waits for the rest.
+#[derive(Debug, thiserror::Error)]
+#[error("shutdown timed out with {} process(es) still registered", remaining.len())]
+pub struct ShutdownTimeout {
+    /// Every process still registered, children included, apart from the
+    /// system's own dead-letter processes.
+    pub remaining: Vec<Pid>,
 }
 
 /// Errors surfaced by [`ProcessContext::stash`](crate::process::ProcessContext::stash).

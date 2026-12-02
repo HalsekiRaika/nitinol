@@ -138,6 +138,14 @@ impl<P: Process> ProcessContext<P> {
     /// For a [`StreamProps`](crate::StreamProps), returns
     /// [`SpawnError`](crate::error::SpawnError) if a stream already exists for
     /// its topic.
+    ///
+    /// # Shutdown
+    ///
+    /// Once a [`shutdown`](crate::Shutdown::shutdown) of the system has begun,
+    /// the child is not started: the proxy returned names a process that never
+    /// ran, whose [`state`](ProcessProxy::state) is
+    /// [`Stopped`](crate::ProcessState::Stopped), and this process does not
+    /// wait for it when it stops.
     #[allow(private_bounds)]
     pub async fn spawn_child<S: SpawnDispatch>(&mut self, spawnable: S) -> S::Output {
         let env = SpawnEnv::child(

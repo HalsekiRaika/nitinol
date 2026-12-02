@@ -165,4 +165,6 @@ pub use self::process::{
     StashCapacity, Stream, StreamProps, Subscriber, SupervisionStrategy, SuppressDeadLetterLog,
     Terminated, TerminatedReason,
 };
-pub use self::system::{DeadLetterStream, ProcessSystem, ProcessSystemBuilder};
+pub use self::system::{
+    DeadLetterStream, ProcessSystem, ProcessSystemBuilder, Shutdown, SystemState,
+};
