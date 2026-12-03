@@ -4,8 +4,8 @@
 //! - Normal input is parsed and doubled correctly ("42" → "42 * 2 = 84")
 //! - success_count increments on each successful parse
 //! - Invalid input causes the handler to return ParseError (surfaced as AskError::Handler)
-//! - Stop strategy: a handler error causes the process to stop and unregister
-//! - Restart strategy: a handler error causes the process to restart (stays in registry)
+//! - Stop strategy: a declared failure causes the process to stop and unregister
+//! - Restart strategy: a declared failure causes the process to restart (stays in registry)
 //! - Restart resets success_count to 0 — the factory closure creates a brand-new instance
 //! - The restarted instance handles subsequent valid messages correctly
 //! - Rate limit exceeded causes permanent stop and unregister
@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use nitinol_runtime::{ProcessSystem, Props, SupervisionStrategy};
 
-use supervision::transformer::{DataTransformer, GetSuccessCount, Parse};
+use supervision::transformer::{DataTransformer, GetSuccessCount, Parse, UpstreamDown};
 
 // ─── valid_input_returns_doubled_result ──────────────────────────────────────
 
@@ -120,8 +120,8 @@ async fn stop_strategy_unregisters_process_after_error() {
     let pid = proxy.pid();
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    // When: an invalid message triggers ParseError; supervision Stop fires after the reply
-    let _ = proxy.ask(Parse("abc".to_string())).await;
+    // When: the handler declares a failure; supervision Stop fires after the reply
+    let _ = proxy.ask(UpstreamDown).await;
     // Allow the supervision stop and registry unregister to complete
     tokio::time::sleep(Duration::from_millis(100)).await;
 
@@ -146,8 +146,8 @@ async fn restart_strategy_keeps_process_in_registry() {
     let pid = proxy.pid();
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    // When: an invalid message triggers ParseError; supervision Restart fires
-    let _ = proxy.ask(Parse("bad_input".to_string())).await;
+    // When: the handler declares a failure; supervision Restart fires
+    let _ = proxy.ask(UpstreamDown).await;
     // Allow the restart (on_stop + factory + on_start) to complete
     tokio::time::sleep(Duration::from_millis(100)).await;
 
@@ -165,7 +165,7 @@ async fn restart_strategy_keeps_process_in_registry() {
 
 #[tokio::test]
 async fn restart_resets_success_count_to_zero() {
-    // Given: a DataTransformer that has accumulated successes before an error
+    // Given: a DataTransformer that has accumulated successes before a failure
     //
     // This test demonstrates WHY Props uses a factory closure:
     // on restart the runtime calls the closure again, creating a fresh instance
@@ -192,8 +192,8 @@ async fn restart_resets_success_count_to_zero() {
         .expect("ask GetSuccessCount should succeed");
     assert_eq!(count_before, 2, "precondition: 2 successes before restart");
 
-    // When: an invalid message triggers a restart (factory closure re-invoked)
-    let _ = proxy.ask(Parse("not_a_number".to_string())).await;
+    // When: a declared failure triggers a restart (factory closure re-invoked)
+    let _ = proxy.ask(UpstreamDown).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     // Then: success_count is 0 on the new instance
@@ -213,7 +213,7 @@ async fn restart_resets_success_count_to_zero() {
 
 #[tokio::test]
 async fn restarted_process_handles_subsequent_valid_messages() {
-    // Given: a DataTransformer that has already restarted once after a parse error
+    // Given: a DataTransformer that has already restarted once after a failure
     let system = ProcessSystem::new().await;
     let props = Props::new(DataTransformer::new).with_supervision_strategy(
         SupervisionStrategy::restart(3, Duration::from_secs(10)).expect("valid restart config"),
@@ -222,7 +222,7 @@ async fn restarted_process_handles_subsequent_valid_messages() {
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     // Trigger a restart
-    let _ = proxy.ask(Parse("oops".to_string())).await;
+    let _ = proxy.ask(UpstreamDown).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     // When: a valid message is sent to the restarted instance
@@ -260,13 +260,13 @@ async fn rate_limit_exceeded_causes_permanent_stop() {
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     // Trigger 2 restarts (within the allowed limit)
-    let _ = proxy.ask(Parse("bad1".to_string())).await;
+    let _ = proxy.ask(UpstreamDown).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let _ = proxy.ask(Parse("bad2".to_string())).await;
+    let _ = proxy.ask(UpstreamDown).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     // Trigger the third failure — exceeds the rate limit → permanent stop
-    let _ = proxy.ask(Parse("bad3".to_string())).await;
+    let _ = proxy.ask(UpstreamDown).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     // Then: the process is permanently stopped and unregistered

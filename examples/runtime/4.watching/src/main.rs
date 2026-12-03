@@ -127,9 +127,10 @@ async fn main() {
     // 2. Transformer receives `Terminated { why: Stopped }` via `on_terminated`
     //    and sets `downstream_alive = false`.
     // 3. The next `Transform` message causes the handler to return
-    //    `Err(DownstreamTerminated)`.  `SupervisionStrategy::Stop` fires and
-    //    stops the Transformer.
-    // 4. Producer receives `Terminated { why: Stopped }` for the Transformer.
+    //    `Err(DownstreamTerminated)` and to declare `Failure::Unavailable`.
+    //    `SupervisionStrategy::Stop` fires and stops the Transformer.
+    // 4. Producer receives `Terminated { why: Failed { .. } }` for the
+    //    Transformer.
     //
     // This shows how a single downstream failure propagates up through the
     // pipeline using only the watch API — no explicit coordination needed.

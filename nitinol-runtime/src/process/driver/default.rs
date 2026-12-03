@@ -1,6 +1,5 @@
 use std::future::Future;
 
-use crate::error::HandlerError;
 use crate::process::driver::Driver;
 use crate::process::{Process, ProcessContext};
 
@@ -27,12 +26,7 @@ impl<P: Process> Driver<P> for DefaultDriver {
         std::future::pending()
     }
 
-    async fn apply(
-        &mut self,
-        _state: &mut P,
-        _ctx: &mut ProcessContext<P>,
-        ev: Self::Event,
-    ) -> Result<(), HandlerError> {
+    async fn apply(&mut self, _state: &mut P, _ctx: &mut ProcessContext<P>, ev: Self::Event) {
         // `Infallible` cannot be constructed, so this branch is unreachable.
         match ev {}
     }

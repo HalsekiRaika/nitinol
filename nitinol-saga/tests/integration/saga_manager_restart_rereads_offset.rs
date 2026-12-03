@@ -1,53 +1,100 @@
-//! A source partition rebuilt by supervision resumes from what the store holds
-//! then.
+//! A source partition that panics takes its manager down with it.
 //!
 //! ```gherkin
-//!   Scenario: a source partition restarted under supervision
+//!   Scenario: a source partition that panics ends its manager
 //!     Given a running source partition of a manager
-//!     And a recorded offset that has since moved on
-//!     When the partition fails and is rebuilt
-//!     Then its next read resumes above the offset as it now stands
+//!     When a read of its source panics
+//!     Then the manager ends, failed as for a bug rather than an outage
+//!     And nothing reads the source again
 //! ```
 //!
-//! The partition lives across the rebuild — it is the one the manager started,
-//! supervised — so where it resumes has to be read at the rebuild rather than
-//! settled once when the manager was wired. A position captured at the wiring
-//! would send the rebuilt partition back to where it began.
+//! A panic in a reader is a bug. The partition it ended is not rebuilt, and a
+//! manager left running without it would pass over that partition's records
+//! without a word, so the manager ends as well, where it can be seen.
 //!
-//! The source is left empty on purpose: with nothing to settle the partition
-//! records nothing of its own, so the only offset in the store is the one put
-//! there from outside, and a read above it can only have come from reading it.
+//! The source is left empty on purpose: with nothing to correlate no instance
+//! is started, so the reads of the source are the partition's alone.
 
 use super::delivery;
 use super::manager_offsets;
-use delivery::{delivery_system, RecordingOffsetStore};
+use delivery::{delivery_system, RecordingOffsetStore, FIXTURE_LOCK, PROBE_TIMEOUT};
 use manager_offsets::{
-    handled, made, placed_scope, quiet, spawn_offset_saga, wait_until_reads, SourceJournal,
+    handled, made, quiet, spawn_offset_saga, wait_until_gone, wait_until_reads, SourceJournal,
 };
 
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use nitinol_runtime::ident::Pid;
+use nitinol_runtime::process::{Process, ProcessContext};
+use nitinol_runtime::{FailedAt, IdleTimeout, ProcessSystem, Props, Terminated, TerminatedReason};
 use nitinol_saga::Subscription;
 
-const SOURCE: &str = "manager-rebuild-orders";
+const SOURCE: &str = "manager-partition-panic-orders";
 
-/// Slow enough that the offset below is in the store well before the read
-/// that takes the partition down.
+/// Slow enough that the watcher below has its watch in well before the read
+/// that ends the partition.
 const POLL: Duration = Duration::from_millis(200);
 
-/// The read of the source that panics, so the partition is rebuilt.
+/// The read of the source that panics.
 const FAILING_READ: usize = 3;
 
-/// An offset the partition could not have reached on its own.
-const MOVED_ON_TO: u64 = 5;
+/// Why the watched process ended, once it has.
+type Ended = Arc<Mutex<Option<TerminatedReason>>>;
+
+/// Watches one process from its start and keeps why it ended.
+struct EndWatcher {
+    target: Pid,
+    ended: Ended,
+}
+
+impl Process for EndWatcher {
+    async fn on_start(&mut self, ctx: &mut ProcessContext<Self>) {
+        ctx.watch(self.target).await;
+    }
+
+    async fn on_terminated(&mut self, terminated: Terminated, _ctx: &mut ProcessContext<Self>) {
+        if terminated.who == self.target {
+            *self.ended.lock().expect(FIXTURE_LOCK) = Some(terminated.why);
+        }
+    }
+}
+
+async fn watch_end_of(ps: &ProcessSystem, target: Pid) -> Ended {
+    let ended: Ended = Arc::new(Mutex::new(None));
+    let watching = Arc::clone(&ended);
+    ps.spawn(
+        Props::new(move || EndWatcher {
+            target,
+            ended: Arc::clone(&watching),
+        })
+        .with_idle_timeout(IdleTimeout::Persistent),
+    )
+    .await;
+    ended
+}
+
+async fn wait_for_end(ended: &Ended, label: &str) -> TerminatedReason {
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    loop {
+        if let Some(why) = *ended.lock().expect(FIXTURE_LOCK) {
+            return why;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{label}: the watcher was told of no end"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
 
 #[tokio::test]
-async fn a_rebuilt_partition_resumes_from_the_offset_now_recorded() {
+async fn a_source_partition_that_panics_ends_its_manager() {
     // Given
     let journal = SourceJournal::panicking_on_load_of(SOURCE, FAILING_READ);
     let offsets = RecordingOffsetStore::new();
     let system = delivery_system(&journal, &offsets).await;
-    let _host = spawn_offset_saga(
+    let host = spawn_offset_saga(
         &system,
         Subscription::stream(SOURCE).with_poll_interval(POLL),
         quiet(),
@@ -56,33 +103,44 @@ async fn a_rebuilt_partition_resumes_from_the_offset_now_recorded() {
         &made(),
     )
     .await;
+    let manager = host.manager().pid();
+    let ended = watch_end_of(system.process_system(), manager).await;
     wait_until_reads(&journal, SOURCE, 1, "the partition must start reading").await;
 
-    // And: the recorded offset moves on while the partition is running.
-    offsets.put(&placed_scope(0), MOVED_ON_TO);
-
-    // When: a later read takes the partition down, and supervision rebuilds it.
-    let asked_from = wait_until_reads(
+    // When: a later read of the source panics
+    wait_until_reads(
         &journal,
         SOURCE,
-        FAILING_READ + 2,
-        "the partition must be rebuilt and read again",
+        FAILING_READ,
+        "the partition must read up to the read that panics",
     )
     .await;
 
-    // Then
+    // Then: the manager ends, failed as for a bug
+    wait_until_gone(
+        system.process_system(),
+        manager,
+        "the manager whose source partition panicked must end",
+    )
+    .await;
     assert_eq!(
-        asked_from.first().copied(),
-        Some(Some(1)),
-        "with no offset recorded, the partition first reads from its floor; \
-         asked from {asked_from:?}"
+        wait_for_end(&ended, "the manager's end must reach its watcher").await,
+        TerminatedReason::Failed {
+            at: FailedAt::Running,
+            expected: false,
+            exhausted: false,
+        },
+        "a manager whose source partition panicked ends failed while running, as for a bug \
+         rather than an outage"
     );
-    let after = &asked_from[FAILING_READ..];
-    assert!(
-        after.iter().all(|from| *from == Some(MOVED_ON_TO + 1)),
-        "after the rebuild the partition resumes above the offset the store \
-         holds now, which is the only place {} could have come from; asked \
-         from {asked_from:?}",
-        MOVED_ON_TO + 1
+
+    // And: nothing reads the source again
+    tokio::time::sleep(POLL * 3).await;
+    let asked_from = journal.asked_from(SOURCE);
+    assert_eq!(
+        asked_from.len(),
+        FAILING_READ,
+        "no partition may be rebuilt to read the source after the read that panicked; \
+         asked from {asked_from:?}"
     );
 }

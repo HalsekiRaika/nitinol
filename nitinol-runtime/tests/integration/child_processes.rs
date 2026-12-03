@@ -30,12 +30,11 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, Notify};
 
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{
     Driver, Process, ProcessContext, ProcessProxy, Receive, Terminated, TerminatedReason,
 };
-use nitinol_runtime::{IdleTimeout, ProcessSystem, Props, SupervisionStrategy};
+use nitinol_runtime::{Failure, IdleTimeout, ProcessSystem, Props, SupervisionStrategy};
 
 // Shared helpers
 
@@ -1042,8 +1041,7 @@ impl Driver<TickChild> for NeverDriver {
         _state: &mut TickChild,
         _ctx: &mut ProcessContext<TickChild>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
-        Ok(())
+    ) {
     }
     fn supports_idle_timeout(&self) -> bool {
         false
@@ -1464,7 +1462,7 @@ async fn external_watcher_receives_parent_terminated_after_children_drained() {
     // why=Stopped} (children-first cleanup must not block the final watcher
     // notification path)
     wait_for_terminated(&received).await;
-    let t = received.lock().await.clone().expect(
+    let t = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(t.who, parent_pid);
@@ -1634,7 +1632,7 @@ async fn remaining_children_stopped_in_reverse_insertion_order_after_middle_chil
 struct NoOpChild;
 impl Process for NoOpChild {}
 
-/// Trigger a handler error to provoke a restart.
+/// Declare a failure to provoke a restart.
 struct TriggerRestart;
 
 struct RestartableWithChild {
@@ -1663,13 +1661,17 @@ impl Process for RestartableWithChild {
 
 impl Receive<TriggerRestart> for RestartableWithChild {
     type Response = ();
-    type Error = HandlerError;
+    type Error = std::convert::Infallible;
     async fn recv(
         &mut self,
         _: TriggerRestart,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<(), HandlerError> {
-        Err(HandlerError)
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
+        ctx.fail(Failure::Unavailable {
+            source: "restart requested by the test".into(),
+            retry_after: None,
+        });
+        Ok(())
     }
 }
 
@@ -1710,7 +1712,7 @@ async fn restart_stops_old_children_before_on_start_reruns() {
         "first child must be registered after initial on_start"
     );
 
-    // When: trigger a restart via an error-returning handler
+    // When: trigger a restart via a handler that declares a failure
     proxy
         .tell(TriggerRestart)
         .await
@@ -1796,13 +1798,17 @@ impl Process for RestartableTracksStopOrder {
 
 impl Receive<TriggerRestart> for RestartableTracksStopOrder {
     type Response = ();
-    type Error = HandlerError;
+    type Error = std::convert::Infallible;
     async fn recv(
         &mut self,
         _: TriggerRestart,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<(), HandlerError> {
-        Err(HandlerError)
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
+        ctx.fail(Failure::Unavailable {
+            source: "restart requested by the test".into(),
+            retry_after: None,
+        });
+        Ok(())
     }
 }
 
@@ -1932,7 +1938,7 @@ async fn restart_on_stop_fires_before_child_on_stop() {
     // Wait for the first child to start so we know a child exists to stop.
     wait_for_flag(&child_state.started).await;
 
-    // Trigger a restart via an error-returning handler.
+    // Trigger a restart via a handler that declares a failure.
     proxy
         .tell(TriggerRestart)
         .await
@@ -2019,13 +2025,17 @@ impl Process for PoisonableRestarter {
 
 impl Receive<TriggerRestart> for PoisonableRestarter {
     type Response = ();
-    type Error = HandlerError;
+    type Error = std::convert::Infallible;
     async fn recv(
         &mut self,
         _: TriggerRestart,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<(), HandlerError> {
-        Err(HandlerError)
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
+        ctx.fail(Failure::Unavailable {
+            source: "restart requested by the test".into(),
+            retry_after: None,
+        });
+        Ok(())
     }
 }
 
@@ -2073,7 +2083,7 @@ async fn poison_during_restart_aborts_restart_and_exits_poisoned() {
         .expect("watch must succeed");
     watcher.ask(Barrier).await.expect("barrier");
 
-    // Trigger a restart via an error-returning handler.
+    // Trigger a restart via a handler that declares a failure.
     proxy
         .tell(TriggerRestart)
         .await
@@ -2092,7 +2102,7 @@ async fn poison_during_restart_aborts_restart_and_exits_poisoned() {
 
     // The parent must exit with Poisoned (not restart again).
     wait_for_terminated(&received).await;
-    let t = received.lock().await.clone().expect(
+    let t = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(
@@ -2161,13 +2171,17 @@ impl Process for RestartableWatcher {
 
 impl Receive<TriggerRestart> for RestartableWatcher {
     type Response = ();
-    type Error = HandlerError;
+    type Error = std::convert::Infallible;
     async fn recv(
         &mut self,
         _: TriggerRestart,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<(), HandlerError> {
-        Err(HandlerError)
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
+        ctx.fail(Failure::Unavailable {
+            source: "restart requested by the test".into(),
+            retry_after: None,
+        });
+        Ok(())
     }
 }
 
@@ -2332,13 +2346,17 @@ async fn non_watched_child_terminated_during_restart_not_replayed() {
 
     impl Receive<TriggerRestart> for RestartableNoWatch {
         type Response = ();
-        type Error = HandlerError;
+        type Error = std::convert::Infallible;
         async fn recv(
             &mut self,
             _: TriggerRestart,
-            _ctx: &mut ProcessContext<Self>,
-        ) -> Result<(), HandlerError> {
-            Err(HandlerError)
+            ctx: &mut ProcessContext<Self>,
+        ) -> Result<(), std::convert::Infallible> {
+            ctx.fail(Failure::Unavailable {
+                source: "restart requested by the test".into(),
+                retry_after: None,
+            });
+            Ok(())
         }
     }
 

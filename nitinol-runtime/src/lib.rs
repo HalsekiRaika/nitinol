@@ -80,11 +80,14 @@
 //!
 //! # Features
 //!
-//! **Supervision.** When a handler returns `Err`, the process's
+//! **Supervision.** A handler's `Err` is a reply to the caller and nothing
+//! more. When a process cannot go on as it is, it declares a [`Failure`] with
+//! [`ProcessContext::fail`](process::ProcessContext::fail), and its
 //! [`SupervisionStrategy`] decides what happens next: stop the process (the
 //! default), resume with the next message, or restart it from its factory, at
-//! most as often as its [`RestartConfig`] allows. Set it with
-//! [`Props::with_supervision_strategy`]. See the
+//! most as often as its [`RestartConfig`] allows. A process a failure ends is
+//! reported to its watchers as [`TerminatedReason::Failed`]. Set the strategy
+//! with [`Props::with_supervision_strategy`]. See the
 //! [`supervision`](https://github.com/HalsekiRaika/nitinol/tree/master/examples/runtime/5.supervision)
 //! example.
 //!
@@ -157,8 +160,11 @@ pub mod process;
 mod system;
 
 pub use self::process::{
-    BoxedMessage, DeadLetter, DefaultDriver, IdleTimeout, MailboxCapacity, Message, PidSet,
-    PipeCapacity, ProcessState, Props, Resident, RestartConfig, StashCapacity, Stream, StreamProps,
-    Subscriber, SupervisionStrategy, SuppressDeadLetterLog, Terminated, TerminatedReason,
+    BoxError, BoxedMessage, DeadLetter, DefaultDriver, FailedAt, Failure, IdleTimeout,
+    MailboxCapacity, Message, PidSet, PipeCapacity, ProcessState, Props, Resident, RestartConfig,
+    StashCapacity, Stream, StreamProps, Subscriber, SupervisionStrategy, SuppressDeadLetterLog,
+    Terminated, TerminatedReason,
 };
-pub use self::system::{DeadLetterStream, ProcessSystem, ProcessSystemBuilder};
+pub use self::system::{
+    DeadLetterStream, ProcessSystem, ProcessSystemBuilder, Shutdown, SystemState,
+};

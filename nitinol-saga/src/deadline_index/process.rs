@@ -4,16 +4,14 @@
 
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
-use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
-use futures_util::{FutureExt, StreamExt};
+use futures_util::StreamExt;
 
 use nitinol_eventsource::SystemEvent;
 use nitinol_persistence::error::LoadError;
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::{is_within_reserved_namespace, EventType, LoadQuery, LoadedEvent};
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::process::{Driver, Process, ProcessContext, ProcessProxy};
 
 use crate::components::deadline::due_at;
@@ -27,8 +25,8 @@ use crate::scheduler::ScheduleEvent;
 
 /// One partition of the deadline index over the saga type `S`.
 ///
-/// Holds nothing it could not read again: a partition rebuilt by supervision
-/// starts from the beginning of the journal with an empty index.
+/// Holds nothing it could not read again: a partition starts from the
+/// beginning of the journal with an empty index.
 pub(crate) struct SagaDeadlineIndexPartition<S: Saga> {
     /// The deadline message type `S` declares, which is how this saga type's
     /// schedule facts are told from every other saga type's.
@@ -180,8 +178,8 @@ impl<S: Saga> SagaDeadlineIndexPartition<S> {
     fn fold_lifecycle(&mut self, fact: &LoadedEvent) {
         match LifecycleEvent::decode(&fact.payload) {
             // A saga's id is its stream key, and one inside the reserved
-            // namespace is no saga's: naming it as one would panic, and a
-            // partition restarted over the same row would panic again.
+            // namespace is no saga's: naming it as one would panic, and the
+            // panic would end the partition for good.
             Ok(LifecycleEvent::Ended) if is_within_reserved_namespace(&fact.stream_key) => {
                 self.report_unreadable(fact, &"the stream key is in the reserved namespace");
             }
@@ -264,9 +262,11 @@ fn wait_for(now: jiff::Timestamp, due_at: jiff::Timestamp, poll: Duration) -> Du
 /// as soon as the partition starts, so a deadline already due is asked for
 /// without waiting an interval. The poll interval stays the longest a later
 /// turn waits, so the journal is read for new facts and a deadline already
-/// asked for is asked for again at that cadence. The driver lives as long as
-/// its process: a supervised restart rebuilds the partition but not this, so
-/// a rebuilt partition waits before its first read.
+/// asked for is asked for again at that cadence.
+///
+/// A turn that panics ends the partition as poisoned, and nothing rebuilds it:
+/// a panic in the journal the partition was handed is a bug to be seen, not a
+/// fault to retry.
 pub(crate) struct IndexDriver<S: Saga> {
     poll: Duration,
     /// How long `next` sleeps once the first turn has been handed out; the
@@ -307,24 +307,9 @@ impl<S: Saga> Driver<SagaDeadlineIndexPartition<S>> for IndexDriver<S> {
         state: &mut SagaDeadlineIndexPartition<S>,
         _ctx: &mut ProcessContext<SagaDeadlineIndexPartition<S>>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
-        // A panic in the journal a partition was handed is reported as a
-        // handler failure, so supervision rebuilds the partition — which reads
-        // the facts again from the start.
-        match AssertUnwindSafe(state.tick()).catch_unwind().await {
-            Ok(()) => {
-                self.wait = state.wait(self.poll);
-                Ok(())
-            }
-            Err(_panic) => {
-                tracing::warn!(
-                    message_type = state.message_type,
-                    partition = state.partition,
-                    "a saga deadline index partition panicked; supervision will restart it",
-                );
-                Err(HandlerError)
-            }
-        }
+    ) {
+        state.tick().await;
+        self.wait = state.wait(self.poll);
     }
 
     /// A partition is driven by its own cadence and deadlines, so there is no

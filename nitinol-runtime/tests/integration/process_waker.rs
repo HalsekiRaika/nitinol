@@ -28,7 +28,6 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use nitinol_runtime::combine_drivers;
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::process::{Driver, Process, ProcessContext, ProcessWaker, Receive};
 use nitinol_runtime::{ProcessSystem, Props};
 
@@ -160,9 +159,8 @@ impl Driver<Reader> for WakeableTicker {
         _state: &mut Reader,
         _ctx: &mut ProcessContext<Reader>,
         _ev: Self::Event,
-    ) -> Result<(), HandlerError> {
+    ) {
         self.ticks.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 
     fn supports_idle_timeout(&self) -> bool {
@@ -208,9 +206,8 @@ impl Driver<Reader> for PlainTicker {
         _state: &mut Reader,
         _ctx: &mut ProcessContext<Reader>,
         _ev: Self::Event,
-    ) -> Result<(), HandlerError> {
+    ) {
         self.ticks.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 
     fn supports_idle_timeout(&self) -> bool {

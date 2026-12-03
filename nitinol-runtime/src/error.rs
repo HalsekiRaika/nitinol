@@ -5,8 +5,10 @@
 //!   [`stop`](crate::process::ProcessProxy::stop) finds the process already
 //!   stopped.
 //! - [`AskError`] is returned when [`ask`](crate::process::ProcessProxy::ask)
-//!   cannot deliver the message or gets no reply, or when the handler returns
-//!   an error.
+//!   cannot deliver the message or gets no reply, or when the handler answers
+//!   with its [`Receive::Error`](crate::process::Receive::Error). That error is
+//!   the asker's only: it does not reach the process's
+//!   [`SupervisionStrategy`](crate::SupervisionStrategy).
 //! - [`SpawnError`] is returned when a [`StreamProps`](crate::StreamProps) is
 //!   spawned for a topic that already has a stream.
 //! - [`StashError`] is returned when
@@ -16,8 +18,18 @@
 //!   [`MailboxCapacity::bounded`](crate::MailboxCapacity::bounded) or
 //!   [`SupervisionStrategy::restart`](crate::SupervisionStrategy::restart) is
 //!   given an invalid argument.
+//! - [`ShutdownTimeout`] is returned when
+//!   [`Shutdown::shutdown_with_timeout`](crate::Shutdown::shutdown_with_timeout)
+//!   runs out of time before every process has stopped.
+//!
+//! [`BoxError`] is not returned by an operation: it is the cause a process
+//! gives when it declares a [`Failure`](crate::process::Failure).
 
 use crate::ident::Pid;
+
+/// Any error, boxed so it can be sent across tasks. The cause carried by a
+/// [`Failure`](crate::process::Failure).
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// The error returned when a message or signal cannot be sent because the
 /// process has already stopped.
@@ -61,11 +73,20 @@ pub struct SpawnError {
     pub topic: String,
 }
 
-/// The error a [`Driver::apply`](crate::process::Driver::apply) returns when
-/// handling an event fails. It carries no details.
+/// The error returned by
+/// [`Shutdown::shutdown_with_timeout`](crate::Shutdown::shutdown_with_timeout)
+/// when processes are still registered as the time runs out.
+///
+/// Nothing is forced: the system stays
+/// [`ShuttingDown`](crate::SystemState::ShuttingDown), and a later
+/// [`shutdown`](crate::Shutdown::shutdown) waits for the rest.
 #[derive(Debug, thiserror::Error)]
-#[error("handler returned an error")]
-pub struct HandlerError;
+#[error("shutdown timed out with {} process(es) still registered", remaining.len())]
+pub struct ShutdownTimeout {
+    /// Every process still registered, children included, apart from the
+    /// system's own dead-letter processes.
+    pub remaining: Vec<Pid>,
+}
 
 /// Errors surfaced by [`ProcessContext::stash`](crate::process::ProcessContext::stash).
 #[derive(Debug, thiserror::Error)]

@@ -357,10 +357,17 @@ pub async fn wait_until_handled_times(
 /// source or record a position while the test judges what it left behind.
 pub async fn stop_and_wait(system: &DeliverySystem, host: &SagaHostProxy<OffsetSaga>) {
     host.manager().stop().await.expect("stop must succeed");
-    wait_until_gone(system.process_system(), host.manager().pid()).await;
+    wait_until_gone(
+        system.process_system(),
+        host.manager().pid(),
+        "the stopped manager must leave the registry",
+    )
+    .await;
 }
 
-async fn wait_until_gone(ps: &ProcessSystem, pid: Pid) {
+/// Wait until `pid` has left the runtime's registry, which is the last step of
+/// a process's own termination.
+pub async fn wait_until_gone(ps: &ProcessSystem, pid: Pid, label: &str) {
     let deadline = Instant::now() + PROBE_TIMEOUT;
     loop {
         if ps.lookup(pid).await.is_none() {
@@ -368,7 +375,7 @@ async fn wait_until_gone(ps: &ProcessSystem, pid: Pid) {
         }
         assert!(
             Instant::now() < deadline,
-            "the stopped manager must leave the registry"
+            "{label}: the process is still registered"
         );
         tokio::time::sleep(PROBE_INTERVAL).await;
     }
@@ -420,7 +427,7 @@ impl SourceJournal {
     }
 
     /// A journal that panics on the `nth` (1-based) load naming `stream`, after
-    /// recording it, so whatever reads that stream is restarted by supervision.
+    /// recording it, so whatever reads that stream ends on the panic.
     pub fn panicking_on_load_of(stream: &str, nth: usize) -> Self {
         Self {
             panic_on: Some((stream.to_owned(), nth)),

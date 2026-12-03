@@ -56,7 +56,7 @@ impl SharedProcessState {
 }
 
 /// Notification delivered to a watcher when the watched process terminates.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct Terminated {
     /// The pid of the process that terminated.
     pub who: Pid,
@@ -67,14 +67,47 @@ pub struct Terminated {
 /// Reason for a `Terminated` notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminatedReason {
-    /// The process stopped normally (via a Supervision `Stop` directive or channel close).
+    /// The process was stopped, through
+    /// [`stop()`](crate::process::ProcessProxy::stop) or
+    /// [`stop_self()`](crate::process::ProcessContext::stop_self), or its
+    /// driver ran out of events.
     Stopped,
     /// The watched process did not exist when `watch()` was called.
     NotFound,
     /// The process stopped because it was idle for longer than its configured timeout.
     Timeout,
-    /// The process was force-terminated without cleanup (via `Poison` directive).
+    /// The process ended without cleanup, through
+    /// [`poison()`](crate::process::ProcessProxy::poison) or a panic in its task.
     Poisoned,
+    /// The process ended because of a [`Failure`](crate::process::Failure) it
+    /// declared with [`fail`](crate::process::ProcessContext::fail).
+    Failed {
+        /// Where the failure was declared.
+        at: FailedAt,
+        /// `true` for [`Failure::Unavailable`](crate::process::Failure::Unavailable),
+        /// `false` for [`Failure::Corrupt`](crate::process::Failure::Corrupt).
+        expected: bool,
+        /// `true` when the process ended because its
+        /// [`Restart`](crate::SupervisionStrategy::Restart) strategy had used
+        /// up the restarts its [`RestartConfig`](crate::RestartConfig) allows.
+        exhausted: bool,
+    },
+}
+
+/// Where a process declared the [`Failure`](crate::process::Failure) it ended
+/// with, as reported in [`TerminatedReason::Failed`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailedAt {
+    /// In `on_start`, the first one or the one after a restart. A process
+    /// that a failure in its first `on_start` ends never reaches
+    /// [`ProcessState::Running`].
+    Start,
+    /// In a message handler, a driver's `apply` or `on_terminated`.
+    Running,
+    /// In `on_stop`, while the process was already stopping. The failure
+    /// replaces a [`Stopped`](TerminatedReason::Stopped) or
+    /// [`Timeout`](TerminatedReason::Timeout) end.
+    Stop,
 }
 
 /// Internal message routed through DeadLetter to trigger `Terminated{NotFound}`.

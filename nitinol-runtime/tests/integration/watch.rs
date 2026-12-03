@@ -10,11 +10,12 @@ use tokio::sync::Mutex;
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{Process, ProcessContext, Receive};
 use nitinol_runtime::{
-    IdleTimeout, ProcessSystem, Props, SupervisionStrategy, Terminated, TerminatedReason,
+    FailedAt, Failure, IdleTimeout, ProcessSystem, Props, SupervisionStrategy, Terminated,
+    TerminatedReason,
 };
 
 use common::{
-    wait_for_flag, wait_for_terminated, watcher_props, Barrier, TestError, WatchPid, WatcherProcess,
+    wait_for_flag, wait_for_terminated, watcher_props, Barrier, WatchPid, WatcherProcess,
 };
 
 /// A simple target process that tracks lifecycle events.
@@ -48,18 +49,22 @@ struct FaultyTarget {
     started: Arc<AtomicBool>,
 }
 
-/// Message whose handler always fails (triggers supervision).
+/// Message whose handler always declares a failure (triggers supervision).
 struct FailTarget;
 
 impl Receive<FailTarget> for FaultyTarget {
     type Response = ();
-    type Error = TestError;
+    type Error = std::convert::Infallible;
     async fn recv(
         &mut self,
         _: FailTarget,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<(), TestError> {
-        Err(TestError("intentional failure".to_string()))
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
+        ctx.fail(Failure::Unavailable {
+            source: "intentional failure".into(),
+            retry_after: None,
+        });
+        Ok(())
     }
 }
 
@@ -147,7 +152,7 @@ async fn watch_live_process_receives_terminated_stopped_on_stop() {
 
     // Then: the watcher receives Terminated{who: target_pid, why: Stopped}
     wait_for_terminated(&received).await;
-    let terminated = received.lock().await.clone().expect(
+    let terminated = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(terminated.who, target_pid);
@@ -188,7 +193,7 @@ async fn terminated_who_matches_stopped_process_pid() {
 
     // Then: Terminated.who == pid_a (not some other PID)
     wait_for_terminated(&received).await;
-    let terminated = received.lock().await.clone().expect(
+    let terminated = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(
@@ -226,7 +231,7 @@ async fn watch_already_stopped_process_receives_terminated_not_found() {
 
     // Then: the watcher receives Terminated{who: target_pid, why: NotFound}
     wait_for_terminated(&received).await;
-    let terminated = received.lock().await.clone().expect(
+    let terminated = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(terminated.who, target_pid);
@@ -331,10 +336,10 @@ async fn multiple_watchers_all_receive_terminated() {
     wait_for_terminated(&received_a).await;
     wait_for_terminated(&received_b).await;
 
-    let t_a = received_a.lock().await.clone().expect(
+    let t_a = (*received_a.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once watcher A stored it",
     );
-    let t_b = received_b.lock().await.clone().expect(
+    let t_b = (*received_b.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once watcher B stored it",
     );
     assert_eq!(t_a.who, target_pid);
@@ -394,14 +399,15 @@ async fn restart_does_not_send_terminated_to_watchers() {
 
     // Then: Terminated{Stopped} is now received
     wait_for_terminated(&received).await;
-    let terminated = received.lock().await.clone().expect(
+    let terminated = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(terminated.who, target_pid);
     assert_eq!(terminated.why, TerminatedReason::Stopped);
 }
 
-/// When the target's rate limit is exceeded (permanent stop), watchers receive Terminated{Stopped}.
+/// When the target's rate limit is exceeded (permanent stop), watchers receive
+/// Terminated{Failed { exhausted: true }}.
 #[tokio::test]
 async fn rate_limit_stop_sends_terminated_to_watchers() {
     // Given: a target with Restart{max_retries: 1} and a watcher
@@ -439,13 +445,20 @@ async fn rate_limit_stop_sends_terminated_to_watchers() {
     // When: 1 more failure exceeds the rate limit (permanent stop)
     let _ = target_proxy.tell(FailTarget).await;
 
-    // Then: Terminated{Stopped} is delivered to the watcher
+    // Then: Terminated{Failed { exhausted: true }} is delivered to the watcher
     wait_for_terminated(&received).await;
-    let terminated = received.lock().await.clone().expect(
+    let terminated = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(terminated.who, target_pid);
-    assert_eq!(terminated.why, TerminatedReason::Stopped);
+    assert_eq!(
+        terminated.why,
+        TerminatedReason::Failed {
+            at: FailedAt::Running,
+            expected: true,
+            exhausted: true,
+        }
+    );
 }
 
 /// A watch registered before a restart remains active across restarts.
@@ -499,7 +512,7 @@ async fn watch_persists_across_restart() {
 
     // Then: watch still active → Terminated{Stopped} arrives
     wait_for_terminated(&received).await;
-    let terminated = received.lock().await.clone().expect(
+    let terminated = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(terminated.who, target_pid);
@@ -540,7 +553,7 @@ async fn watch_live_process_receives_terminated_poisoned_on_poison() {
 
     // Then: the watcher receives Terminated{who: target_pid, why: Poisoned}
     wait_for_terminated(&received).await;
-    let terminated = received.lock().await.clone().expect(
+    let terminated = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(terminated.who, target_pid);

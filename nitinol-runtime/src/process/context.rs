@@ -20,7 +20,7 @@ use crate::process::signal::SystemSignal;
 use crate::process::spawn::SpawnEnv;
 use crate::process::spawnable::SpawnDispatch;
 use crate::process::task::{AskTask, ReplySender, TellTask, UserTask};
-use crate::process::{Process, Receive};
+use crate::process::{Failure, Process, Receive};
 
 use super::wiring;
 
@@ -39,6 +39,9 @@ pub struct ProcessContext<P: Process> {
     pub(crate) stash_handle: Option<StashHandle<P>>,
     pub(crate) waker: ProcessWaker,
     pub(crate) pending_reply: Option<Box<dyn Any + Send + Sync>>,
+    /// The failure the running hook, handler or driver declared, taken by the
+    /// lifecycle once it returns.
+    pub(crate) pending_failure: Option<Failure>,
     pub(crate) parent: Option<Pid>,
     pub(crate) children: PidSet,
     pub(crate) default_idle_timeout: Option<Duration>,
@@ -135,6 +138,14 @@ impl<P: Process> ProcessContext<P> {
     /// For a [`StreamProps`](crate::StreamProps), returns
     /// [`SpawnError`](crate::error::SpawnError) if a stream already exists for
     /// its topic.
+    ///
+    /// # Shutdown
+    ///
+    /// Once a [`shutdown`](crate::Shutdown::shutdown) of the system has begun,
+    /// the child is not started: the proxy returned names a process that never
+    /// ran, whose [`state`](ProcessProxy::state) is
+    /// [`Stopped`](crate::ProcessState::Stopped), and this process does not
+    /// wait for it when it stops.
     #[allow(private_bounds)]
     pub async fn spawn_child<S: SpawnDispatch>(&mut self, spawnable: S) -> S::Output {
         let env = SpawnEnv::child(
@@ -212,6 +223,28 @@ impl<P: Process> ProcessContext<P> {
         wiring::stop_self(&self.sys_tx).await
     }
 
+    /// Declares that this process has failed, for its supervisor to act on.
+    ///
+    /// The declaration takes effect once the running `on_start`, handler,
+    /// `on_terminated` or driver `apply` returns: the process's
+    /// [`SupervisionStrategy`](crate::SupervisionStrategy) is applied to it,
+    /// after the handler's reply, `Ok` or `Err`, has reached the caller of an
+    /// `ask`. Declared in `on_stop`, it does not apply the strategy, since the
+    /// process is already stopping; a stop that would be reported as
+    /// [`Stopped`](crate::TerminatedReason::Stopped) or
+    /// [`Timeout`](crate::TerminatedReason::Timeout) is reported as
+    /// [`Failed`](crate::TerminatedReason::Failed) at
+    /// [`FailedAt::Stop`](crate::FailedAt::Stop) instead.
+    ///
+    /// Called more than once before the code returns, the last declaration is
+    /// the one taken.
+    ///
+    /// See [`Failure`] for how it differs from returning
+    /// [`Receive::Error`](crate::process::Receive::Error).
+    pub fn fail(&mut self, failure: Failure) {
+        self.pending_failure = Some(failure);
+    }
+
     /// Stop watching the process at `target_pid`.
     ///
     /// No-op if the target is not in the registry.
@@ -266,6 +299,13 @@ impl<P: Process> ProcessContext<P> {
              lacks StashDriver — lifecycle::run is supposed to always compose \
              the Core trio (Message + Pipe + Stash)",
         )
+    }
+
+    /// Drops the reply of an in-flight `ask` that a handler panic left behind
+    /// here, so its caller observes `ReplyDropped` instead of waiting on a
+    /// process that is ending.
+    pub(crate) fn finalize(&mut self) {
+        self.pending_reply = None;
     }
 
     pub(crate) fn set_pending_reply(&mut self, reply: Box<dyn Any + Send + Sync>) {

@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use nitinol_runtime::combine_drivers;
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::process::{Combine, Driver, PipeDriver, Process, ProcessContext};
 use nitinol_runtime::{ProcessSystem, Props};
 
@@ -54,9 +53,8 @@ impl Driver<CounterProcess> for IntDriver {
         _state: &mut CounterProcess,
         _ctx: &mut ProcessContext<CounterProcess>,
         _ev: Self::Event,
-    ) -> Result<(), HandlerError> {
+    ) {
         self.counter.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 }
 
@@ -77,9 +75,8 @@ impl Driver<CounterProcess> for StrDriver {
         _state: &mut CounterProcess,
         _ctx: &mut ProcessContext<CounterProcess>,
         _ev: Self::Event,
-    ) -> Result<(), HandlerError> {
+    ) {
         self.counter.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 }
 
@@ -100,9 +97,8 @@ impl Driver<CounterProcess> for BoolDriver {
         _state: &mut CounterProcess,
         _ctx: &mut ProcessContext<CounterProcess>,
         _ev: Self::Event,
-    ) -> Result<(), HandlerError> {
+    ) {
         self.counter.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 }
 
@@ -144,8 +140,7 @@ impl Driver<CounterProcess> for IdleDriverTrue {
         _state: &mut CounterProcess,
         _ctx: &mut ProcessContext<CounterProcess>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
-        Ok(())
+    ) {
     }
     fn supports_idle_timeout(&self) -> bool {
         true
@@ -162,8 +157,7 @@ impl Driver<CounterProcess> for IdleDriverFalse {
         _state: &mut CounterProcess,
         _ctx: &mut ProcessContext<CounterProcess>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
-        Ok(())
+    ) {
     }
     fn supports_idle_timeout(&self) -> bool {
         false

@@ -7,6 +7,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- (`nitinol-runtime`): each process runs inside a `process` tracing span
+  carrying its `pid` and, when it has one, its `name`, so the events its
+  handlers and hooks emit are tied to it.
+- (`nitinol-runtime`): `Failure` and `ProcessContext::fail`, the channel a
+  process declares its own failure on, from `on_start`, a handler,
+  `on_terminated`, `on_stop` or a driver's `apply`. `Failure::Unavailable`
+  (the state is sound but a dependency is missing, with an optional
+  `retry_after`) and `Failure::Corrupt` (the state cannot be trusted) carry a
+  `source` of the new `BoxError` type, which the runtime logs in the
+  process's span, as `WARN` and `ERROR` respectively. The last declaration in
+  one handler is the one taken. Under `Restart`, the rebuild waits the
+  failure's `retry_after`, and a `stop()` during the wait ends the process
+  without a rebuild; `Resume` does not resume a `Corrupt` failure.
+- (`nitinol-runtime`): `TerminatedReason::Failed { at, expected, exhausted }`
+  and `FailedAt`, which tell watchers that a process ended on a failure it
+  declared: where (`Start`, `Running` or `Stop`), whether it was
+  `Unavailable`, and whether its `Restart` strategy had used up its restarts.
+  A failure declared in `on_stop` does not apply the strategy; it turns a
+  `Stopped` or `Timeout` end into `Failed { at: Stop, .. }`.
+- (`nitinol-runtime`): `Shutdown`, implemented by `ProcessSystem`, stops every
+  process of a system. `shutdown()` refuses every later spawn, sends a stop to
+  each process without a parent (a child is stopped by its parent), and
+  returns once every process has left, the dead-letter process (after
+  handling the dead letters sent from `on_stop`) and the dead-letter stream
+  last. A spawn refused this way still returns a proxy, to a process that
+  never started: its `state()` is `Stopped`, its `on_start` does not run, and
+  `tell`, `ask` and `stop` fail as for a stopped process; a `StreamProps` is
+  `Ok` with such a proxy. `shutdown_with_timeout` returns
+  `error::ShutdownTimeout`, whose `remaining` names the processes still
+  registered, and forces nothing: a later `shutdown()` waits for the rest.
+  Dropping a `ProcessSystem` still stops nothing.
+- (`nitinol-runtime`): `SystemState` and `ProcessSystem::state`, which read
+  `Running` until a shutdown begins, `ShuttingDown` while any process is
+  still registered, and `Stopped` once none is.
+- (`nitinol-eventsource`): `EventSourceSystem` and `ContingentSystem`
+  implement `Shutdown` by shutting down their `ProcessSystem`, and
+  `Shutdown` is re-exported so they can be shut down without a direct
+  dependency on `nitinol-runtime`.
+
+### Changed
+
+- **BREAKING** (`nitinol-runtime`): a handler's `Receive::Error` no longer
+  reaches the `SupervisionStrategy`. It is the reply to the caller of an `ask`
+  and nothing more, and the process goes on to its next message; declare a
+  `Failure` with `ctx.fail` to have the strategy applied.
+- **BREAKING** (`nitinol-runtime`): `Driver::apply` returns `()` instead of
+  `Result<(), HandlerError>`, and `error::HandlerError` is removed. A driver
+  declares a failure with `ctx.fail`.
+- **BREAKING** (`nitinol-runtime`): `TerminatedReason` has a new variant,
+  `Failed`, so an exhaustive `match` on it needs an arm for it. A process whose
+  `Restart` strategy has used up its restarts now ends as
+  `Failed { exhausted: true, .. }` rather than `Stopped`.
+- (`nitinol-eventsource`, `nitinol-saga`): a poller or partition whose read
+  panics ends `Poisoned` and is not rebuilt; the `Restart` strategies they ran
+  under are gone. A projector whose poller panicked ends
+  `Failed { expected: false }`, and the projection activator does not activate
+  it again for that end. A saga manager whose source partition panicked ends
+  `Failed { expected: false }`.
+- (`nitinol-eventsource`): a projector that cannot load its projection's
+  offset ends `Failed { at: Start, expected: true }`, and the projection
+  activator activates it again once its poll interval has passed. The journal
+  is not read until the offset is known, where before the projector read it
+  from the start and loaded the offset again with each batch.
+
+### Fixed
+
+- (`nitinol-runtime`): a process whose handler or hook panics no longer stays
+  behind as a zombie. Its watchers receive `Terminated { why: Poisoned }`, its
+  children are stopped, it leaves the registry and its state reads `Stopped`;
+  `on_stop` is not called and the process is not restarted. When a process
+  stops for any reason, including a normal `Stop`, an `ask` it still holds in
+  its stash is answered `ReplyDropped`, so a child blocked on such an ask no
+  longer keeps its parent from stopping.
+
 ## [0.9.0] - 2026-11-25
 
 ### Added

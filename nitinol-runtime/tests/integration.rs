@@ -1,5 +1,7 @@
 //! The integration tests of `nitinol-runtime`, compiled into one binary.
 
+#[path = "common/capture.rs"]
+mod capture;
 #[path = "common/helpers.rs"]
 mod common;
 
@@ -15,6 +17,8 @@ mod dead_letter;
 mod driver;
 #[path = "integration/error_types.rs"]
 mod error_types;
+#[path = "integration/failure.rs"]
+mod failure;
 #[path = "integration/idle_timeout.rs"]
 mod idle_timeout;
 #[path = "integration/integration.rs"]
@@ -25,10 +29,14 @@ mod lifecycle;
 mod lookup;
 #[path = "integration/messaging.rs"]
 mod messaging;
+#[path = "integration/panic_teardown.rs"]
+mod panic_teardown;
 #[path = "integration/pipe_bounded.rs"]
 mod pipe_bounded;
 #[path = "integration/pipe_to_self.rs"]
 mod pipe_to_self;
+#[path = "integration/process_span.rs"]
+mod process_span;
 #[path = "integration/process_state.rs"]
 mod process_state;
 #[path = "integration/process_waker.rs"]
@@ -45,6 +53,8 @@ mod props_supervision_smart_ctor;
 mod props_with_driver;
 #[path = "integration/self_proxy.rs"]
 mod self_proxy;
+#[path = "integration/shutdown.rs"]
+mod shutdown;
 #[path = "integration/spawn.rs"]
 mod spawn;
 #[path = "integration/spawn_identity.rs"]

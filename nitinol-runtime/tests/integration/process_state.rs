@@ -26,14 +26,14 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
 
-use nitinol_runtime::error::{AskError, HandlerError, SendError};
+use nitinol_runtime::error::{AskError, SendError};
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{
     Driver, Process, ProcessContext, ProcessProxy, Receive, SubscriberContext, Terminated,
     TerminatedReason,
 };
 use nitinol_runtime::{
-    BoxedMessage, DeadLetter, IdleTimeout, ProcessState, ProcessSystem, Props, Subscriber,
+    BoxedMessage, DeadLetter, Failure, IdleTimeout, ProcessState, ProcessSystem, Props, Subscriber,
     SupervisionStrategy,
 };
 
@@ -448,7 +448,7 @@ impl Driver<AskingChild> for ParentAsker {
         _state: &mut AskingChild,
         _ctx: &mut ProcessContext<AskingChild>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
+    ) {
         let mut ask = pin!(self.parent.ask(Ping));
         // The first poll puts the ask in the parent's mailbox and parks on the
         // reply, so once `asking` is seen the ask is queued, not about to be.
@@ -459,7 +459,6 @@ impl Driver<AskingChild> for ParentAsker {
             Poll::Pending => ask.await,
         };
         *self.outcome.lock().expect(FIXTURE_LOCK) = Some(outcome);
-        Ok(())
     }
 
     fn supports_idle_timeout(&self) -> bool {
@@ -567,15 +566,19 @@ impl Process for Restarting {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("the fixture handler fails on purpose")]
-struct Failed;
-
 impl Receive<FailOnce> for Restarting {
     type Response = ();
-    type Error = Failed;
-    async fn recv(&mut self, _: FailOnce, _ctx: &mut ProcessContext<Self>) -> Result<(), Failed> {
-        Err(Failed)
+    type Error = Infallible;
+    async fn recv(
+        &mut self,
+        _: FailOnce,
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), Infallible> {
+        ctx.fail(Failure::Unavailable {
+            source: "the fixture handler fails on purpose".into(),
+            retry_after: None,
+        });
+        Ok(())
     }
 }
 

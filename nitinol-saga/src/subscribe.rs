@@ -317,8 +317,7 @@ pub trait AllSourcesSubscribed<A> {
 /// How the bytes of one declared source are read as the alphabet it belongs to.
 ///
 /// Shared rather than owned because every partition of a source reads with it,
-/// and is rebuilt with it on every supervised restart, and the alphabet is not
-/// `Clone`.
+/// and the alphabet is not `Clone`.
 pub(crate) type DecodeSource<A> = Arc<dyn Fn(&[u8]) -> Result<A, CodecError> + Send + Sync>;
 
 /// One declared source, resolved: which event type it reads, how that type is

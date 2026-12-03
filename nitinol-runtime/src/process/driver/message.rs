@@ -2,7 +2,6 @@ use std::future::Future;
 
 use tokio::sync::mpsc;
 
-use crate::error::HandlerError;
 use crate::process::driver::Driver;
 use crate::process::task::UserTask;
 use crate::process::{Process, ProcessContext};
@@ -28,12 +27,7 @@ impl<P: Process> Driver<P> for MessageDriver<P> {
         self.rx.recv()
     }
 
-    async fn apply(
-        &mut self,
-        state: &mut P,
-        ctx: &mut ProcessContext<P>,
-        ev: Self::Event,
-    ) -> Result<(), HandlerError> {
+    async fn apply(&mut self, state: &mut P, ctx: &mut ProcessContext<P>, ev: Self::Event) {
         ev.run(state, ctx).await
     }
 }

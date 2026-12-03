@@ -103,7 +103,7 @@ async fn idle_timeout_after_notifies_watcher_with_timeout_reason() {
 
     // Then: the watcher receives Terminated with who=target_pid and why=Timeout
     wait_for_terminated(&received).await;
-    let terminated = received.lock().await.clone().expect(
+    let terminated = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(terminated.who, target_pid);
@@ -145,7 +145,7 @@ async fn idle_timeout_inherit_uses_system_default_and_notifies_with_timeout() {
 
     // Then: watcher receives Terminated{why: Timeout}
     wait_for_terminated(&received).await;
-    let terminated = received.lock().await.clone().expect(
+    let terminated = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(terminated.who, target_pid);
@@ -200,7 +200,7 @@ async fn idle_timeout_persistent_ignores_system_default() {
         .await
         .expect("explicit stop should succeed");
     wait_for_terminated(&received).await;
-    let terminated = received.lock().await.clone().expect(
+    let terminated = (*received.lock().await).expect(
         "Terminated is recorded: wait_for_terminated only returns once the watcher stored it",
     );
     assert_eq!(

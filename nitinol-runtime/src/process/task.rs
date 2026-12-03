@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use tokio::sync::oneshot;
 
-use crate::error::HandlerError;
 use crate::ident::Pid;
 use crate::process::dead_letter::DeadLetterEnvelope;
 use crate::process::{Process, ProcessContext, Receive};
@@ -13,11 +12,7 @@ pub(crate) type ReplySender<P, M> =
 
 #[async_trait]
 pub(crate) trait Task<P: Process>: 'static + Sync + Send {
-    async fn run(
-        self: Box<Self>,
-        state: &mut P,
-        ctx: &mut ProcessContext<P>,
-    ) -> Result<(), HandlerError>;
+    async fn run(self: Box<Self>, state: &mut P, ctx: &mut ProcessContext<P>);
     fn into_dead_letter_envelope(
         self: Box<Self>,
         destination: Pid,
@@ -42,16 +37,9 @@ where
     P: Receive<M>,
     M: 'static + Send + Sync,
 {
-    async fn run(
-        self: Box<Self>,
-        state: &mut P,
-        ctx: &mut ProcessContext<P>,
-    ) -> Result<(), HandlerError> {
-        state
-            .recv(self.msg, ctx)
-            .await
-            .map(|_| ())
-            .map_err(|_| HandlerError)
+    async fn run(self: Box<Self>, state: &mut P, ctx: &mut ProcessContext<P>) {
+        // A tell has no one to answer, so the reply, `Ok` or `Err`, is dropped.
+        let _ = state.recv(self.msg, ctx).await;
     }
 
     fn into_dead_letter_envelope(
@@ -83,21 +71,11 @@ where
     <P as Receive<M>>::Response: 'static + Send,
     <P as Receive<M>>::Error: 'static + Send,
 {
-    async fn run(
-        self: Box<Self>,
-        state: &mut P,
-        ctx: &mut ProcessContext<P>,
-    ) -> Result<(), HandlerError> {
+    async fn run(self: Box<Self>, state: &mut P, ctx: &mut ProcessContext<P>) {
         ctx.set_pending_reply(Box::new(self.reply_tx));
         let result = state.recv(self.msg, ctx).await;
-        let failed = result.is_err();
         if let Some(reply_tx) = ctx.take_pending_reply::<M>() {
             let _ = reply_tx.send(result);
-        }
-        if failed {
-            Err(HandlerError)
-        } else {
-            Ok(())
         }
     }
 

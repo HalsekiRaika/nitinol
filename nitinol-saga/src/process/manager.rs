@@ -19,15 +19,16 @@
 //! partitions of one: an offset each, no order between them, and a stalled
 //! partition holding up nothing but itself.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use nitinol_eventsource::system::ContingentSystem;
 use nitinol_persistence::store::Journal;
+use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{Process, ProcessContext, ProcessProxy, Receive, Terminated};
-use nitinol_runtime::IdleTimeout;
+use nitinol_runtime::{Failure, IdleTimeout, TerminatedReason};
 
 use crate::delivery::SagaDeliveryId;
 use crate::error::SagaUpstreamHandlerError;
@@ -80,6 +81,9 @@ pub(crate) struct SagaManagerProcess<S: Saga> {
     /// with no *running* process, which is why a miss replays rather than
     /// starts from scratch.
     pub(crate) instances: HashMap<SagaId, ProcessProxy<SagaProcess<S>>>,
+    /// The source partitions `on_start` spawned and watches, so their end is
+    /// told apart from an instance's.
+    pub(crate) source_partitions: HashSet<Pid>,
 }
 
 impl<S: Saga> SagaManagerProcess<S> {
@@ -149,18 +153,78 @@ impl<S: Saga> Process for SagaManagerProcess<S> {
                     ctx.self_proxy().clone(),
                 )
                 .into_props();
-                ctx.spawn_child(props).await;
+                let partition = ctx.spawn_child(props).await;
+                // `spawn_child` registers only the hierarchy watch, which never
+                // reaches `on_terminated`, where a partition's panic is seen.
+                ctx.watch(partition.pid()).await;
+                self.source_partitions.insert(partition.pid());
             }
         }
     }
 
-    async fn on_terminated(&mut self, terminated: Terminated, _ctx: &mut ProcessContext<Self>) {
-        // However an instance stopped — passivated by its idle timeout, or
-        // stopped by its own handler-failure supervision — it must leave the
-        // registry, so the next event for that correlation id spawns a replayed
-        // successor instead of being delivered into a dead process.
+    /// A source partition that panicked ends this manager as corrupt.
+    ///
+    /// A panic in a reader is a bug: running on with one partition's records
+    /// silently unread is worse than ending the manager where it can be seen.
+    /// A corrupt failure ends the manager even under `Resume`, and the runtime
+    /// stops the remaining partitions and instances with it.
+    ///
+    /// `NotFound` says only that the partition had already ended when its watch
+    /// was registered; why it ended arrives in a separate notification, in no
+    /// guaranteed order. The partition is therefore kept until a notification
+    /// that carries the reason.
+    async fn on_terminated(&mut self, terminated: Terminated, ctx: &mut ProcessContext<Self>) {
+        match classify_partition_notice(&mut self.source_partitions, terminated) {
+            PartitionNotice::Panicked => {
+                ctx.fail(Failure::Corrupt {
+                    source: "a source partition of this manager panicked".into(),
+                });
+                return;
+            }
+            PartitionNotice::Pending | PartitionNotice::Ended => return,
+            PartitionNotice::NotAPartition => {}
+        }
+        // However an instance stopped — by its idle timeout, `stop_self`, a
+        // `Failure` it declared or a panic — it must leave the registry, so
+        // the next event for that correlation id spawns a replayed successor
+        // instead of being delivered into a dead process.
         self.instances
             .retain(|_, proxy| proxy.pid() != terminated.who);
+    }
+}
+
+/// What a termination notice says about this manager's source partitions.
+#[derive(Debug, PartialEq, Eq)]
+enum PartitionNotice {
+    /// Not a source partition: an instance, which the registry accounts for.
+    NotAPartition,
+    /// A partition that had already ended when its watch was registered. Why it
+    /// ended is carried by another notification, in no guaranteed order, so the
+    /// partition stays known until that one arrives.
+    Pending,
+    /// A partition that ended without panicking.
+    Ended,
+    /// A partition that panicked.
+    Panicked,
+}
+
+fn classify_partition_notice(
+    partitions: &mut HashSet<Pid>,
+    terminated: Terminated,
+) -> PartitionNotice {
+    if !partitions.contains(&terminated.who) {
+        return PartitionNotice::NotAPartition;
+    }
+    match terminated.why {
+        TerminatedReason::NotFound => PartitionNotice::Pending,
+        TerminatedReason::Poisoned => {
+            partitions.remove(&terminated.who);
+            PartitionNotice::Panicked
+        }
+        _ => {
+            partitions.remove(&terminated.who);
+            PartitionNotice::Ended
+        }
     }
 }
 
@@ -273,5 +337,95 @@ impl<S: Saga> Receive<DeliverScheduled> for SagaManagerProcess<S> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use nitinol_runtime::{ProcessSystem, Props};
+
+    struct Idle;
+
+    impl Process for Idle {}
+
+    async fn two_pids() -> (Pid, Pid) {
+        let ps = ProcessSystem::new().await;
+        let first = ps
+            .spawn(Props::new(|| Idle).with_idle_timeout(IdleTimeout::Persistent))
+            .await
+            .pid();
+        let second = ps
+            .spawn(Props::new(|| Idle).with_idle_timeout(IdleTimeout::Persistent))
+            .await
+            .pid();
+        (first, second)
+    }
+
+    fn notice(who: Pid, why: TerminatedReason) -> Terminated {
+        Terminated { who, why }
+    }
+
+    #[tokio::test]
+    async fn a_panic_is_seen_when_not_found_arrived_first() {
+        // Given: a partition whose watch was registered after it had ended
+        let (partition, _) = two_pids().await;
+        let mut partitions = HashSet::from([partition]);
+
+        // When: `NotFound` arrives before the notification that carries why
+        let first = classify_partition_notice(
+            &mut partitions,
+            notice(partition, TerminatedReason::NotFound),
+        );
+        let second = classify_partition_notice(
+            &mut partitions,
+            notice(partition, TerminatedReason::Poisoned),
+        );
+
+        // Then: the panic is still told apart from an instance's end
+        assert_eq!(first, PartitionNotice::Pending);
+        assert_eq!(second, PartitionNotice::Panicked);
+    }
+
+    #[tokio::test]
+    async fn a_panic_is_seen_when_it_arrived_first() {
+        let (partition, _) = two_pids().await;
+        let mut partitions = HashSet::from([partition]);
+
+        let first = classify_partition_notice(
+            &mut partitions,
+            notice(partition, TerminatedReason::Poisoned),
+        );
+
+        assert_eq!(first, PartitionNotice::Panicked);
+    }
+
+    #[tokio::test]
+    async fn a_partition_that_stopped_is_not_a_panic() {
+        let (partition, _) = two_pids().await;
+        let mut partitions = HashSet::from([partition]);
+
+        let ended = classify_partition_notice(
+            &mut partitions,
+            notice(partition, TerminatedReason::Stopped),
+        );
+
+        assert_eq!(ended, PartitionNotice::Ended);
+        assert!(partitions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_instance_is_not_a_partition() {
+        let (partition, instance) = two_pids().await;
+        let mut partitions = HashSet::from([partition]);
+
+        let outcome = classify_partition_notice(
+            &mut partitions,
+            notice(instance, TerminatedReason::Poisoned),
+        );
+
+        assert_eq!(outcome, PartitionNotice::NotAPartition);
+        assert!(partitions.contains(&partition));
     }
 }

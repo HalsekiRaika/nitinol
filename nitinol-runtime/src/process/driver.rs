@@ -17,7 +17,6 @@ pub(crate) use self::stash::{StashDriver, StashHandle};
 
 use std::future::Future;
 
-use crate::error::HandlerError;
 use crate::process::{Process, ProcessContext};
 
 /// Abstraction over the source that drives a process's lifecycle loop.
@@ -53,14 +52,20 @@ pub trait Driver<P: Process>: Send + 'static {
     /// `TerminatedReason::Stopped`.
     fn next(&mut self) -> impl Future<Output = Option<Self::Event>> + Send;
 
-    /// Apply one event to the process state. The returned `Err(HandlerError)`
-    /// is observed by the supervision strategy.
+    /// Apply one event to the process state.
+    ///
+    /// Returns nothing: its only caller is the lifecycle loop, which is the
+    /// process's supervisor. A driver that finds the process cannot go on
+    /// declares a [`Failure`](crate::process::Failure) with
+    /// [`ProcessContext::fail`], and the supervision strategy is applied to it
+    /// once `apply` returns. The reply to an `ask` goes to its caller from
+    /// inside `apply`, not through its return value.
     fn apply(
         &mut self,
         state: &mut P,
         ctx: &mut ProcessContext<P>,
         ev: Self::Event,
-    ) -> impl Future<Output = Result<(), HandlerError>> + Send;
+    ) -> impl Future<Output = ()> + Send;
 
     /// Whether the lifecycle loop should arm its idle-timeout timer for this
     /// driver. Message-driven drivers default to `true` so existing
@@ -103,7 +108,6 @@ pub trait Driver<P: Process>: Send + 'static {
     /// ```
     /// # use std::convert::Infallible;
     /// # use std::time::Duration;
-    /// # use nitinol_runtime::error::HandlerError;
     /// # use nitinol_runtime::process::{Driver, Process, ProcessContext, ProcessWaker, Receive};
     /// struct Reader;
     ///
@@ -134,9 +138,8 @@ pub trait Driver<P: Process>: Send + 'static {
     ///         _state: &mut Reader,
     ///         _ctx: &mut ProcessContext<Reader>,
     ///         _ev: (),
-    ///     ) -> Result<(), HandlerError> {
+    ///     ) {
     ///         // read
-    ///         Ok(())
     ///     }
     ///
     ///     fn attach_waker(&mut self, waker: ProcessWaker) {

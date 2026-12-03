@@ -4,14 +4,14 @@
 //! - `ctx.watch(pid)` delivers `Terminated { why: Stopped }` when the watched process stops normally
 //! - `ctx.watch(pid)` for an absent pid delivers `Terminated { why: NotFound }` immediately
 //! - `ctx.unwatch(pid)` prevents future `Terminated` notifications
-//! - The cascade-stop pattern: downstream stops → on_terminated sets flag → handler returns Err
-//!   → SupervisionStrategy::Stop fires → watcher stops → next watcher notified
+//! - The cascade-stop pattern: downstream stops → on_terminated sets flag → handler declares
+//!   a failure → SupervisionStrategy::Stop fires → watcher stops → next watcher notified
 //! - Normal pipeline data flow: Pull → Transform → Collect produces ["HELLO", "WORLD", "WATCHING"]
 //! - Producer returns `None` when all items are exhausted
 
 use std::time::Duration;
 
-use nitinol_runtime::{ProcessSystem, Props, TerminatedReason};
+use nitinol_runtime::{FailedAt, ProcessSystem, Props, TerminatedReason};
 
 use watching::collector::{Collect, Collector, GetCollected};
 use watching::producer::{self, Producer, Pull};
@@ -137,7 +137,7 @@ async fn cascade_stop_propagates_through_pipeline() {
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     // Trigger Transformer's error path: handler sees downstream_alive = false,
-    // returns Err(DownstreamTerminated), and SupervisionStrategy::Stop fires
+    // declares Failure::Unavailable, and SupervisionStrategy::Stop fires
     transformer_proxy
         .tell(Transform("cascade-trigger".into()))
         .await
@@ -145,12 +145,19 @@ async fn cascade_stop_propagates_through_pipeline() {
     // Wait for supervision to stop Transformer and Producer's on_terminated to fire
     tokio::time::sleep(Duration::from_millis(100)).await;
 
-    // Then: Producer received Terminated(Stopped) for its downstream (Transformer)
+    // Then: Producer received Terminated(Failed) for its downstream (Transformer)
     let reason = producer_proxy
         .ask(producer::CheckDownstream)
         .await
         .expect("ask should succeed");
-    assert_eq!(reason, Some(TerminatedReason::Stopped));
+    assert_eq!(
+        reason,
+        Some(TerminatedReason::Failed {
+            at: FailedAt::Running,
+            expected: true,
+            exhausted: false,
+        })
+    );
 
     producer_proxy.stop().await.ok();
 }

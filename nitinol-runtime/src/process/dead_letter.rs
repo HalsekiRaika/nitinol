@@ -1,7 +1,7 @@
 mod process;
 mod throttle;
 
-pub(crate) use self::process::{DeadLetterEnvelope, DeadLetterProcess, DeadLetterProxy};
+pub(crate) use self::process::{DeadLetterEnvelope, DeadLetterProcess, DeadLetterProxy, Flush};
 
 use std::marker::PhantomData;
 

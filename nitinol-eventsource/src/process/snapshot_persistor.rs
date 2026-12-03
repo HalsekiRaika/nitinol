@@ -63,7 +63,7 @@ impl SnapshotPersistor {
     /// Spawn a `SnapshotPersistor` on `system`, over `store`, and return a typed
     /// reference.
     ///
-    /// - Supervision: `Resume` — the process stays alive after handler errors.
+    /// - Supervision: `Resume` — a store error is only the asker's reply.
     /// - Idle timeout: `Persistent` — never stopped due to inactivity.
     ///
     /// Crate-private, and called from exactly one place: the memoised cell a

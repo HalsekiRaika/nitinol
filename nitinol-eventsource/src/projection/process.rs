@@ -8,6 +8,7 @@ use nitinol_persistence::error::OffsetError;
 use nitinol_persistence::store::{DeliveryMode, Journal, OffsetScope, OffsetStore};
 use nitinol_persistence::{AggregateId, LoadedEvent};
 use nitinol_runtime::process::{Process, ProcessContext, ProcessProxy, Receive};
+use nitinol_runtime::{Failure, Terminated, TerminatedReason};
 
 use crate::durable_stream::{
     BatchPollerProcess, DurableSubscription, PolledBatch, ReachedEnd, ReadNow, SequenceCursor,
@@ -39,10 +40,10 @@ type Projection<P, Tx> = (Arc<dyn EventTypeHandler<P, Tx>>, Bytes);
 ///
 /// - It is a top-level process, and the poller that reads for it is its child.
 /// - It reads its own offset as it starts, and builds the projector from the
-///   producer only once that read succeeded. A read that fails is tried again
-///   with every batch the poller hands over, and the batch is refused until
-///   one succeeds; the poller reads from the journal's start meanwhile, and
-///   what the offset turns out to cover is skipped.
+///   producer and spawns its poller only once that read succeeded. A read that
+///   fails ends it at its start, so nothing is read from the journal while the
+///   offset is unknown; the activator tries it again a poll interval later.
+/// - It watches its poller, and ends as corrupt if the poller panics.
 /// - It tells the projection activator the offset it started from, how far
 ///   each batch settled, when its poller first found nothing to read, and when
 ///   it took up a request to read at once: what the activator weighs when this
@@ -84,13 +85,14 @@ where
         let after = match self.restore().await {
             Ok(offset) => offset,
             Err(error) => {
-                tracing::warn!(
-                    projection_id = ?self.projection_id,
-                    error = %error,
-                    "projector: loading the recorded offset failed; it is loaded again with \
-                     the first batch read"
-                );
-                0
+                // No `retry_after`: when this is tried again is the activator's
+                // to decide, a poll interval later, and under `Stop` the
+                // runtime waits for nothing.
+                ctx.fail(Failure::Unavailable {
+                    source: error.into(),
+                    retry_after: None,
+                });
+                return;
             }
         };
         let cursor = match &self.catchup_origin {
@@ -104,7 +106,27 @@ where
             .with_poll_interval(self.poll_interval)
             .spawn_batch_child(ctx, self.journal.clone(), cursor, self.batch_limit)
             .await;
+        // A child is only reported to `on_terminated` when it is watched.
+        ctx.watch(poller.pid()).await;
         self.poller = Some(poller);
+    }
+
+    /// A poller that panicked ends this projector as corrupt.
+    ///
+    /// The poller is this projector's reading of its journal, and a panic in
+    /// it is a bug: carrying on without it would leave a projector running
+    /// that reads nothing, and declaring it corrupt rather than unavailable
+    /// keeps the activator from building it again.
+    async fn on_terminated(&mut self, terminated: Terminated, ctx: &mut ProcessContext<Self>) {
+        let is_poller = self
+            .poller
+            .as_ref()
+            .is_some_and(|poller| poller.pid() == terminated.who);
+        if is_poller && terminated.why == TerminatedReason::Poisoned {
+            ctx.fail(Failure::Corrupt {
+                source: "the projector's poller panicked".into(),
+            });
+        }
     }
 }
 
@@ -114,12 +136,9 @@ where
     Cs: OffsetStore<Tx = Tx> + Send + Sync + 'static,
     Tx: Send + 'static,
 {
-    /// The offset this projector was built at, reading it — and building the
-    /// projector — if that has not succeeded yet.
+    /// Read the offset this projector starts from, and build the projector at
+    /// it.
     async fn restore(&mut self) -> Result<u64, OffsetError> {
-        if let Some(restored) = &self.restored {
-            return Ok(restored.offset);
-        }
         let offset = self
             .offset_store
             .load(&self.offset_scope)
@@ -219,17 +238,11 @@ where
         batch: PolledBatch<LoadedEvent>,
         _ctx: &mut ProcessContext<Self>,
     ) -> Result<SettledThrough, ProjectionNotSettled> {
-        let offset = match self.restore().await {
-            Ok(offset) => offset,
-            Err(error) => {
-                tracing::warn!(
-                    projection_id = ?self.projection_id,
-                    error = %error,
-                    "projector: loading the recorded offset failed; the batch is read again"
-                );
-                return Err(ProjectionNotSettled);
-            }
-        };
+        let offset = self
+            .restored
+            .as_ref()
+            .expect("on_start restored the offset, or failed the process")
+            .offset;
 
         // The poller observed each record in the dimension its cursor was
         // built for from this projector's own origin; the position is read off
@@ -243,7 +256,7 @@ where
         let restored = self
             .restored
             .as_mut()
-            .expect("restore() above answered the offset, so the projector is built");
+            .expect("on_start restored the offset, or failed the process");
         let outcome = delivery::apply_batch(
             self.delivery_mode,
             &self.offset_store,
@@ -303,8 +316,9 @@ where
         _ctx: &mut ProcessContext<Self>,
     ) -> Result<(), Infallible> {
         if let Some(poller) = &self.poller {
-            // A poller that has given up restarting reads no more; the
-            // activator weighs what this projection is owed when it stops.
+            // A poller that has ended reads no more, and its end ends this
+            // projector too; the activator weighs what this projection is owed
+            // when it stops.
             if let Err(error) = poller.tell(msg).await {
                 tracing::debug!(
                     projection_id = ?self.projection_id,
@@ -332,29 +346,18 @@ where
     type Response = ();
     type Error = Infallible;
 
-    /// Reported only once the offset is known: a read that found nothing from
-    /// an unknown offset says nothing of what this activation settled, and
-    /// reporting it would have the activator take the activation for one that
-    /// needs no second try.
+    /// The offset is known before a batch or the end is reported: `on_start`
+    /// read it before it spawned the poller, so a read that found nothing says
+    /// what this activation settled.
     async fn recv(
         &mut self,
         _msg: ReachedEnd,
         _ctx: &mut ProcessContext<Self>,
     ) -> Result<(), Infallible> {
-        match self.restore().await {
-            Ok(_offset) => {
-                self.report(CaughtUp {
-                    id: self.projection_id.clone(),
-                })
-                .await;
-            }
-            Err(error) => tracing::warn!(
-                projection_id = ?self.projection_id,
-                error = %error,
-                "projector: loading the recorded offset failed; the end of the journal is not \
-                 reported"
-            ),
-        }
+        self.report(CaughtUp {
+            id: self.projection_id.clone(),
+        })
+        .await;
         Ok(())
     }
 }

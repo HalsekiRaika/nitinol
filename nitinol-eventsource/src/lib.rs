@@ -189,6 +189,10 @@ pub use self::retry_policy::RetryPolicy;
 // The runtime's type, named by `AggregateProps::with_idle_timeout`; re-exported
 // so that call is writable without a direct dependency on `nitinol-runtime`.
 pub use nitinol_runtime::IdleTimeout;
+// The runtime's trait, implemented by `EventSourceSystem` and
+// `ContingentSystem`; re-exported so that their `shutdown` is callable without
+// a direct dependency on `nitinol-runtime`.
+pub use nitinol_runtime::Shutdown;
 
 // The value an activation of a `Recover = Latest` aggregate carries. It appears
 // in the signatures of `RecoverOn` and `RecoverOnContingent`, so it is public

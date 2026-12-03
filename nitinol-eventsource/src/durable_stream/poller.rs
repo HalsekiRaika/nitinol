@@ -2,16 +2,15 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
-use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future;
-use futures_util::{FutureExt, StreamExt};
+use futures_util::StreamExt;
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::LoadedEvent;
-use nitinol_runtime::error::{AskError, HandlerError};
+use nitinol_runtime::error::AskError;
 use nitinol_runtime::process::{
     Driver, Process, ProcessContext, ProcessProxy, ProcessWaker, Receive, Terminated,
 };
@@ -37,10 +36,10 @@ pub(crate) type TransformFn<T> = Arc<dyn Fn(LoadedEvent) -> Option<T> + Send + S
 ///
 /// # Why it is one cheap-clone value
 ///
-/// The poller's declaration is rebuilt on every supervised restart, so a
-/// restarted poller has to find the gate its stream's handle already opened —
-/// which it does because a clone of this names the one state rather than a copy
-/// of it.
+/// The poller is made from its declaration's clone and the stream's handle
+/// keeps another, so the poller has to find the gate the handle opens — which
+/// it does because a clone of this names the one state rather than a copy of
+/// it.
 pub(crate) struct SharedPollState<T> {
     inner: Arc<SharedPollStateInner<T>>,
 }
@@ -98,7 +97,7 @@ pub(crate) trait Poll: Process {
     fn poll_tick(
         &mut self,
         ctx: &mut ProcessContext<Self>,
-    ) -> impl Future<Output = Result<NextRead, HandlerError>> + Send
+    ) -> impl Future<Output = NextRead> + Send
     where
         Self: Sized;
 }
@@ -122,10 +121,10 @@ pub(crate) struct ReachedEnd;
 ///
 /// The interval is the wait between consecutive reads, so a poller started
 /// over a backlog reads it at once rather than an interval later. A tick that
-/// answers [`NextRead::AtOnce`] has the next one follow without the wait. The
-/// driver lives as long as its process: a supervised restart rebuilds the
-/// poller's state but not this, so a restarted poller waits the interval before
-/// its first read.
+/// answers [`NextRead::AtOnce`] has the next one follow without the wait.
+///
+/// A [`Poll::poll_tick`] that panics ends the poller as poisoned, and nothing
+/// rebuilds it: a panic in a read is a bug to be seen, not a fault to retry.
 ///
 /// Skipping the wait still hands each read back to the lifecycle loop, which
 /// looks for a system signal before it asks for the next tick, so a stop
@@ -186,21 +185,8 @@ where
         Some(())
     }
 
-    async fn apply(
-        &mut self,
-        state: &mut P,
-        ctx: &mut ProcessContext<P>,
-        _ev: (),
-    ) -> Result<(), HandlerError> {
-        let outcome = AssertUnwindSafe(state.poll_tick(ctx))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|_panic| {
-                tracing::warn!("durable_stream: poller panic caught — supervisor will restart");
-                Err(HandlerError)
-            });
-        self.read_at_once = matches!(outcome, Ok(NextRead::AtOnce));
-        outcome.map(|_| ())
+    async fn apply(&mut self, state: &mut P, ctx: &mut ProcessContext<P>, _ev: ()) {
+        self.read_at_once = matches!(state.poll_tick(ctx).await, NextRead::AtOnce);
     }
 
     fn supports_idle_timeout(&self) -> bool {
@@ -225,21 +211,17 @@ impl<T> Poll for DurablePollerProcess<T>
 where
     T: 'static + Send + Sync + Clone,
 {
-    async fn poll_tick(
-        &mut self,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<NextRead, HandlerError> {
-        if !self.shared.is_open() {
-            return Ok(NextRead::AfterInterval);
+    async fn poll_tick(&mut self, _ctx: &mut ProcessContext<Self>) -> NextRead {
+        if self.shared.is_open() {
+            poll_once(
+                &self.store,
+                &self.publisher,
+                self.shared.transform(),
+                &mut self.cursor,
+            )
+            .await;
         }
-        poll_once(
-            &self.store,
-            &self.publisher,
-            self.shared.transform(),
-            &mut self.cursor,
-        )
-        .await?;
-        Ok(NextRead::AfterInterval)
+        NextRead::AfterInterval
     }
 }
 
@@ -304,18 +286,15 @@ where
     T: 'static + Send + Sync,
     P: Process + Receive<T, Response = ()>,
 {
-    async fn poll_tick(
-        &mut self,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<NextRead, HandlerError> {
+    async fn poll_tick(&mut self, _ctx: &mut ProcessContext<Self>) -> NextRead {
         poll_direct_once(
             &self.store,
             &self.subscriber,
             &self.transform,
             &mut self.cursor,
         )
-        .await?;
-        Ok(NextRead::AfterInterval)
+        .await;
+        NextRead::AfterInterval
     }
 }
 
@@ -362,10 +341,7 @@ where
         + Receive<PolledBatch<T>, Response = SettledThrough>
         + Receive<ReachedEnd, Response = ()>,
 {
-    async fn poll_tick(
-        &mut self,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<NextRead, HandlerError> {
+    async fn poll_tick(&mut self, _ctx: &mut ProcessContext<Self>) -> NextRead {
         let read = poll_batch_once(
             &self.store,
             &self.subscriber,
@@ -384,7 +360,7 @@ where
                 );
             }
         }
-        Ok(read.next)
+        read.next
     }
 }
 
@@ -531,8 +507,7 @@ async fn poll_direct_once<T, P>(
     proxy: &ProcessProxy<P>,
     transform: &TransformFn<T>,
     cursor: &mut SequenceCursor,
-) -> Result<(), HandlerError>
-where
+) where
     T: 'static + Send + Sync,
     P: Process + Receive<T, Response = ()>,
 {
@@ -541,7 +516,7 @@ where
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(error = ?e, "durable_stream: subscriber direct poll load failed");
-            return Ok(());
+            return;
         }
     };
 
@@ -551,7 +526,7 @@ where
             Ok(ev) => ev,
             Err(e) => {
                 tracing::warn!(error = ?e, "durable_stream: subscriber direct stream error");
-                return Ok(());
+                return;
             }
         };
 
@@ -572,14 +547,13 @@ where
                             "durable_stream: subscriber direct ask failed; \
                              cursor not advanced — upstream message not treated as processed"
                         );
-                        return Ok(());
+                        return;
                     }
                 }
             }
             None => cursor.advance(observed),
         }
     }
-    Ok(())
 }
 
 async fn poll_once<T>(
@@ -587,8 +561,7 @@ async fn poll_once<T>(
     stream_proxy: &ProcessProxy<Stream<T>>,
     transform: &TransformFn<T>,
     cursor: &mut SequenceCursor,
-) -> Result<(), HandlerError>
-where
+) where
     T: 'static + Send + Sync + Clone,
 {
     let query = cursor.to_load_query();
@@ -596,7 +569,7 @@ where
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(error = ?e, "durable_stream: event store load failed");
-            return Ok(());
+            return;
         }
     };
 
@@ -606,7 +579,7 @@ where
             Ok(ev) => ev,
             Err(e) => {
                 tracing::warn!(error = ?e, "durable_stream: event store stream error");
-                return Ok(());
+                return;
             }
         };
 
@@ -619,13 +592,12 @@ where
                         error = %e,
                         "durable_stream: publish failed, will retry on next poll"
                     );
-                    return Ok(());
+                    return;
                 }
             },
             None => cursor.advance(observed),
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

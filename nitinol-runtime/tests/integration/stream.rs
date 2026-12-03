@@ -4,16 +4,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nitinol_runtime::ident::{Pid, ProcessName};
-use nitinol_runtime::process::{Process, ProcessContext, Receive, SubscriberContext};
+use nitinol_runtime::process::{Process, ProcessContext, ProcessProxy, Receive, SubscriberContext};
 use nitinol_runtime::{
-    BoxedMessage, DeadLetter, Message, ProcessSystem, Props, Stream, Subscriber,
-    SupervisionStrategy,
+    BoxedMessage, DeadLetter, Failure, Message, ProcessState, ProcessSystem, Props, Stream,
+    Subscriber, SupervisionStrategy,
 };
-
-/// Error type for handlers that intentionally fail.
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-struct RecvTestError(String);
 
 /// A process that counts received Boxed messages via shared atomic state.
 struct ReceivingProcess {
@@ -640,8 +635,8 @@ fn stop_tracking_props(
     })
 }
 
-/// A process that can fail on the next `Boxed` message receive when `fail_next`
-/// is set. Counts successful receives and tracks restart count via `start_count`.
+/// A process that declares a failure on the next `Boxed` message receive when
+/// `fail_next` is set. Counts successful receives and tracks restart count via `start_count`.
 struct FaultyReceivingProcess {
     count: Arc<AtomicU32>,
     start_count: Arc<AtomicU32>,
@@ -657,14 +652,18 @@ impl Process for FaultyReceivingProcess {
 
 impl Receive<BoxedMessage> for FaultyReceivingProcess {
     type Response = ();
-    type Error = RecvTestError;
+    type Error = std::convert::Infallible;
     async fn recv(
         &mut self,
         _msg: BoxedMessage,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<(), RecvTestError> {
+        ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
         if self.fail_next.swap(false, Ordering::SeqCst) {
-            return Err(RecvTestError("intentional failure".to_string()));
+            ctx.fail(Failure::Unavailable {
+                source: "intentional failure".into(),
+                retry_after: None,
+            });
+            return Ok(());
         }
         self.count.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -1024,32 +1023,21 @@ async fn subscriber_permanently_stopped_by_rate_limit_is_auto_removed_from_strea
     assert_eq!(count.load(Ordering::SeqCst), 0);
 }
 
-/// A subscriber that panics when it receives `KillChannel`, causing its tokio
-/// task to abort without lifecycle cleanup (no on_stop, no unregister, no
-/// Terminated notification to watchers).
+/// A subscriber that, once stopped, never finishes its `on_stop`.
 ///
-/// This simulates a crashed subscriber: its channel is closed, but it remains
-/// in Stream's subscriber list — exactly the race condition described in the task.
-struct ChannelKillerSubscriber;
+/// Its mailbox is closed from the moment it reads `Stopping`, but it has not
+/// terminated, so no `Terminated` reaches the Stream and it stays in the
+/// Stream's subscriber list. A publish then fails to reach it — the race in
+/// which a subscriber's `Terminated` arrives after the next publish.
+struct StuckInStopSubscriber;
 
-impl Process for ChannelKillerSubscriber {}
-
-/// Trigger message that causes `ChannelKillerSubscriber` to panic.
-struct KillChannel;
-
-impl Receive<KillChannel> for ChannelKillerSubscriber {
-    type Response = ();
-    type Error = std::convert::Infallible;
-    async fn recv(
-        &mut self,
-        _msg: KillChannel,
-        _ctx: &mut ProcessContext<Self>,
-    ) -> Result<(), std::convert::Infallible> {
-        panic!("deliberate channel kill for dead-letter routing test");
+impl Process for StuckInStopSubscriber {
+    async fn on_stop(&mut self, _ctx: &mut ProcessContext<Self>) {
+        std::future::pending::<()>().await
     }
 }
 
-impl Receive<BoxedMessage> for ChannelKillerSubscriber {
+impl Receive<BoxedMessage> for StuckInStopSubscriber {
     type Response = ();
     type Error = std::convert::Infallible;
     async fn recv(
@@ -1058,6 +1046,23 @@ impl Receive<BoxedMessage> for ChannelKillerSubscriber {
         _ctx: &mut ProcessContext<Self>,
     ) -> Result<(), std::convert::Infallible> {
         Ok(())
+    }
+}
+
+/// Stops `subscriber` and waits until it reads `Stopping`, which is when its
+/// mailbox is closed while it is still held in `on_stop`.
+async fn close_mailbox(subscriber: &ProcessProxy<StuckInStopSubscriber>) {
+    subscriber
+        .stop()
+        .await
+        .expect("a running subscriber accepts Stop");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while subscriber.state() != ProcessState::Stopping {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the subscriber to read Stopping"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 
@@ -1144,13 +1149,12 @@ async fn wait_for_capture<T: Clone>(captured: &Arc<tokio::sync::Mutex<Option<T>>
     }
 }
 
-/// Verifies that publishing to a dead subscriber (channel closed by panic, not
-/// by normal Stop) routes the undeliverable message to the dead-letter stream.
+/// Verifies that publishing to a subscriber whose mailbox is closed routes the
+/// undeliverable message to the dead-letter stream.
 ///
-/// The subscriber panics inside its handler, causing the tokio task to abort
-/// without lifecycle cleanup.  It therefore stays in Stream's subscriber list
-/// while its channel is closed, recreating the race condition described in the
-/// task (Terminated notification arrives after the next publish).
+/// The subscriber is held in `on_stop`, so it stays in Stream's subscriber list
+/// while its mailbox is closed, recreating the race in which its `Terminated`
+/// arrives after the next publish.
 #[tokio::test]
 async fn publish_to_dead_subscriber_routes_to_dead_letter_stream() {
     // Given: a counter subscribed to the system dead-letter stream
@@ -1170,22 +1174,20 @@ async fn publish_to_dead_subscriber_routes_to_dead_letter_stream() {
         .await
         .expect("subscribe to dead-letter stream should succeed");
 
-    // And: a stream with one subscriber whose channel is killed via panic
+    // And: a stream with one subscriber whose mailbox is closed
     let topic = ProcessName::new("dl-pub-fail-count");
     let stream = system
         .spawn(nitinol_runtime::StreamProps::<BoxedMessage>::new(topic))
         .await
         .expect("spawn_stream should succeed");
 
-    let sub_proxy = system.spawn(Props::new(|| ChannelKillerSubscriber)).await;
+    let sub_proxy = system.spawn(Props::new(|| StuckInStopSubscriber)).await;
     stream
         .subscribe(sub_proxy.clone())
         .await
         .expect("subscribe should succeed");
 
-    // Kill the subscriber's tokio task without triggering lifecycle cleanup
-    let _ = sub_proxy.tell(KillChannel).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    close_mailbox(&sub_proxy).await;
 
     // When: a message is published (dispatch to the dead subscriber will fail)
     stream
@@ -1219,22 +1221,21 @@ async fn dead_letter_from_failed_publish_contains_subscriber_pid() {
         .await
         .expect("subscribe to dead-letter stream should succeed");
 
-    // And: a stream with a subscriber whose channel is killed (PID recorded)
+    // And: a stream with a subscriber whose mailbox is closed (PID recorded)
     let topic = ProcessName::new("dl-pub-fail-dest");
     let stream = system
         .spawn(nitinol_runtime::StreamProps::<BoxedMessage>::new(topic))
         .await
         .expect("spawn_stream should succeed");
 
-    let sub_proxy = system.spawn(Props::new(|| ChannelKillerSubscriber)).await;
+    let sub_proxy = system.spawn(Props::new(|| StuckInStopSubscriber)).await;
     let expected_subscriber_pid = sub_proxy.pid();
     stream
         .subscribe(sub_proxy.clone())
         .await
         .expect("subscribe should succeed");
 
-    let _ = sub_proxy.tell(KillChannel).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    close_mailbox(&sub_proxy).await;
 
     // When: a message is published
     stream
@@ -1272,7 +1273,7 @@ async fn dead_letter_from_failed_publish_contains_stream_pid_as_sender() {
         .await
         .expect("subscribe to dead-letter stream should succeed");
 
-    // And: a stream with a subscriber whose channel is killed (stream PID recorded)
+    // And: a stream with a subscriber whose mailbox is closed (stream PID recorded)
     let topic = ProcessName::new("dl-pub-fail-sender");
     let stream = system
         .spawn(nitinol_runtime::StreamProps::<BoxedMessage>::new(topic))
@@ -1280,14 +1281,13 @@ async fn dead_letter_from_failed_publish_contains_stream_pid_as_sender() {
         .expect("spawn_stream should succeed");
     let expected_stream_pid = stream.pid();
 
-    let sub_proxy = system.spawn(Props::new(|| ChannelKillerSubscriber)).await;
+    let sub_proxy = system.spawn(Props::new(|| StuckInStopSubscriber)).await;
     stream
         .subscribe(sub_proxy.clone())
         .await
         .expect("subscribe should succeed");
 
-    let _ = sub_proxy.tell(KillChannel).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    close_mailbox(&sub_proxy).await;
 
     // When: a message is published
     stream
@@ -1338,15 +1338,14 @@ async fn publish_to_dead_subscriber_still_delivers_to_live_subscribers() {
         .await
         .expect("subscribe live should succeed");
 
-    // Dead subscriber (channel killed via panic)
-    let dead_proxy = system.spawn(Props::new(|| ChannelKillerSubscriber)).await;
+    // Dead subscriber (mailbox closed)
+    let dead_proxy = system.spawn(Props::new(|| StuckInStopSubscriber)).await;
     stream
         .subscribe(dead_proxy.clone())
         .await
         .expect("subscribe dead should succeed");
 
-    let _ = dead_proxy.tell(KillChannel).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    close_mailbox(&dead_proxy).await;
 
     // When: a message is published
     stream
@@ -1392,14 +1391,13 @@ async fn failed_publish_generates_exactly_one_dead_letter() {
         .await
         .expect("spawn_stream should succeed");
 
-    let sub_proxy = system.spawn(Props::new(|| ChannelKillerSubscriber)).await;
+    let sub_proxy = system.spawn(Props::new(|| StuckInStopSubscriber)).await;
     stream
         .subscribe(sub_proxy.clone())
         .await
         .expect("subscribe should succeed");
 
-    let _ = sub_proxy.tell(KillChannel).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    close_mailbox(&sub_proxy).await;
 
     // When: a message is published
     stream

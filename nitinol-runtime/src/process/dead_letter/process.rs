@@ -86,6 +86,23 @@ impl DeadLetterProcess {
 
 impl Process for DeadLetterProcess {}
 
+/// Handled after every envelope queued before it, so an `ask` of it returns
+/// once those envelopes have been handled.
+pub(crate) struct Flush;
+
+impl Receive<Flush> for DeadLetterProcess {
+    type Response = ();
+    type Error = std::convert::Infallible;
+
+    async fn recv(
+        &mut self,
+        _msg: Flush,
+        _ctx: &mut ProcessContext<Self>,
+    ) -> Result<(), std::convert::Infallible> {
+        Ok(())
+    }
+}
+
 impl Receive<DeadLetterEnvelopeMsg> for DeadLetterProcess {
     type Response = ();
     type Error = std::convert::Infallible;

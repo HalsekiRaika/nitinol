@@ -2,6 +2,7 @@
 
 mod contingent;
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,9 +13,10 @@ use nitinol_persistence::provider::{
 };
 use nitinol_persistence::store::{Album, Journal};
 use nitinol_persistence::{AggregateId, LoadedEvent};
+use nitinol_runtime::error::ShutdownTimeout;
 use nitinol_runtime::ident::ProcessName;
 use nitinol_runtime::process::ProcessProxy;
-use nitinol_runtime::ProcessSystem;
+use nitinol_runtime::{ProcessSystem, Shutdown};
 use tokio::sync::OnceCell;
 
 use crate::durable_stream::{CursorUnset, DurableStream};
@@ -351,6 +353,25 @@ impl<St> Clone for EventSourceSystem<St> {
         Self {
             inner: Arc::clone(&self.inner),
         }
+    }
+}
+
+/// Shuts down the [`ProcessSystem`] this system runs on, and with it every
+/// aggregate, durable stream and projector.
+///
+/// The runtime's futures are returned as they are rather than awaited in an
+/// `async fn`, which would hold `&self` and so be `Send` only for an `St` that
+/// is `Sync`.
+impl<St> Shutdown for EventSourceSystem<St> {
+    fn shutdown(&self) -> impl Future<Output = ()> + Send {
+        self.process_system().shutdown()
+    }
+
+    fn shutdown_with_timeout(
+        &self,
+        timeout: Duration,
+    ) -> impl Future<Output = Result<(), ShutdownTimeout>> + Send {
+        self.process_system().shutdown_with_timeout(timeout)
     }
 }
 

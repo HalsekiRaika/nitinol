@@ -1,27 +1,22 @@
-//! A partition that is restarted resumes from what the store holds now.
+//! A delivery partition that panics is not rebuilt.
 //!
 //! ```gherkin
-//!   Scenario: a partition restarted under supervision
+//!   Scenario: a delivery partition that panics
 //!     Given a running delivery partition
-//!     And a recorded position that has since moved on
-//!     When the partition fails and is restarted
-//!     Then its next query resumes above the recorded position as it now stands
+//!     When one of its loads panics
+//!     Then the partition ends, and nothing polls in its place
 //! ```
 //!
-//! The same partition lives across the restart — it is the host the wiring
-//! started, supervised — so what it resumes from has to be read then rather
-//! than settled once at startup. A position captured when the host was wired
-//! would send a restarted partition back to where it began, re-delivering a
-//! stretch an operator may have deliberately passed over.
+//! A panic in a reader is a bug, and the partition it ended is not rebuilt in
+//! place to read on as if it had not happened.
 //!
-//! The journal is left empty on purpose: with nothing to deliver, the host
-//! records no position of its own, so the only position in the store is the one
-//! put there from outside and the query that follows the restart can only have
-//! come from reading it.
+//! The journal is left empty on purpose: with nothing to deliver, the host's
+//! loads are its polls alone, so a load after the one that panicked could only
+//! have come from a partition put back in its place.
 
 use super::delivery;
 use delivery::{
-    delivery_id, delivery_system, partition_count, scope_of, wait_until_loads, DeliverySaga,
+    delivery_id, delivery_system, partition_count, wait_until_loads, DeliverySaga,
     RecordingEventStore, RecordingOffsetStore, Triggered, TRIGGER_KEY,
 };
 
@@ -36,25 +31,20 @@ use nitinol_persistence::store::{EventStore, EventStream, InMemoryEventStore};
 use nitinol_persistence::{AppendOutcome, AppendingEvent, LoadQuery};
 use nitinol_saga::{SagaManagerProps, Subscription};
 
-/// Slow enough that the position below is in the store well before the query
-/// that is meant to read it.
+/// The delivery host's poll interval.
 const POLL: Duration = Duration::from_millis(200);
 
-/// The delivery host's load call that fails, so the partition is restarted
-/// under supervision.
+/// The delivery host's load call that panics.
 const FAILING_CALL: usize = 3;
-
-/// A position no host in this test could have reached on its own.
-const MOVED_ON_TO: u64 = 5;
 
 /// A store that panics on the delivery host's `nth` load, and hands every call
 /// to the recorder it wraps.
 ///
 /// Counted over the host's own loads rather than over every call the store saw:
 /// one journal carries the manager's source poller too, so a fault numbered
-/// over all of them would take down whichever consumer happened to ask third.
-/// A host's load is the one naming the decision event type as a prefix, which
-/// is the same thing [`RecordingEventStore`] reads its record of calls by.
+/// over all of them would end whichever consumer happened to ask third. A
+/// host's load is the one naming the decision event type as a prefix, which is
+/// the same thing [`RecordingEventStore`] reads its record of calls by.
 #[derive(Clone)]
 struct PanicOnHostLoad {
     inner: RecordingEventStore,
@@ -89,8 +79,8 @@ impl EventStore for PanicOnHostLoad {
         } else {
             0
         };
-        // Handed on before the fault, so the call that takes the partition down
-        // is in the record the clause below reads.
+        // Handed on before the fault, so the call that ends the partition is
+        // in the record the clauses below read.
         let loaded = self.inner.load(query).await;
         if host_load && nth == self.nth {
             panic!("the fixture store panics on the host's load call {nth}");
@@ -104,7 +94,7 @@ impl EventStore for PanicOnHostLoad {
 }
 
 #[tokio::test]
-async fn a_restarted_partition_resumes_from_the_position_now_recorded() {
+async fn a_delivery_partition_that_panics_is_not_rebuilt() {
     // Given
     let recording = RecordingEventStore::new(InMemoryEventStore::default());
     let offsets = RecordingOffsetStore::new();
@@ -121,37 +111,21 @@ async fn a_restarted_partition_resumes_from_the_position_now_recorded() {
 
     wait_until_loads(&recording, 1, "the partition must start polling").await;
 
-    // And: the recorded position moves on while the partition is running.
-    offsets.put(&scope_of(0), MOVED_ON_TO);
-
-    // When: the next-but-one load takes the partition down, and supervision
-    // brings it back.
-    let queries = wait_until_loads(
+    // When: a later load panics
+    wait_until_loads(
         &recording,
-        FAILING_CALL + 2,
-        "the partition must be restarted and poll again",
+        FAILING_CALL,
+        "the partition must poll up to the load that panics",
     )
     .await;
 
-    // Then
-    let before = &queries[..FAILING_CALL - 1];
-    let after = &queries[FAILING_CALL..];
-
-    assert!(
-        before
-            .iter()
-            .all(|query| query.from_global_sequence == Some(1)),
-        "the running partition kept its own position while it was alive: a \
-         position written from outside is not a message to it; queries were \
-         {before:?}"
-    );
-    assert!(
-        after
-            .iter()
-            .all(|query| query.from_global_sequence == Some(MOVED_ON_TO + 1)),
-        "after the restart the partition resumes above the position the store \
-         holds now, which is the only place {} could have come from; queries \
-         were {after:?}",
-        MOVED_ON_TO + 1
+    // Then: nothing polls in the ended partition's place
+    tokio::time::sleep(POLL * 3).await;
+    let queries = recording.queries();
+    assert_eq!(
+        queries.len(),
+        FAILING_CALL,
+        "a delivery partition whose load panicked must not be rebuilt to poll again; \
+         queries were {queries:?}"
     );
 }

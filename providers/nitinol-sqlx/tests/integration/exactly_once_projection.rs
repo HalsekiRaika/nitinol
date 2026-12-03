@@ -70,7 +70,7 @@ use nitinol_persistence::{
 use nitinol_runtime::ProcessSystem;
 use nitinol_sqlx::{OffsetConflict, PostgresEventStore, PostgresOffsetStore};
 use sqlx::{PgPool, PgTransaction};
-use tokio::sync::Barrier;
+use tokio::sync::{watch, Barrier};
 
 /// How long a clause waits for a projector to reach the state it is about.
 ///
@@ -229,22 +229,41 @@ impl Projector<Incremented, PgTransaction<'static>> for CountingProjector {
 /// a conflict is counted only where [`OffsetConflict`] is reachable
 /// through it.
 ///
+/// It also tells a clause when a projector has read its offset, and what it
+/// read. A projector reads its offset after its spawn has returned, in its own
+/// start, so a clause that writes an offset behind a projector's back has
+/// nothing else to order that write on. The notice is sent only once the read
+/// has answered: sent any earlier, the clause's write could still land before
+/// the read.
+///
 /// A clone is the same store: the pool handle reaches the same table, and the
-/// count of refusals is shared rather than started again — an assembly hands
-/// the store out by cloning it, and a clone with a counter of its own would
-/// leave a clause reading zero refusals however many were answered.
+/// count of refusals and the notice of reads are shared rather than started
+/// again — an assembly hands the store out by cloning it, and a clone with a
+/// counter of its own would leave a clause reading zero refusals however many
+/// were answered.
 #[derive(Clone)]
 struct ObservedOffsets {
     inner: PostgresOffsetStore,
     conflicts: Arc<AtomicUsize>,
+    loaded: Arc<watch::Sender<Option<Option<u64>>>>,
 }
+
+/// The offset a projector read through an [`ObservedOffsets`]: `None` until a
+/// read has answered, then `Some` of what that read found.
+type OffsetRead = watch::Receiver<Option<Option<u64>>>;
 
 #[async_trait]
 impl OffsetStore for ObservedOffsets {
     type Tx = PgTransaction<'static>;
 
     async fn load(&self, scope: &OffsetScope) -> Result<Option<u64>, OffsetError> {
-        self.inner.load(scope).await
+        let outcome = self.inner.load(scope).await;
+        if let Ok(offset) = &outcome {
+            // `send_replace` rather than `send`: a clause that does not wait on
+            // the read drops its receiver, and the read must still be answered.
+            self.loaded.send_replace(Some(*offset));
+        }
+        outcome
     }
 
     async fn save(
@@ -263,11 +282,14 @@ impl OffsetStore for ObservedOffsets {
     }
 }
 
-fn observed(pool: PgPool, conflicts: &Arc<AtomicUsize>) -> ObservedOffsets {
-    ObservedOffsets {
+fn observed(pool: PgPool, conflicts: &Arc<AtomicUsize>) -> (ObservedOffsets, OffsetRead) {
+    let (loaded, read) = watch::channel(None);
+    let store = ObservedOffsets {
         inner: PostgresOffsetStore::new(pool),
         conflicts: Arc::clone(conflicts),
-    }
+        loaded: Arc::new(loaded),
+    };
+    (store, read)
 }
 
 /// A journal backend over `pool`, for a slot that is named with the backend
@@ -278,7 +300,8 @@ fn event_store(pool: &PgPool) -> PostgresEventStore {
 }
 
 /// A system over `pool` whose projection slot reports the refusals it answered
-/// to `conflicts`.
+/// to `conflicts`, and the offset a projector read through it to the receiver
+/// returned alongside.
 ///
 /// Neither the journal a projector follows nor the slot it records its position
 /// in is named at the props any more, so the store a clause wants watched is
@@ -287,16 +310,21 @@ async fn system_over(
     process_system: ProcessSystem,
     pool: &PgPool,
     conflicts: &Arc<AtomicUsize>,
-) -> EventSourceSystem<CustomStore<Unprovided, ObservedOffsets>> {
-    EventSourceSystem::builder(process_system)
+) -> (
+    EventSourceSystem<CustomStore<Unprovided, ObservedOffsets>>,
+    OffsetRead,
+) {
+    let (offsets, read) = observed(pool.clone(), conflicts);
+    let system = EventSourceSystem::builder(process_system)
         .with_persistence(PersistenceProvider::new(
             CustomStore::builder()
                 .eventstore(event_store(pool))
-                .projection_offsets(observed(pool.clone(), conflicts))
+                .projection_offsets(offsets)
                 .build(),
         ))
         .build()
-        .await
+        .await;
+    (system, read)
 }
 
 /// A counter for a clause that does not read the refusals its store answered.
@@ -390,6 +418,16 @@ async fn until_counted(what: &str, counters: &[&AtomicUsize], expected: usize) {
         .unwrap_or_else(|_| panic!("timed out waiting until {what}"));
 }
 
+/// Wait until a projector has read its offset through the store `read` watches,
+/// and return what it read, or fail rather than hang.
+async fn until_loaded(what: &str, read: &mut OffsetRead) -> Option<u64> {
+    let loaded = *tokio::time::timeout(SETTLE_DEADLINE, read.wait_for(Option::is_some))
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting until {what}"))
+        .expect("the store that sends the read lives as long as the system the clause holds");
+    loaded.expect("wait_for returns only a value its predicate accepted")
+}
+
 /// Stop `projector` and wait until it has ended.
 ///
 /// A clause that read the read model while a projector it thought it had
@@ -432,7 +470,7 @@ async fn an_event_a_restarted_projector_is_handed_again_is_applied_once() {
 
     let never_fail = Arc::new(AtomicBool::new(false));
     let first_attempts = Arc::new(AtomicUsize::new(0));
-    let first_system = system_over(process_system.clone(), &pool, &uncounted()).await;
+    let (first_system, _) = system_over(process_system.clone(), &pool, &uncounted()).await;
     let first = ProjectorProps::new(projection_id.clone(), {
         let fail = Arc::clone(&never_fail);
         let attempts = Arc::clone(&first_attempts);
@@ -462,7 +500,7 @@ async fn an_event_a_restarted_projector_is_handed_again_is_applied_once() {
     // When: a second projector takes the same projection over, and is handed
     // the event the first one already applied along with one it has not seen.
     let second_attempts = Arc::new(AtomicUsize::new(0));
-    let second_system = system_over(process_system, &pool, &uncounted()).await;
+    let (second_system, _) = system_over(process_system, &pool, &uncounted()).await;
     let second = ProjectorProps::new(projection_id.clone(), {
         let fail = Arc::clone(&never_fail);
         let attempts = Arc::clone(&second_attempts);
@@ -521,7 +559,7 @@ async fn a_project_that_fails_leaves_the_read_model_and_the_offset_where_they_we
     let pool = schema.pool();
     create_read_model(&pool).await;
 
-    let system = system_over(ProcessSystem::new().await, &pool, &uncounted()).await;
+    let (system, _) = system_over(ProcessSystem::new().await, &pool, &uncounted()).await;
     let projection_id = ProjectionId::new("sqlx.exactly-once.project-fails");
     let stream = AggregateId::new("sqlx.exactly-once.project-fails.stream");
     let events = Journal::from(event_store(&pool));
@@ -614,7 +652,7 @@ async fn a_refused_offset_save_rolls_the_read_model_update_back() {
     let conflicts = Arc::new(AtomicUsize::new(0));
     let attempts = Arc::new(AtomicUsize::new(0));
     let never_fail = Arc::new(AtomicBool::new(false));
-    let system = system_over(ProcessSystem::new().await, &pool, &conflicts).await;
+    let (system, mut read) = system_over(ProcessSystem::new().await, &pool, &conflicts).await;
     let projector = ProjectorProps::new(projection_id.clone(), {
         let fail = Arc::clone(&never_fail);
         let attempts = Arc::clone(&attempts);
@@ -630,9 +668,18 @@ async fn a_refused_offset_save_rolls_the_read_model_update_back() {
     .spawn(&system)
     .await;
 
-    // `spawn` has already read the offset this projector will carry, so
-    // what is saved now is behind its back — the state a second consumer of the
-    // same projection would leave, and the one this defence exists for.
+    // `spawn` returning does not mean the projector's start has run. What this
+    // clause waits for, through its offset-store double, is the projector
+    // having read its offset; what is saved after that is behind its back —
+    // the state a second consumer of the same projection would leave, and the
+    // one this defence exists for.
+    let loaded = until_loaded("the projector has read its offset", &mut read).await;
+    assert_eq!(
+        loaded, None,
+        "nothing had saved an offset for this projection before the projector read it, so it \
+         starts at 0 and will be handed the event this clause appends"
+    );
+
     offsets
         .save(&OffsetScope::from(&projection_id), 5, None)
         .await
@@ -702,7 +749,7 @@ async fn two_projectors_holding_one_offset_apply_the_event_once() {
     let one_conflicts = Arc::new(AtomicUsize::new(0));
     let other_conflicts = Arc::new(AtomicUsize::new(0));
 
-    let one_system = system_over(ProcessSystem::new().await, &one_pool, &one_conflicts).await;
+    let (one_system, _) = system_over(ProcessSystem::new().await, &one_pool, &one_conflicts).await;
     let one = ProjectorProps::new(projection_id.clone(), {
         let fail = Arc::clone(&never_fail);
         let rendezvous = Arc::clone(&rendezvous);
@@ -720,7 +767,8 @@ async fn two_projectors_holding_one_offset_apply_the_event_once() {
     .spawn(&one_system)
     .await;
 
-    let other_system = system_over(ProcessSystem::new().await, &other_pool, &other_conflicts).await;
+    let (other_system, _) =
+        system_over(ProcessSystem::new().await, &other_pool, &other_conflicts).await;
     let other = ProjectorProps::new(projection_id.clone(), {
         let fail = Arc::clone(&never_fail);
         let rendezvous = Arc::clone(&rendezvous);
@@ -814,7 +862,7 @@ async fn two_projectors_starting_a_projection_together_apply_the_event_once() {
     let one_conflicts = Arc::new(AtomicUsize::new(0));
     let other_conflicts = Arc::new(AtomicUsize::new(0));
 
-    let one_system = system_over(ProcessSystem::new().await, &one_pool, &one_conflicts).await;
+    let (one_system, _) = system_over(ProcessSystem::new().await, &one_pool, &one_conflicts).await;
     let one = ProjectorProps::new(projection_id.clone(), {
         let fail = Arc::clone(&never_fail);
         let rendezvous = Arc::clone(&rendezvous);
@@ -832,7 +880,8 @@ async fn two_projectors_starting_a_projection_together_apply_the_event_once() {
     .spawn(&one_system)
     .await;
 
-    let other_system = system_over(ProcessSystem::new().await, &other_pool, &other_conflicts).await;
+    let (other_system, _) =
+        system_over(ProcessSystem::new().await, &other_pool, &other_conflicts).await;
     let other = ProjectorProps::new(projection_id.clone(), {
         let fail = Arc::clone(&never_fail);
         let rendezvous = Arc::clone(&rendezvous);

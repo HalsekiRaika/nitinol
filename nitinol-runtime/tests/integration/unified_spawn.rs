@@ -34,7 +34,6 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::ident::ProcessName;
 use nitinol_runtime::process::{Driver, Process, ProcessContext, Receive};
 use nitinol_runtime::{BoxedMessage, ProcessSystem, Props, Stream, StreamProps};
@@ -76,9 +75,8 @@ impl Driver<TickProcess> for ChannelDriver {
         state: &mut TickProcess,
         _ctx: &mut ProcessContext<TickProcess>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
+    ) {
         state.ticks.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 }
 
@@ -295,9 +293,8 @@ impl Driver<ChildTick> for ChildTickDriver {
         state: &mut ChildTick,
         _ctx: &mut ProcessContext<ChildTick>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
+    ) {
         state.ticks.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 }
 

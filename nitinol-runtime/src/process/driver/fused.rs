@@ -1,4 +1,3 @@
-use crate::error::HandlerError;
 use crate::process::driver::{Driver, PipeHandle, ProcessWaker};
 use crate::process::{Process, ProcessContext};
 
@@ -48,12 +47,7 @@ where
         ev
     }
 
-    async fn apply(
-        &mut self,
-        state: &mut P,
-        ctx: &mut ProcessContext<P>,
-        ev: Self::Event,
-    ) -> Result<(), HandlerError> {
+    async fn apply(&mut self, state: &mut P, ctx: &mut ProcessContext<P>, ev: Self::Event) {
         self.inner.apply(state, ctx, ev).await
     }
 

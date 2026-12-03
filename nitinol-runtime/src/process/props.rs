@@ -61,7 +61,8 @@ impl<P: Process> Props<P, DefaultDriver> {
 }
 
 impl<P: Process, D> Props<P, D> {
-    /// Sets what happens when a handler returns an error.
+    /// Sets what happens when the process declares a
+    /// [`Failure`](crate::process::Failure).
     pub fn with_supervision_strategy(mut self, strategy: SupervisionStrategy) -> Self {
         self.supervision_strategy = strategy;
         self

@@ -1,6 +1,5 @@
 use futures_util::future::Either;
 
-use crate::error::HandlerError;
 use crate::process::driver::{Driver, PipeHandle, ProcessWaker};
 use crate::process::{Process, ProcessContext};
 
@@ -48,12 +47,7 @@ where
         }
     }
 
-    async fn apply(
-        &mut self,
-        state: &mut P,
-        ctx: &mut ProcessContext<P>,
-        ev: Self::Event,
-    ) -> Result<(), HandlerError> {
+    async fn apply(&mut self, state: &mut P, ctx: &mut ProcessContext<P>, ev: Self::Event) {
         match ev {
             Either::Left(ev) => self.left.apply(state, ctx, ev).await,
             Either::Right(ev) => self.right.apply(state, ctx, ev).await,

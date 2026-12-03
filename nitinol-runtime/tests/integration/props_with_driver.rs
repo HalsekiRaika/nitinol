@@ -43,7 +43,6 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use nitinol_runtime::combine_drivers;
-use nitinol_runtime::error::HandlerError;
 use nitinol_runtime::ident::ProcessName;
 use nitinol_runtime::process::{DefaultDriver, Driver, Process, ProcessContext, Receive};
 use nitinol_runtime::{IdleTimeout, ProcessSystem, Props};
@@ -130,9 +129,8 @@ impl Driver<TickProcess> for UnitChannelDriver {
         state: &mut TickProcess,
         _ctx: &mut ProcessContext<TickProcess>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
+    ) {
         state.ticks.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
     fn supports_idle_timeout(&self) -> bool {
         false
@@ -154,9 +152,8 @@ impl Driver<TickProcess> for IntChannelDriver {
         _state: &mut TickProcess,
         _ctx: &mut ProcessContext<TickProcess>,
         _ev: i32,
-    ) -> Result<(), HandlerError> {
+    ) {
         self.counter.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
     fn supports_idle_timeout(&self) -> bool {
         false
@@ -178,9 +175,8 @@ impl Driver<TickProcess> for StrChannelDriver {
         _state: &mut TickProcess,
         _ctx: &mut ProcessContext<TickProcess>,
         _ev: String,
-    ) -> Result<(), HandlerError> {
+    ) {
         self.counter.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
     fn supports_idle_timeout(&self) -> bool {
         false
@@ -471,8 +467,7 @@ impl Driver<TickProcess> for ExhaustibleDriver {
         _state: &mut TickProcess,
         _ctx: &mut ProcessContext<TickProcess>,
         _ev: (),
-    ) -> Result<(), HandlerError> {
-        Ok(())
+    ) {
     }
     fn supports_idle_timeout(&self) -> bool {
         false

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use nitinol_persistence::EventType;
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{
-    Process, ProcessContext, ProcessProxy, Receive, Terminated, TerminatedReason,
+    FailedAt, Process, ProcessContext, ProcessProxy, Receive, Terminated, TerminatedReason,
 };
 use nitinol_runtime::{IdleTimeout, ProcessSystem, Props, SupervisionStrategy};
 use tokio::sync::oneshot;
@@ -72,16 +72,17 @@ use self::watcher::Seen;
 /// projector sent before it stopped may arrive after its `Terminated`. That
 /// costs at most an activation that reads nothing and stops again.
 ///
-/// # Restarts, stops and poisoning
+/// # Stops, failures and poisoning
 ///
 /// The activator acts on a projector's `Terminated` and on nothing else that
-/// happens to it. A supervised restart — of the poller under a projector, say
-/// — is finished inside the restarted process and sends no `Terminated`, so
-/// the activator never starts a second projector beside one whose child
-/// restarted; a projector itself resumes on a failed batch rather than
-/// restarting. A projector that was stopped other than on its idle timeout, or
-/// poisoned, is not activated again for its stop: the next append it follows
-/// activates it, unless it was taken out through its handle.
+/// happens to it. A projector that could not load its offset ends failed at
+/// its start, as a failure that was to be expected, and is activated again
+/// once its poll interval has passed: its offset store is down, so trying
+/// again at once would be wasted. A projector that ended failed any other way
+/// — its poller panicked, say — or was poisoned is a bug to be seen, and is
+/// not activated again for its end; nor is one that was stopped other than on
+/// its idle timeout. The next append such a projector follows activates it,
+/// unless it was taken out through its handle.
 pub(crate) struct ProjectionActivator {
     /// Where projectors are spawned: at the top level, so that none is a child
     /// of the activator.
@@ -452,7 +453,18 @@ impl Process for ProjectionActivator {
                     self.activate_after_poll_interval(ctx, &id);
                 }
             }
-            TerminatedReason::Stopped | TerminatedReason::Poisoned => {}
+            // The offset store could not be read; trying again at once would
+            // meet it down. Nothing was settled, so the retry is not dropped.
+            TerminatedReason::Failed {
+                at: FailedAt::Start,
+                expected: true,
+                ..
+            } => self.activate_after_poll_interval(ctx, &id),
+            // A projector that its own state or its poller's panic ended is a
+            // bug to be seen, not one for the activator to build again.
+            TerminatedReason::Stopped
+            | TerminatedReason::Poisoned
+            | TerminatedReason::Failed { .. } => {}
         }
     }
 }
