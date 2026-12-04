@@ -370,7 +370,7 @@ impl<A: 'static> SubscribedSource<A> {
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
-    use nitinol_eventsource::codec::Codec;
+    use nitinol_eventsource::codec::{Codec, Format, MediaType};
 
     use super::*;
 
@@ -378,6 +378,10 @@ mod tests {
     struct Probe(u32);
 
     struct ProbeCodec;
+
+    impl Format for ProbeCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<Probe> for ProbeCodec {
         type Error = std::convert::Infallible;

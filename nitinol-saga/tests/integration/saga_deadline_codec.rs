@@ -17,7 +17,7 @@
 //! A deadline message is a promise to the saga's future self, and the promise
 //! is kept by *persisting* it inside the schedule fact.  Every other persisted
 //! value in the framework names the format that writes it down — `Event::Codec`,
-//! `Snapshotable::Codec` — so this one does too, through
+//! `Snapshot::Codec` — so this one does too, through
 //! `DeadlineMessage::Codec`.  A `serde_json` step hidden inside the framework
 //! would make the schedule fact the one persisted record whose format its own
 //! type does not describe.
@@ -50,7 +50,7 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
@@ -65,6 +65,10 @@ use nitinol_saga::{
 // Domain
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de> + 'static> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -113,6 +117,10 @@ struct Reminder {
 /// `attempt|note` — a format no serde derive would produce, and one
 /// `serde_json::from_slice` cannot read.
 struct PipeCodec;
+
+impl Format for PipeCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for PipeCodec {
     type Error = std::convert::Infallible;

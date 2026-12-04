@@ -198,7 +198,7 @@ use bytes::Bytes;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
     Aggregate, Decider, Decision, Event, IdleTimeout, Never, ProjectionContext, ProjectionId,
@@ -250,6 +250,10 @@ const PROBE_STEP: Duration = Duration::from_millis(5);
 /// Pass-through codec: neither event carries a payload, so the format only has
 /// to exist.
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Watched> for UnitCodec {
     type Error = std::convert::Infallible;

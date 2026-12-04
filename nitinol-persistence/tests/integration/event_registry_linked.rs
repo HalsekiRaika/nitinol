@@ -29,7 +29,12 @@
 
 use linkme::distributed_slice;
 use nitinol_persistence::__private::linked_event_registry;
-use nitinol_persistence::{EventRegistryEntry, EventType, Family, TypeName, EVENT_REGISTRY};
+use nitinol_persistence::{
+    EventRegistryEntry, EventType, Family, MediaType, TypeName, EVENT_REGISTRY,
+};
+
+/// The format these hand-placed entries name; nothing here encodes a payload.
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
 
 const MARKER: EventType =
     EventType::new(Family::new("persistence.linked"), TypeName::new("Marker"));
@@ -37,11 +42,11 @@ const SOLO: EventType = EventType::new(Family::new(""), TypeName::new("Solo"));
 
 #[distributed_slice(EVENT_REGISTRY)]
 static MARKER_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new("event_registry_linked::Marker", &[MARKER]);
+    EventRegistryEntry::event("event_registry_linked::Marker", MARKER, 1, OCTETS);
 
 #[distributed_slice(EVENT_REGISTRY)]
 static SOLO_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new("event_registry_linked::Solo", &[SOLO]);
+    EventRegistryEntry::event("event_registry_linked::Solo", SOLO, 1, OCTETS);
 
 #[test]
 fn an_entry_placed_in_the_slice_is_collected_with_no_registration_by_hand() {

@@ -223,6 +223,7 @@ pub(crate) fn due_at(anchor_unix_millis: i64, after: Duration) -> jiff::Timestam
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
+    use nitinol_eventsource::codec::{Format, MediaType};
 
     use super::*;
 
@@ -235,6 +236,10 @@ mod tests {
     }
 
     struct ReminderCodec;
+
+    impl Format for ReminderCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<Reminder> for ReminderCodec {
         type Error = std::convert::Infallible;

@@ -12,7 +12,7 @@
 //! `event_type_identity.rs` pins that side.
 
 use bytes::Bytes;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::error::CodecError;
 use nitinol_eventsource::{Event, EventAppending};
 use nitinol_persistence::{EventType, Family, TypeName};
@@ -23,6 +23,10 @@ struct Noted;
 /// A codec whose bytes are distinguishable from an empty payload, so a row that
 /// lost them is not mistaken for a row that carried them.
 struct TextCodec;
+
+impl Format for TextCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Noted> for TextCodec {
     type Error = std::convert::Infallible;
@@ -50,6 +54,10 @@ struct Unwritable;
 struct RefusedToEncode;
 
 struct RefusingCodec;
+
+impl Format for RefusingCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Unwritable> for RefusingCodec {
     type Error = RefusedToEncode;

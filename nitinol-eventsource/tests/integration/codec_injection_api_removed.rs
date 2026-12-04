@@ -71,6 +71,10 @@ struct Bumped;
 
 struct BumpedCodec;
 
+impl Format for BumpedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Bumped> for BumpedCodec {
     type Error = std::convert::Infallible;
 

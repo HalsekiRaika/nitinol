@@ -7,13 +7,15 @@
 //! - `Codec` is reachable from `nitinol-contract` (it is either defined here or
 //!   re-exported from a layer this crate already depends on), so a domain crate
 //!   can write `type Codec = ..` without reaching for an interpreter.
-//! - `Event` itself guarantees `Self::Codec: Codec<Self>`, and `Snapshotable`
-//!   itself guarantees `Self::Codec: Codec<Self::Snapshot>`. The two generic
-//!   functions below settle that: each calls a helper whose only bound is the
-//!   one the trait is supposed to supply, so they compile if and only if the
-//!   trait declares it. An associated type left unbounded — or bounded against
-//!   the wrong subject — fails to compile here while a per-type `where` clause
-//!   at the call site would have hidden the difference.
+//! - `Event` itself guarantees `Self::Codec: Codec<Self>`, and `Snapshot`
+//!   itself guarantees `Self::Codec: Codec<Self>` — the snapshot value type
+//!   names its codec, as an event does, and `Snapshotable` reaches it through
+//!   `type Snapshot: Snapshot`. The generic functions below settle that: each
+//!   calls a helper whose only bound is the one the trait is supposed to
+//!   supply, so they compile if and only if the trait declares it. An
+//!   associated type left unbounded — or bounded against the wrong subject —
+//!   fails to compile here while a per-type `where` clause at the call site
+//!   would have hidden the difference.
 //!
 //! No async runtime and no `nitinol-eventsource` here: naming a codec is part
 //! of defining a domain type, so it must be expressible with the contract crate
@@ -26,7 +28,8 @@ use std::fmt;
 
 use bytes::Bytes;
 use nitinol_contract::{
-    Aggregate, Codec, Event, EventType, Family, Latest, Snapshotable, TypeName,
+    Aggregate, Codec, Event, EventType, Family, Format, Latest, MediaType, Snapshot, Snapshotable,
+    TypeName,
 };
 
 // Fixture: an event and the codec it names.
@@ -56,6 +59,10 @@ impl fmt::Display for MalformedCredited {
 
 impl std::error::Error for MalformedCredited {}
 
+impl Format for CreditedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Credited> for CreditedCodec {
     type Error = MalformedCredited;
 
@@ -84,7 +91,8 @@ impl Event for Credited {
     type Codec = CreditedCodec;
 }
 
-// Fixture: an aggregate and the codec its snapshot names.
+// Fixture: an aggregate, the snapshot value it captures, and the codec that
+// snapshot value names.
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Wallet {
@@ -100,37 +108,62 @@ impl Aggregate for Wallet {
     }
 }
 
+/// The value a wallet is checkpointed as. A newtype rather than a bare `u64`:
+/// the snapshot value type is what names its codec, so it has to be a type
+/// this crate can declare `Snapshot` for.
+#[derive(Debug, PartialEq, Eq)]
+struct WalletSnapshot(u64);
+
 /// A different format from the event's, so that the two associated types cannot
 /// both be satisfied by one accidental blanket impl.
 struct WalletSnapshotCodec;
 
-impl Codec<u64> for WalletSnapshotCodec {
+impl Format for WalletSnapshotCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<WalletSnapshot> for WalletSnapshotCodec {
     type Error = Infallible;
 
-    fn encode(value: &u64) -> Result<Bytes, Self::Error> {
-        Ok(Bytes::from(value.to_le_bytes().to_vec()))
+    fn encode(value: &WalletSnapshot) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from(value.0.to_le_bytes().to_vec()))
     }
 
-    fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<WalletSnapshot, Self::Error> {
         let mut buf = [0u8; 8];
         let taken = payload.len().min(8);
         buf[..taken].copy_from_slice(&payload[..taken]);
-        Ok(u64::from_le_bytes(buf))
+        Ok(WalletSnapshot(u64::from_le_bytes(buf)))
     }
+}
+
+// Written by hand for the same reason the event's impl is.
+impl Snapshot for WalletSnapshot {
+    const SNAPSHOT_TYPE: EventType = EventType::new(
+        Family::new("shop.wallet.snapshot"),
+        TypeName::new("WalletSnapshot"),
+    );
+
+    type Codec = WalletSnapshotCodec;
 }
 
 impl Snapshotable for Wallet {
-    type Snapshot = u64;
-    type Codec = WalletSnapshotCodec;
+    type Snapshot = WalletSnapshot;
 
-    fn capture(&self) -> u64 {
-        self.balance
+    fn capture(&self) -> WalletSnapshot {
+        WalletSnapshot(self.balance)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { balance: snapshot }
+    fn recover(snapshot: WalletSnapshot) -> Self {
+        Self {
+            balance: snapshot.0,
+        }
     }
 }
+
+/// The codec a wallet's snapshot is written in, reached the way an activation
+/// reaches it: from the aggregate, through the snapshot value type.
+type WalletSnapshotFormat = <<Wallet as Snapshotable>::Snapshot as Snapshot>::Codec;
 
 // The binding, observed generically.
 
@@ -144,10 +177,17 @@ fn event_codec_is_bound_by_the_trait<E: Event>() {
     demands_a_codec_for::<E::Codec, E>();
 }
 
-/// Given nothing but `A: Snapshotable`, When `A::Codec` is required to be
-/// `Codec<A::Snapshot>`, Then the `Snapshotable` trait supplies it.
-fn snapshot_codec_is_bound_by_the_trait<A: Snapshotable>() {
-    demands_a_codec_for::<A::Codec, A::Snapshot>();
+/// Given nothing but `S: Snapshot`, When `S::Codec` is required to be
+/// `Codec<S>`, Then the `Snapshot` trait supplies it.
+fn snapshot_codec_is_bound_by_the_trait<S: Snapshot>() {
+    demands_a_codec_for::<S::Codec, S>();
+}
+
+/// Given nothing but `A: Snapshotable`, When the codec of `A::Snapshot` is
+/// required to be `Codec<A::Snapshot>`, Then it is already discharged — the
+/// snapshot value type is bound to be a `Snapshot`, and that names the codec.
+fn snapshotable_reaches_its_codec_through_the_snapshot<A: Snapshotable>() {
+    demands_a_codec_for::<<A::Snapshot as Snapshot>::Codec, A::Snapshot>();
 }
 
 /// Given the two generic demands above, When they are instantiated at the
@@ -156,7 +196,8 @@ fn snapshot_codec_is_bound_by_the_trait<A: Snapshotable>() {
 #[test]
 fn the_contract_binds_each_codec_to_what_it_writes() {
     event_codec_is_bound_by_the_trait::<Credited>();
-    snapshot_codec_is_bound_by_the_trait::<Wallet>();
+    snapshot_codec_is_bound_by_the_trait::<WalletSnapshot>();
+    snapshotable_reaches_its_codec_through_the_snapshot::<Wallet>();
 }
 
 // The binding, observed by value.
@@ -195,8 +236,8 @@ fn a_foreign_payload_is_refused_by_the_codec_the_event_names() {
 }
 
 /// Given a snapshot captured from an aggregate, When it is written and read
-/// back through `<Wallet as Snapshotable>::Codec`, Then the aggregate restores
-/// to the state it captured.
+/// back through the codec its snapshot value type names, Then the aggregate
+/// restores to the state it captured.
 #[test]
 fn a_snapshot_round_trips_through_the_codec_it_names() {
     let mut wallet = Wallet::default();
@@ -204,9 +245,9 @@ fn a_snapshot_round_trips_through_the_codec_it_names() {
     wallet.apply(Credited { amount: 2 });
 
     let captured = wallet.capture();
-    let payload = <<Wallet as Snapshotable>::Codec as Codec<u64>>::encode(&captured)
+    let payload = <WalletSnapshotFormat as Codec<WalletSnapshot>>::encode(&captured)
         .expect("the snapshot must encode through the codec it names");
-    let decoded = <<Wallet as Snapshotable>::Codec as Codec<u64>>::decode(&payload)
+    let decoded = <WalletSnapshotFormat as Codec<WalletSnapshot>>::decode(&payload)
         .expect("the snapshot must decode through the codec it names");
 
     assert_eq!(Wallet::recover(decoded), Wallet { balance: 42 });
@@ -217,7 +258,7 @@ fn a_snapshot_round_trips_through_the_codec_it_names() {
 /// two associated types, two formats, no shared fallback.
 #[test]
 fn the_two_named_codecs_are_not_interchangeable() {
-    let snapshot = <<Wallet as Snapshotable>::Codec as Codec<u64>>::encode(&42)
+    let snapshot = <WalletSnapshotFormat as Codec<WalletSnapshot>>::encode(&WalletSnapshot(42))
         .expect("the snapshot must encode");
 
     let refusal = <<Credited as Event>::Codec as Codec<Credited>>::decode(&snapshot)

@@ -8,7 +8,8 @@ use tokio::sync::Notify;
 
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Event, ProjectionContext, ProjectionId, Projector, ProjectorProps,
+    codec::{Codec, Format, MediaType},
+    Event, ProjectionContext, ProjectionId, Projector, ProjectorProps,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{
@@ -27,6 +28,10 @@ impl Event for Evt {
 }
 
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Evt> for UnitCodec {
     type Error = std::convert::Infallible;

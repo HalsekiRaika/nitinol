@@ -15,8 +15,8 @@
 
 use bytes::Bytes;
 use nitinol::contract::{
-    Accepting, Aggregate, Codec, Decider, Decision, Event, EventType, Family, Latest, Query,
-    Snapshotable, TypeName,
+    Accepting, Aggregate, Codec, Decider, Decision, Event, EventType, Family, Format, Latest,
+    MediaType, Query, Snapshot, Snapshotable, TypeName,
 };
 
 #[derive(Clone, Event)]
@@ -24,6 +24,10 @@ use nitinol::contract::{
 struct Placed;
 
 struct PlacedCodec;
+
+impl Format for PlacedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Placed> for PlacedCodec {
     type Error = std::convert::Infallible;
@@ -46,6 +50,10 @@ enum CounterEvent {
 
 struct CounterEventCodec;
 
+impl Format for CounterEventCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<CounterEvent> for CounterEventCodec {
     type Error = std::convert::Infallible;
 
@@ -58,21 +66,30 @@ impl Codec<CounterEvent> for CounterEventCodec {
     }
 }
 
-/// The snapshot value is its own format, named by `Snapshotable::Codec`.
+/// The snapshot value is its own type, and names its own format through
+/// `Snapshot::Codec`.
+#[derive(Snapshot)]
+#[snapshot(family = "shop.counter.snapshot", codec = CounterSnapshotCodec)]
+struct CounterSnapshot(i64);
+
 struct CounterSnapshotCodec;
 
-impl Codec<i64> for CounterSnapshotCodec {
+impl Format for CounterSnapshotCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<CounterSnapshot> for CounterSnapshotCodec {
     type Error = std::convert::Infallible;
 
-    fn encode(value: &i64) -> Result<Bytes, Self::Error> {
-        Ok(Bytes::from(value.to_be_bytes().to_vec()))
+    fn encode(value: &CounterSnapshot) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from(value.0.to_be_bytes().to_vec()))
     }
 
-    fn decode(payload: &[u8]) -> Result<i64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<CounterSnapshot, Self::Error> {
         let mut buf = [0u8; 8];
         let taken = payload.len().min(8);
         buf[..taken].copy_from_slice(&payload[..taken]);
-        Ok(i64::from_be_bytes(buf))
+        Ok(CounterSnapshot(i64::from_be_bytes(buf)))
     }
 }
 
@@ -94,15 +111,14 @@ impl Aggregate for Counter {
 }
 
 impl Snapshotable for Counter {
-    type Snapshot = i64;
-    type Codec = CounterSnapshotCodec;
+    type Snapshot = CounterSnapshot;
 
-    fn capture(&self) -> i64 {
-        self.value
+    fn capture(&self) -> CounterSnapshot {
+        CounterSnapshot(self.value)
     }
 
-    fn recover(snapshot: i64) -> Self {
-        Counter { value: snapshot }
+    fn recover(snapshot: CounterSnapshot) -> Self {
+        Counter { value: snapshot.0 }
     }
 }
 
@@ -186,7 +202,7 @@ fn snapshot_capture_and_restore_round_trips() {
     counter.apply(CounterEvent::Incremented);
 
     let snapshot = counter.capture();
-    assert_eq!(snapshot, 2);
+    assert_eq!(snapshot.0, 2);
 
     let mut restored = Counter::recover(snapshot);
     assert_eq!(restored.value, 2);
@@ -221,12 +237,10 @@ fn the_identity_contract_is_reachable_through_the_contract_facade() {
         MaterializedPathParseError, ParsedEventType, RESERVED_NAMESPACE,
     };
 
-    static DECLARED: &[EventType] = &[EventType::new(
-        Family::new("shop.orders"),
-        TypeName::new("Placed"),
-    )];
-    let entry = EventRegistryEntry::new("contract_feature::Placed", DECLARED);
-    assert_eq!(entry.event_types(), DECLARED);
+    const DECLARED: EventType = EventType::new(Family::new("shop.orders"), TypeName::new("Placed"));
+    const OCTETS: MediaType = MediaType::new("application/octet-stream");
+    let entry = EventRegistryEntry::event("contract_feature::Placed", DECLARED, 1, OCTETS);
+    assert_eq!(entry.path(), DECLARED);
 
     let path: MaterializedPath = Placed::EVENT_TYPE.to_path();
     let parsed = ParsedEventType::from_path(path);

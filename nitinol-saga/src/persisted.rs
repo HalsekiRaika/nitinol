@@ -92,7 +92,7 @@ impl<E: Event> SagaPersisted<E> {
 mod tests {
     use super::*;
     use bytes::Bytes;
-    use nitinol_eventsource::codec::Codec;
+    use nitinol_eventsource::codec::{Codec, Format, MediaType};
     use nitinol_persistence::__private::reserved_family;
     use nitinol_persistence::{AggregateId, Family, TypeName};
     use serde::{Deserialize, Serialize};
@@ -107,6 +107,10 @@ mod tests {
     }
 
     struct JsonCodec;
+
+    impl Format for JsonCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+    }
 
     impl<E: Serialize + for<'de> Deserialize<'de> + 'static> Codec<E> for JsonCodec {
         type Error = serde_json::Error;

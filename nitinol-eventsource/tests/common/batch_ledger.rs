@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use bytes::Bytes;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{Event, ProjectionContext, Projector, TxProvider};
 use nitinol_persistence::error::OffsetError;
 use nitinol_persistence::store::{EventStore, OffsetScope, OffsetStore};
@@ -40,6 +40,10 @@ const WAIT_STEP: Duration = Duration::from_millis(5);
 pub struct Evt;
 
 pub struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Evt> for UnitCodec {
     type Error = std::convert::Infallible;

@@ -12,13 +12,17 @@ use nitinol_contract::{EventRegistryEntry, EventType};
 ///
 /// ```
 /// use linkme::distributed_slice;
-/// use nitinol_persistence::{EventRegistryEntry, EventType, Family, TypeName, EVENT_REGISTRY};
+/// use nitinol_persistence::{EventRegistryEntry, EventType, Family, MediaType, TypeName, EVENT_REGISTRY};
 ///
 /// const OPENED: EventType = EventType::new(Family::new("shop"), TypeName::new("Opened"));
 ///
 /// #[distributed_slice(EVENT_REGISTRY)]
-/// static OPENED_ENTRY: EventRegistryEntry =
-///     EventRegistryEntry::new(concat!(module_path!(), "::Opened"), &[OPENED]);
+/// static OPENED_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
+///     concat!(module_path!(), "::Opened"),
+///     OPENED,
+///     1,
+///     MediaType::new("application/json"),
+/// );
 /// ```
 ///
 /// - Placing the entry is the whole of it: the [`EventRegistry`] a store serves
@@ -99,16 +103,15 @@ where
     // the source fixes.
     let mut claims: BTreeMap<String, Claim> = BTreeMap::new();
     for entry in entries {
-        for event_type in entry.event_types() {
-            claims
-                .entry(event_type.to_path().to_string())
-                .or_insert_with(|| Claim {
-                    event_type: *event_type,
-                    declared_by: Vec::new(),
-                })
-                .declared_by
-                .push(entry.declared_by());
-        }
+        let path = entry.path();
+        claims
+            .entry(path.to_path().to_string())
+            .or_insert_with(|| Claim {
+                event_type: path,
+                declared_by: Vec::new(),
+            })
+            .declared_by
+            .push(entry.declared_by());
     }
 
     let mut by_path = HashMap::with_capacity(claims.len());

@@ -34,7 +34,12 @@
 //! event type.
 
 use nitinol_persistence::__private::event_registry_from_entries;
-use nitinol_persistence::{EventRegistry, EventRegistryEntry, EventType, Family, TypeName};
+use nitinol_persistence::{
+    EventRegistry, EventRegistryEntry, EventType, Family, MediaType, TypeName,
+};
+
+/// The format these hand-placed entries name; nothing here encodes a payload.
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
 
 // Every shape an event type has: no family, a deep family, a one-segment family.
 
@@ -46,11 +51,12 @@ const NESTED: EventType = EventType::new(
 const CHOICE: EventType =
     EventType::new(Family::new("persistence.registry"), TypeName::new("Choice"));
 
-static BARE_ENTRY: EventRegistryEntry = EventRegistryEntry::new("event_registry::Bare", &[BARE]);
+static BARE_ENTRY: EventRegistryEntry =
+    EventRegistryEntry::event("event_registry::Bare", BARE, 1, OCTETS);
 static NESTED_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new("event_registry::Nested", &[NESTED]);
+    EventRegistryEntry::event("event_registry::Nested", NESTED, 1, OCTETS);
 static CHOICE_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new("event_registry::Choice", &[CHOICE]);
+    EventRegistryEntry::event("event_registry::Choice", CHOICE, 1, OCTETS);
 
 fn shapes() -> Result<EventRegistry, nitinol_persistence::EventRegistryError> {
     event_registry_from_entries([&BARE_ENTRY, &NESTED_ENTRY, &CHOICE_ENTRY])
@@ -101,9 +107,9 @@ const STRUCT_C_OF_A_B: EventType = EventType::new(Family::new("a.b"), TypeName::
 const TYPE_B_OF_A: EventType = EventType::new(Family::new("a"), TypeName::new("b"));
 
 static STRUCT_C_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new("event_registry::grammar::C", &[STRUCT_C_OF_A_B]);
+    EventRegistryEntry::event("event_registry::grammar::C", STRUCT_C_OF_A_B, 1, OCTETS);
 static TYPE_B_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new("event_registry::grammar::B", &[TYPE_B_OF_A]);
+    EventRegistryEntry::event("event_registry::grammar::B", TYPE_B_OF_A, 1, OCTETS);
 
 #[test]
 fn a_deeper_family_and_a_shorter_one_claim_paths_of_their_own() {
@@ -130,8 +136,10 @@ const CONTESTED: EventType = EventType::new(Family::new("a.b"), TypeName::new("C
 const FIRST_DECLARER: &str = "event_registry::collision::First";
 const SECOND_DECLARER: &str = "event_registry::collision::Second";
 
-static FIRST_ENTRY: EventRegistryEntry = EventRegistryEntry::new(FIRST_DECLARER, &[CONTESTED]);
-static SECOND_ENTRY: EventRegistryEntry = EventRegistryEntry::new(SECOND_DECLARER, &[CONTESTED]);
+static FIRST_ENTRY: EventRegistryEntry =
+    EventRegistryEntry::event(FIRST_DECLARER, CONTESTED, 1, OCTETS);
+static SECOND_ENTRY: EventRegistryEntry =
+    EventRegistryEntry::event(SECOND_DECLARER, CONTESTED, 1, OCTETS);
 
 #[test]
 fn a_canonical_path_two_declarations_claim_fails_the_build_and_names_both() {
@@ -178,13 +186,17 @@ const FIRST_SHARED: EventType = EventType::new(Family::new("shared"), TypeName::
 const SECOND_SHARED: EventType = EventType::new(Family::new("shared"), TypeName::new("Second"));
 
 static LEFT_FIRST: EventRegistryEntry =
-    EventRegistryEntry::new("event_registry::pair::LeftFirst", &[FIRST_SHARED]);
+    EventRegistryEntry::event("event_registry::pair::LeftFirst", FIRST_SHARED, 1, OCTETS);
 static RIGHT_FIRST: EventRegistryEntry =
-    EventRegistryEntry::new("event_registry::pair::RightFirst", &[FIRST_SHARED]);
+    EventRegistryEntry::event("event_registry::pair::RightFirst", FIRST_SHARED, 1, OCTETS);
 static LEFT_SECOND: EventRegistryEntry =
-    EventRegistryEntry::new("event_registry::pair::LeftSecond", &[SECOND_SHARED]);
-static RIGHT_SECOND: EventRegistryEntry =
-    EventRegistryEntry::new("event_registry::pair::RightSecond", &[SECOND_SHARED]);
+    EventRegistryEntry::event("event_registry::pair::LeftSecond", SECOND_SHARED, 1, OCTETS);
+static RIGHT_SECOND: EventRegistryEntry = EventRegistryEntry::event(
+    "event_registry::pair::RightSecond",
+    SECOND_SHARED,
+    1,
+    OCTETS,
+);
 
 #[test]
 fn every_path_more_than_one_declaration_claims_is_named_not_only_the_first() {
@@ -210,8 +222,9 @@ const TWICE: EventType =
     EventType::new(Family::new("persistence.registry"), TypeName::new("Twice"));
 const TWICE_DECLARER: &str = "event_registry::duplicate::Twice";
 
-static FIRST_LINK: EventRegistryEntry = EventRegistryEntry::new(TWICE_DECLARER, &[TWICE]);
-static SECOND_LINK: EventRegistryEntry = EventRegistryEntry::new(TWICE_DECLARER, &[TWICE]);
+static FIRST_LINK: EventRegistryEntry = EventRegistryEntry::event(TWICE_DECLARER, TWICE, 1, OCTETS);
+static SECOND_LINK: EventRegistryEntry =
+    EventRegistryEntry::event(TWICE_DECLARER, TWICE, 1, OCTETS);
 
 #[test]
 fn one_declaration_reaching_the_registry_twice_fails_the_build() {

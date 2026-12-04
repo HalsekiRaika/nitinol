@@ -81,6 +81,9 @@ pub struct TypedEvent<E> {
 /// # #[derive(Clone)]
 /// # struct Opened;
 /// # struct Nothing;
+/// # impl nitinol_contract::Format for Nothing {
+/// #     const CONTENT_TYPE: nitinol_contract::MediaType = nitinol_contract::MediaType::new("application/octet-stream");
+/// # }
 /// # impl nitinol_contract::Codec<Opened> for Nothing {
 /// #     type Error = std::convert::Infallible;
 /// #     fn encode(_: &Opened) -> Result<bytes::Bytes, Self::Error> {
@@ -211,6 +214,9 @@ mod compile_fail_fixtures {
     /// # #[derive(Clone)]
     /// # struct Opened;
     /// # struct Nothing;
+    /// # impl nitinol_contract::Format for Nothing {
+    /// #     const CONTENT_TYPE: nitinol_contract::MediaType = nitinol_contract::MediaType::new("application/octet-stream");
+    /// # }
     /// # impl nitinol_contract::Codec<Opened> for Nothing {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &Opened) -> Result<bytes::Bytes, Self::Error> {

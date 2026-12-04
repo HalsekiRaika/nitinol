@@ -8,7 +8,7 @@
 //! activation recovers from it.
 //!
 //! The snapshot codec writes a tagged format the event codec cannot read, so a
-//! payload that decodes through `<Counter as Snapshotable>::Codec` was written
+//! payload that decodes through `<<Counter as Snapshotable>::Snapshot as Snapshot>::Codec` was written
 //! by that codec and not by some other encoding of the same number.
 //!
 //! That `snapshot()` does not exist on a `Recover = Never` aggregate is a
@@ -25,11 +25,11 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::StreamExt;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::error::CodecError;
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    Aggregate, AggregateProxy, Decider, Decision, Event, ExecError, Latest, Query,
+    Aggregate, AggregateProxy, Decider, Decision, Event, ExecError, Latest, Query, Snapshot,
     SnapshotSaveError, Snapshotable,
 };
 use nitinol_persistence::error::{AppendError, LoadError, SnapshotError};
@@ -58,6 +58,10 @@ impl IncrementedCodec {
 #[derive(Debug, thiserror::Error)]
 #[error("payload is not an event record")]
 struct NotAnEvent;
+
+impl Format for IncrementedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for IncrementedCodec {
     type Error = NotAnEvent;
@@ -94,19 +98,24 @@ impl CounterSnapshotCodec {
 #[error("payload is not a `snap/` record")]
 struct NotASnapshot;
 
-impl Codec<u64> for CounterSnapshotCodec {
+impl Format for CounterSnapshotCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<CounterSnapshot> for CounterSnapshotCodec {
     type Error = NotASnapshot;
 
-    fn encode(value: &u64) -> Result<Bytes, Self::Error> {
+    fn encode(value: &CounterSnapshot) -> Result<Bytes, Self::Error> {
         let mut out = Vec::from(Self::TAG);
-        out.extend_from_slice(&value.to_be_bytes());
+        out.extend_from_slice(&value.0.to_be_bytes());
         Ok(Bytes::from(out))
     }
 
-    fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<CounterSnapshot, Self::Error> {
         let body = payload.strip_prefix(Self::TAG).ok_or(NotASnapshot)?;
         body.try_into()
             .map(u64::from_be_bytes)
+            .map(CounterSnapshot)
             .map_err(|_| NotASnapshot)
     }
 }
@@ -127,16 +136,26 @@ impl Aggregate for Counter {
     }
 }
 
-impl Snapshotable for Counter {
-    type Snapshot = u64;
-    type Codec = CounterSnapshotCodec;
+/// What a [`Counter`] is captured as: its value.
+struct CounterSnapshot(u64);
 
-    fn capture(&self) -> u64 {
-        self.value
+impl Snapshot for CounterSnapshot {
+    const SNAPSHOT_TYPE: EventType = EventType::new(
+        Family::new("proxy.snapshot"),
+        TypeName::new("CounterSnapshot"),
+    );
+    type Codec = CounterSnapshotCodec;
+}
+
+impl Snapshotable for Counter {
+    type Snapshot = CounterSnapshot;
+
+    fn capture(&self) -> CounterSnapshot {
+        CounterSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: CounterSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 
@@ -169,14 +188,18 @@ struct RefusingSnapshotCodec;
 #[error("this codec writes no snapshot")]
 struct WritesNothing;
 
-impl Codec<u64> for RefusingSnapshotCodec {
+impl Format for RefusingSnapshotCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<UnencodableSnapshot> for RefusingSnapshotCodec {
     type Error = WritesNothing;
 
-    fn encode(_value: &u64) -> Result<Bytes, Self::Error> {
+    fn encode(_value: &UnencodableSnapshot) -> Result<Bytes, Self::Error> {
         Err(WritesNothing)
     }
 
-    fn decode(_payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(_payload: &[u8]) -> Result<UnencodableSnapshot, Self::Error> {
         Err(WritesNothing)
     }
 }
@@ -191,15 +214,25 @@ impl Aggregate for Unencodable {
     fn apply(&mut self, _event: Incremented) {}
 }
 
-impl Snapshotable for Unencodable {
-    type Snapshot = u64;
-    type Codec = RefusingSnapshotCodec;
+/// What an [`Unencodable`] is captured as, which its codec cannot write.
+struct UnencodableSnapshot;
 
-    fn capture(&self) -> u64 {
-        0
+impl Snapshot for UnencodableSnapshot {
+    const SNAPSHOT_TYPE: EventType = EventType::new(
+        Family::new("proxy.snapshot"),
+        TypeName::new("UnencodableSnapshot"),
+    );
+    type Codec = RefusingSnapshotCodec;
+}
+
+impl Snapshotable for Unencodable {
+    type Snapshot = UnencodableSnapshot;
+
+    fn capture(&self) -> UnencodableSnapshot {
+        UnencodableSnapshot
     }
 
-    fn recover(_snapshot: u64) -> Self {
+    fn recover(_snapshot: UnencodableSnapshot) -> Self {
         Self
     }
 }
@@ -361,8 +394,11 @@ async fn latest_snapshot<St: SnapshotSlot>(
 }
 
 fn decode_snapshot(payload: &[u8]) -> u64 {
-    <<Counter as Snapshotable>::Codec as Codec<u64>>::decode(payload)
-        .expect("the saved payload must be readable by the codec `Counter` names")
+    <<<Counter as Snapshotable>::Snapshot as Snapshot>::Codec as Codec<CounterSnapshot>>::decode(
+        payload,
+    )
+    .expect("the saved payload must be readable by the codec `Counter` names")
+    .0
 }
 
 /// Wait until `proxy`'s activation can no longer be reached.

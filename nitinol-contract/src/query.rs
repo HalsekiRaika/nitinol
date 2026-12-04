@@ -17,13 +17,16 @@ use crate::aggregate::Aggregate;
 /// ```rust
 /// use bytes::Bytes;
 /// use nitinol_contract::{
-///     Aggregate, Codec, Event, EventType, Family, Never, Query, TypeName,
+///     Aggregate, Codec, Format, MediaType, Event, EventType, Family, Never, Query, TypeName,
 /// };
 ///
 /// #[derive(Clone)]
 /// enum CounterEvent { Incremented }
 ///
 /// struct CounterEventCodec;
+/// impl Format for CounterEventCodec {
+///     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+/// }
 /// impl Codec<CounterEvent> for CounterEventCodec {
 ///     type Error = std::convert::Infallible;
 ///     fn encode(_: &CounterEvent) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }

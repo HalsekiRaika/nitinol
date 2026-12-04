@@ -40,7 +40,7 @@ fn persistence_feature_exposes_id_types() {
 #[test]
 fn eventsource_feature_exposes_aggregate_and_projection() {
     // These types come from nitinol::eventsource re-export
-    use nitinol::contract::Codec;
+    use nitinol::contract::{Codec, Format, MediaType};
     use nitinol::eventsource::{Aggregate, AggregateProps, Event, Never, ProjectorProps};
     // EventType is defined in nitinol-contract and re-exported by
     // nitinol-persistence; the eventsource feature transitively enables the
@@ -52,6 +52,10 @@ fn eventsource_feature_exposes_aggregate_and_projection() {
     struct DummyEvent;
 
     struct DummyCodec;
+    impl Format for DummyCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
+
     impl Codec<DummyEvent> for DummyCodec {
         type Error = std::convert::Infallible;
 

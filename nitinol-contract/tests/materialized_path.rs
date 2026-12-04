@@ -248,3 +248,137 @@ fn a_parse_refusal_is_a_std_error_without_a_source() {
     assert_eq!(as_error.to_string(), refused.to_string());
     assert!(as_error.source().is_none());
 }
+
+// matches_type / matches — a stored path against one declared identity
+
+/// The identity the `matches` cases below are asked about.
+const OPENED: EventType = EventType::new(Family::new("shop.order"), TypeName::new("Opened"));
+
+/// Given a stored path whose segments are the declared family's segments
+/// followed by its type name, When asked whether it is that declaration, Then
+/// it is.
+#[test]
+fn a_path_matches_the_identity_it_is_the_canonical_form_of() {
+    assert!(path("shop.order.Opened").matches_type(OPENED));
+    assert!(OPENED.to_path().matches_type(OPENED));
+}
+
+/// Given a family one character longer than the declared one, When the paths
+/// are matched in both directions, Then neither matches — the comparison is on
+/// segment boundaries, not on a string prefix.
+#[test]
+fn a_family_that_only_shares_a_prefix_does_not_match() {
+    let orders = EventType::new(Family::new("shop.orders"), TypeName::new("Opened"));
+
+    assert!(!path("shop.orders.Opened").matches_type(OPENED));
+    assert!(!path("shop.order.Opened").matches_type(orders));
+}
+
+/// Given a path that begins with the declared identity but goes on, or stops
+/// before its type name, When matched, Then it does not match — an identity is
+/// one exact path, not an ancestor of what lies beneath it.
+#[test]
+fn a_longer_or_shorter_path_does_not_match() {
+    assert!(!path("shop.order.Opened.Extra").matches_type(OPENED));
+    assert!(!path("shop.order").matches_type(OPENED));
+    assert!(!path("order.Opened").matches_type(OPENED));
+}
+
+/// Given a declaration with an empty family, When its bare type name is matched
+/// against it, Then it matches — an empty family contributes no segment, not
+/// one empty segment.
+#[test]
+fn an_empty_family_contributes_no_segment() {
+    let bare = EventType::new(Family::new(""), TypeName::new("Opened"));
+
+    assert!(path("Opened").matches_type(bare));
+    assert!(bare.to_path().matches_type(bare));
+    assert!(!path("shop.Opened").matches_type(bare));
+    assert!(!path("Opened").matches_type(OPENED));
+}
+
+/// Given two declarations in one family that differ only in their type name,
+/// When one's path is matched against the other, Then it does not match.
+#[test]
+fn a_different_type_name_in_the_same_family_does_not_match() {
+    let closed = EventType::new(Family::new("shop.order"), TypeName::new("Closed"));
+
+    assert!(!path("shop.order.Opened").matches_type(closed));
+    assert!(!path("shop.order.Closed").matches_type(OPENED));
+}
+
+/// Given a path split differently from the declaration but spelling the same
+/// segments, When matched, Then it matches — a path is its segments, and the
+/// last one is the type name.
+#[test]
+fn the_same_segments_match_however_the_declaration_splits_them() {
+    let b_of_a = EventType::new(Family::new("a"), TypeName::new("b"));
+
+    assert!(path("a.b").matches_type(b_of_a));
+}
+
+mod declared {
+    use bytes::Bytes;
+    use nitinol_contract::{Codec, Event, EventType, Family, Format, MediaType, TypeName};
+
+    #[derive(Clone)]
+    pub struct Opened;
+
+    #[derive(Clone)]
+    pub struct Closed;
+
+    pub struct EmptyCodec;
+
+    impl Format for EmptyCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
+
+    impl Codec<Opened> for EmptyCodec {
+        type Error = std::convert::Infallible;
+
+        fn encode(_value: &Opened) -> Result<Bytes, Self::Error> {
+            Ok(Bytes::new())
+        }
+
+        fn decode(_payload: &[u8]) -> Result<Opened, Self::Error> {
+            Ok(Opened)
+        }
+    }
+
+    impl Codec<Closed> for EmptyCodec {
+        type Error = std::convert::Infallible;
+
+        fn encode(_value: &Closed) -> Result<Bytes, Self::Error> {
+            Ok(Bytes::new())
+        }
+
+        fn decode(_payload: &[u8]) -> Result<Closed, Self::Error> {
+            Ok(Closed)
+        }
+    }
+
+    impl Event for Opened {
+        const EVENT_TYPE: EventType =
+            EventType::new(Family::new("shop.order"), TypeName::new("Opened"));
+
+        type Codec = EmptyCodec;
+    }
+
+    impl Event for Closed {
+        const EVENT_TYPE: EventType =
+            EventType::new(Family::new("shop.order"), TypeName::new("Closed"));
+
+        type Codec = EmptyCodec;
+    }
+}
+
+/// Given an event type, When a path is asked whether it is the one that type
+/// declares, Then the answer is the one `matches_type` gives for the type's
+/// `EVENT_TYPE`.
+#[test]
+fn matches_asks_about_the_identity_a_type_declares() {
+    let stored = path("shop.order.Opened");
+
+    assert!(stored.matches::<declared::Opened>());
+    assert!(!stored.matches::<declared::Closed>());
+}

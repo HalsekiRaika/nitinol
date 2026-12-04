@@ -43,7 +43,7 @@ use bytes::Bytes;
 use criterion::{criterion_group, criterion_main, Criterion, SamplingMode};
 use serde::{Deserialize, Serialize};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{Aggregate, AggregateProxy, Decider, Decision, Event, Never, Query};
 use nitinol_persistence::provider::PersistenceProvider;
@@ -82,6 +82,10 @@ const SKU: &str = "BENCH-SKU";
 static PLACED: AtomicU64 = AtomicU64::new(0);
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E> Codec<E> for JsonCodec
 where

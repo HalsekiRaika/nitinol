@@ -21,7 +21,7 @@
 //! # use std::convert::Infallible;
 //! # use async_trait::async_trait;
 //! # use bytes::Bytes;
-//! # use nitinol_eventsource::{codec::Codec, system::EventSourceSystem, Event};
+//! # use nitinol_eventsource::{codec::{Codec, Format, MediaType}, system::EventSourceSystem, Event};
 //! # use nitinol_persistence::{provider::PersistenceProvider, store::InMemoryStore};
 //! # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
 //! # use nitinol_runtime::ProcessSystem;
@@ -30,6 +30,9 @@
 //! # #[derive(Clone, Default)] struct OrderPlaced;
 //! # #[derive(Clone, Default)] struct ReservationRequested;
 //! # struct EmptyCodec;
+//! # impl Format for EmptyCodec {
+//! #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+//! # }
 //! # impl<E: Default> Codec<E> for EmptyCodec {
 //! #     type Error = Infallible;
 //! #     fn encode(_: &E) -> Result<Bytes, Infallible> { Ok(Bytes::new()) }

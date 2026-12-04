@@ -7,7 +7,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{DurableStream, Event, EventEnvelope, SequenceCursor};
 use nitinol_persistence::provider::PersistenceProvider;
@@ -23,6 +23,10 @@ struct Evt;
 /// The codec `Evt` names. These tests append payloads by hand and turn loaded
 /// events into envelopes themselves, so the format only has to exist.
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Evt> for UnitCodec {
     type Error = std::convert::Infallible;

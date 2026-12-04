@@ -71,7 +71,7 @@ pub trait Saga: Send + Sync + 'static {
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::{EventType, Family, TypeName};
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
@@ -79,6 +79,9 @@ pub trait Saga: Send + Sync + 'static {
     /// # #[derive(Clone)] struct OrderPlaced;
     /// # #[derive(Clone)] struct StockReserved;
     /// # #[derive(Clone)] struct Decided;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<OrderPlaced> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &OrderPlaced) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -197,7 +200,7 @@ pub trait Saga: Send + Sync + 'static {
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::{EventType, Family, TypeName};
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
@@ -205,6 +208,9 @@ pub trait Saga: Send + Sync + 'static {
     /// # #[derive(Clone)] struct OrderPlaced;
     /// # #[derive(Clone)] struct StockReserved;
     /// # #[derive(Clone)] struct Decided;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<OrderPlaced> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &OrderPlaced) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }

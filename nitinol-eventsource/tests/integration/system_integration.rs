@@ -23,8 +23,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use nitinol_eventsource::{
-    codec::Codec, system::EventSourceSystem, Aggregate, Decider, Decision, Event, Latest, Never,
-    ProjectionContext, ProjectionId, Projector, ProjectorProps, Query, Snapshotable,
+    codec::{Codec, Format, MediaType},
+    system::EventSourceSystem,
+    Aggregate, Decider, Decision, Event, Latest, Never, ProjectionContext, ProjectionId, Projector,
+    ProjectorProps, Query, Snapshot, Snapshotable,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore, InMemorySnapshotStore};
@@ -77,17 +79,29 @@ impl Aggregate for CounterWithSnapshot {
     }
 }
 
-impl Snapshotable for CounterWithSnapshot {
-    type Snapshot = u64;
+/// What a [`CounterWithSnapshot`] is captured as: its value, serialised as the
+/// bare number.
+#[derive(Serialize, Deserialize)]
+struct CounterWithSnapshotSnapshot(u64);
+
+impl Snapshot for CounterWithSnapshotSnapshot {
+    const SNAPSHOT_TYPE: EventType = EventType::new(
+        Family::new(""),
+        TypeName::new("SysIntCounterWithSnapshotSnapshot"),
+    );
 
     type Codec = JsonCodec;
+}
 
-    fn capture(&self) -> u64 {
-        self.value
+impl Snapshotable for CounterWithSnapshot {
+    type Snapshot = CounterWithSnapshotSnapshot;
+
+    fn capture(&self) -> CounterWithSnapshotSnapshot {
+        CounterWithSnapshotSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: CounterWithSnapshotSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 
@@ -137,9 +151,13 @@ impl Query<GetCount> for CounterWithSnapshot {
 /// Unit-struct codec backed by serde_json.
 /// Implements Codec<E> for any E that is Serialize + DeserializeOwned.
 ///
-/// Never constructed: it is named by `Incremented` and `CounterWithSnapshot`
-/// at the type level, and every call goes through its associated functions.
+/// Never constructed: it is named by `Incremented` and
+/// `CounterWithSnapshotSnapshot` at the type level, and every call goes through its associated functions.
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;

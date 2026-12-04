@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- (`nitinol-contract`): `MediaType`, a content type such as
+  `application/json`, built in `const` by `MediaType::new`, which refuses a
+  value outside `type "/" subtype *( ";" parameter )` while the constant is
+  evaluated. `as_str`, `Display`, `essence` (the value without its parameters)
+  and `structured_suffix` (`json` for `application/vnd.shop.order+json`).
+  Re-exported as `nitinol::contract::MediaType`, `nitinol_persistence::MediaType`
+  and `nitinol_eventsource::codec::MediaType`.
+- (`nitinol-contract`): `Format`, the trait a codec type names its content type
+  through, as `const CONTENT_TYPE: MediaType`. Re-exported as
+  `nitinol::contract::Format` and `nitinol_eventsource::codec::Format`.
+- (`nitinol-contract`): `Event::REVISION: u32`, the revision of an event's wire
+  shape, 1 unless the event states another.
+- (`nitinol-contract`): `MaterializedPath::matches_type` and
+  `MaterializedPath::matches`, which compare a path with a declared
+  `EventType` segment by segment.
+- (`nitinol-contract`): the `Snapshot` trait, declared on a snapshot value
+  with `SNAPSHOT_TYPE`, `REVISION` (1 unless stated) and `Codec`.
+  `nitinol-macros`: `#[derive(Snapshot)]` with
+  `#[snapshot(family = "...", codec = ..., revision = N)]` (`revision`
+  optional), which writes the impl, places an `EventRegistryEntry` of kind
+  `Snapshot` in `EVENT_REGISTRY`, and exports the symbol
+  `_nitinol_snapshot_<path>`. Trait and derive are reachable as
+  `nitinol::contract::Snapshot` and `nitinol::eventsource::Snapshot`.
+- (`nitinol-contract`): `DeclarationKind` (`Event` or `Snapshot`), the kind of
+  declaration an `EventRegistryEntry` was built for.
+- (`nitinol-macros`): `#[event(revision = N)]`, an integer literal of at least
+  1, which `#[derive(Event)]` writes as `const REVISION: u32 = N` and carries
+  into the entry it places. `revision = 0` and a non-integer are refused at the
+  attribute.
+
+### Changed
+
+- **BREAKING** (`nitinol-contract`): `Codec<T>` has `Format` as a supertrait,
+  so every codec type implements `Format` and names its `CONTENT_TYPE`; there
+  is no default.
+- **BREAKING** (`nitinol-contract`): `Snapshotable::Codec` is removed, and
+  `Snapshotable::Snapshot` is bound by `Snapshot`, which names the codec. A
+  primitive can no longer be a snapshot value directly; a type that implements
+  `Snapshot` is required.
+- **BREAKING** (`nitinol-contract`): `EventRegistryEntry` is one declaration:
+  a kind, one path, a revision and a content type. `EventRegistryEntry::new`
+  and `event_types()` are removed; an entry is built with
+  `EventRegistryEntry::event(declared_by, path, revision, content_type)` or
+  `EventRegistryEntry::snapshot(...)`, both of which refuse the `nitinol`
+  reserved namespace and revision 0, and is read with `declared_by()`,
+  `kind()`, `path()`, `revision()` and `content_type()`.
+- **BREAKING** (`nitinol-persistence`): `reserved_event!` requires
+  `content_type = "..."` after `declared_by`, and takes an optional
+  `revision = N` after it.
+
 ## [0.10.0] - 2026-12-03
 
 ### Added

@@ -15,7 +15,8 @@ use std::rc::Rc;
 
 use bytes::Bytes;
 use nitinol_contract::{
-    Aggregate, Codec, Decider, Decision, Event, EventType, Family, Never, Query, TypeName,
+    Aggregate, Codec, Decider, Decision, Event, EventType, Family, Format, MediaType, Never, Query,
+    TypeName,
 };
 
 // Fixture: a wallet that holds a balance and an optional label.
@@ -47,6 +48,10 @@ impl std::error::Error for MalformedWalletEvent {}
 const CREDITED: u8 = 1;
 const DEBITED: u8 = 2;
 const LABELLED: u8 = 3;
+
+impl Format for WalletEventCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<WalletEvent> for WalletEventCodec {
     type Error = MalformedWalletEvent;

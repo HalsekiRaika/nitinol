@@ -39,6 +39,8 @@ mod offset_scope;
 mod offset_store;
 #[path = "integration/persistence_provider.rs"]
 mod persistence_provider;
+#[path = "integration/reserved_event_names_its_format.rs"]
+mod reserved_event_names_its_format;
 #[path = "integration/reserved_namespace.rs"]
 mod reserved_namespace;
 #[path = "integration/snapshot_slot_store_answers_with_its_album.rs"]

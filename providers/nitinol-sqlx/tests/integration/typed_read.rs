@@ -31,7 +31,7 @@ use bytes::Bytes;
 use fixture::{committed, observe, typed};
 use futures_util::TryStreamExt;
 use linkme::distributed_slice;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::Event;
 use nitinol_persistence::store::{Journal, TypedLoad};
 use nitinol_persistence::{
@@ -44,12 +44,32 @@ const SIBLING: EventType = EventType::new(Family::new("sqlx.typed"), TypeName::n
 /// reaches its rows too.
 const DEEPER: EventType = EventType::new(Family::new("sqlx.typed.Read"), TypeName::new("Deeper"));
 
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
+
 /// The three neighbouring declarations, collected so that a store restores
 /// every row a clause appends.
 #[distributed_slice(EVENT_REGISTRY)]
-static TYPED_READ_DECLARATIONS: EventRegistryEntry = EventRegistryEntry::new(
+static READ_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
     concat!(module_path!(), "::typed_read_declarations"),
-    &[READ, SIBLING, DEEPER],
+    READ,
+    1,
+    OCTETS,
+);
+
+#[distributed_slice(EVENT_REGISTRY)]
+static SIBLING_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
+    concat!(module_path!(), "::typed_read_declarations"),
+    SIBLING,
+    1,
+    OCTETS,
+);
+
+#[distributed_slice(EVENT_REGISTRY)]
+static DEEPER_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
+    concat!(module_path!(), "::typed_read_declarations"),
+    DEEPER,
+    1,
+    OCTETS,
 );
 
 #[derive(Debug, Clone, PartialEq)]
@@ -76,6 +96,10 @@ impl fmt::Display for Untagged {
 }
 
 impl std::error::Error for Untagged {}
+
+impl Format for Tagged {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Read> for Tagged {
     type Error = Untagged;

@@ -21,7 +21,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{Event, ProjectionContext, ProjectionId, Projector, ProjectorProps};
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
@@ -45,6 +45,10 @@ impl CountedCodec {
 #[derive(Debug, thiserror::Error)]
 #[error("payload is not a `c/` record")]
 struct NotCounted;
+
+impl Format for CountedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Counted> for CountedCodec {
     type Error = NotCounted;
@@ -88,6 +92,10 @@ impl LabelledCodec {
 #[derive(Debug, thiserror::Error)]
 #[error("payload is not an `l/` record")]
 struct NotLabelled;
+
+impl Format for LabelledCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Labelled> for LabelledCodec {
     type Error = NotLabelled;

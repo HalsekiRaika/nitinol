@@ -2,7 +2,7 @@
 //! it must compile, mirroring the hand-written `Family::new("")` pattern.
 
 use bytes::Bytes;
-use nitinol::contract::Codec;
+use nitinol::contract::{Codec, Format, MediaType};
 use nitinol::eventsource::Event;
 
 #[derive(Clone, Event)]
@@ -10,6 +10,10 @@ use nitinol::eventsource::Event;
 struct Incremented;
 
 struct IncrementedCodec;
+
+impl Format for IncrementedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for IncrementedCodec {
     type Error = std::convert::Infallible;

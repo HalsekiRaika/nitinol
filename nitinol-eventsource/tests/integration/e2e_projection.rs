@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use nitinol_eventsource::{
-    codec::Codec, system::EventSourceSystem, Aggregate, Decider, Decision, Event, Never,
-    ProjectionContext, ProjectionId, Projector,
+    codec::{Codec, Format, MediaType},
+    system::EventSourceSystem,
+    Aggregate, Decider, Decision, Event, Never, ProjectionContext, ProjectionId, Projector,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{
@@ -54,6 +55,10 @@ impl Decider<Increment> for Counter {
 }
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;

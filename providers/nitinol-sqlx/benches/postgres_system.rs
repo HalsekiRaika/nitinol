@@ -83,11 +83,11 @@ use bytes::Bytes;
 use criterion::{BenchmarkId, Criterion, SamplingMode, Throughput};
 use jiff::Timestamp;
 use linkme::distributed_slice;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
     Aggregate, Event, Latest, Never, ProjectionContext, ProjectionId, Projector, ProjectorHandle,
-    Query, Snapshotable, TxProvider,
+    Query, Snapshot, Snapshotable, TxProvider,
 };
 use nitinol_persistence::provider::{
     PersistenceProvider, ProjectionOffsetSlot, SnapshotSlot, Store,
@@ -146,12 +146,18 @@ const INCREMENTED: EventType = EventType::new(
     TypeName::new("Incremented"),
 );
 
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
+
 /// What makes `INCREMENTED` restorable: a store serves the event types its
 /// binary linked, so one a benchmark appends is declared to the collection the
 /// same way a domain event is.
 #[distributed_slice(EVENT_REGISTRY)]
-static INCREMENTED_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new(concat!(module_path!(), "::INCREMENTED"), &[INCREMENTED]);
+static INCREMENTED_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
+    concat!(module_path!(), "::INCREMENTED"),
+    INCREMENTED,
+    1,
+    OCTETS,
+);
 
 #[derive(Clone)]
 struct Incremented;
@@ -168,6 +174,10 @@ impl Event for Incremented {
 /// the transaction boundary.
 struct CountCodec;
 
+impl Format for CountCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Incremented> for CountCodec {
     type Error = std::convert::Infallible;
 
@@ -180,21 +190,34 @@ impl Codec<Incremented> for CountCodec {
     }
 }
 
+/// What a `SnapshotCounter` is captured as: its count, written by `CountCodec`.
+struct CountSnapshot(u64);
+
+impl Snapshot for CountSnapshot {
+    const SNAPSHOT_TYPE: EventType = EventType::new(
+        Family::new("bench.sqlx.system.snapshot"),
+        TypeName::new("CountSnapshot"),
+    );
+
+    type Codec = CountCodec;
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("a snapshot of a counter is 8 bytes, got {0}")]
 struct CountDecodeError(usize);
 
-impl Codec<u64> for CountCodec {
+impl Codec<CountSnapshot> for CountCodec {
     type Error = CountDecodeError;
 
-    fn encode(value: &u64) -> Result<Bytes, Self::Error> {
-        Ok(Bytes::from(value.to_be_bytes().to_vec()))
+    fn encode(value: &CountSnapshot) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from(value.0.to_be_bytes().to_vec()))
     }
 
-    fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<CountSnapshot, Self::Error> {
         payload
             .try_into()
             .map(u64::from_be_bytes)
+            .map(CountSnapshot)
             .map_err(|_| CountDecodeError(payload.len()))
     }
 }
@@ -231,16 +254,14 @@ impl Aggregate for SnapshotCounter {
 }
 
 impl Snapshotable for SnapshotCounter {
-    type Snapshot = u64;
+    type Snapshot = CountSnapshot;
 
-    type Codec = CountCodec;
-
-    fn capture(&self) -> u64 {
-        self.value
+    fn capture(&self) -> CountSnapshot {
+        CountSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: CountSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 
@@ -400,7 +421,8 @@ async fn seeded_with_snapshot(store: &PostgresStore, id: &AggregateId, count: u6
         .save(PersistedSnapshot {
             aggregate_id: id.clone(),
             sequence: count,
-            payload: CountCodec::encode(&count).expect("a counter's value is eight bytes"),
+            payload: CountCodec::encode(&CountSnapshot(count))
+                .expect("a counter's value is eight bytes"),
             created_at: fixed_instant(),
         })
         .await

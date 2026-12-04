@@ -51,7 +51,7 @@ use std::fmt;
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
 use jiff::Timestamp;
-use nitinol_contract::{Codec, Event};
+use nitinol_contract::{Codec, Event, Format, MediaType};
 use nitinol_persistence::error::LoadError;
 use nitinol_persistence::provider::Store;
 use nitinol_persistence::store::{
@@ -93,6 +93,10 @@ impl fmt::Display for Untagged {
 }
 
 impl std::error::Error for Untagged {}
+
+impl Format for Tagged {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Wanted> for Tagged {
     type Error = Untagged;

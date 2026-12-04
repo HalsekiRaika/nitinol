@@ -374,7 +374,7 @@ mod tests {
     use nitinol_persistence::{EventType, Family, TypeName};
     use nitinol_runtime::{ProcessSystem, Props};
 
-    use crate::codec::Codec;
+    use crate::codec::{Codec, Format, MediaType};
     use crate::projection::handler::ConcreteHandler;
     use crate::projection::{ProjectionContext, Projector};
     use crate::Event;
@@ -383,6 +383,10 @@ mod tests {
     struct Noted;
 
     struct UnitCodec;
+
+    impl Format for UnitCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<Noted> for UnitCodec {
         type Error = std::convert::Infallible;

@@ -50,7 +50,7 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::error::{AppendError, LoadError};
@@ -71,6 +71,10 @@ use nitinol_saga::{
 // couple to the shared `common` module for its domain.
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de> + 'static> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -150,6 +154,10 @@ struct Reminder {
 /// the note itself, so a payload produced by `serde_json` instead of this codec
 /// is visibly different on the stream.
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -270,6 +278,10 @@ struct GenerationReminder {
 }
 
 struct GenerationReminderCodec;
+
+impl Format for GenerationReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<GenerationReminder> for GenerationReminderCodec {
     type Error = std::convert::Infallible;

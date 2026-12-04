@@ -21,7 +21,12 @@
 use nitinol_persistence::__private::{
     event_registry_from_entries, reserved_event_registry_entry, reserved_family,
 };
-use nitinol_persistence::{AggregateId, EventRegistryEntry, EventType, Family, TypeName};
+use nitinol_persistence::{
+    AggregateId, DeclarationKind, EventRegistryEntry, EventType, Family, MediaType, TypeName,
+};
+
+/// The format these hand-placed entries name; nothing here encodes a payload.
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
 
 /// Names inside the reserved namespace, and names outside it that a naive
 /// prefix test would wrongly claim.
@@ -83,8 +88,13 @@ fn id_constructors_accept_every_name_outside_the_reserved_namespace() {
 const FRAMEWORK_FAMILY: Family = reserved_family("nitinol.saga");
 const FRAMEWORK_MARKER: EventType = EventType::new(FRAMEWORK_FAMILY, TypeName::new("outbox"));
 
-static FRAMEWORK_ENTRY: EventRegistryEntry =
-    reserved_event_registry_entry("reserved_namespace::OutboxEvent", &[FRAMEWORK_MARKER]);
+static FRAMEWORK_ENTRY: EventRegistryEntry = reserved_event_registry_entry(
+    "reserved_namespace::OutboxEvent",
+    DeclarationKind::Event,
+    FRAMEWORK_MARKER,
+    1,
+    OCTETS,
+);
 
 #[test]
 fn an_entry_built_by_the_framework_constructor_resolves_in_a_registry() {

@@ -65,11 +65,11 @@ use bytes::Bytes;
 use futures_util::TryStreamExt;
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
     Aggregate, AggregateProps, Decider, Decision, DurableStream, Event, Latest, Never, Query,
-    SequenceCursor, Snapshotable,
+    SequenceCursor, Snapshot, Snapshotable,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Store};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryStore, Journal};
@@ -85,6 +85,10 @@ use nitinol_runtime::ProcessSystem;
 /// Pass-through codec: `Incremented` carries no payload, so the format only has
 /// to exist.
 struct EventCodec;
+
+impl Format for EventCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for EventCodec {
     type Error = std::convert::Infallible;
@@ -141,17 +145,22 @@ struct SnapshotCodec;
 #[error("a counter snapshot payload is 8 bytes, got {0}")]
 struct SnapshotDecodeError(usize);
 
-impl Codec<u64> for SnapshotCodec {
+impl Format for SnapshotCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<CounterSnapshot> for SnapshotCodec {
     type Error = SnapshotDecodeError;
 
-    fn encode(value: &u64) -> Result<Bytes, Self::Error> {
-        Ok(Bytes::from(value.to_be_bytes().to_vec()))
+    fn encode(value: &CounterSnapshot) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from(value.0.to_be_bytes().to_vec()))
     }
 
-    fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<CounterSnapshot, Self::Error> {
         payload
             .try_into()
             .map(u64::from_be_bytes)
+            .map(CounterSnapshot)
             .map_err(|_| SnapshotDecodeError(payload.len()))
     }
 }
@@ -170,16 +179,26 @@ impl Aggregate for Counter {
     }
 }
 
-impl Snapshotable for Counter {
-    type Snapshot = u64;
-    type Codec = SnapshotCodec;
+/// What a [`Counter`] is captured as: its value.
+struct CounterSnapshot(u64);
 
-    fn capture(&self) -> u64 {
-        self.value
+impl Snapshot for CounterSnapshot {
+    const SNAPSHOT_TYPE: EventType = EventType::new(
+        Family::new("props.from.system"),
+        TypeName::new("CounterSnapshot"),
+    );
+    type Codec = SnapshotCodec;
+}
+
+impl Snapshotable for Counter {
+    type Snapshot = CounterSnapshot;
+
+    fn capture(&self) -> CounterSnapshot {
+        CounterSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: CounterSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 

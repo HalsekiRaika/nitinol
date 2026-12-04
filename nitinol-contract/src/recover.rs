@@ -56,10 +56,13 @@ pub struct Never;
 ///
 /// ```compile_fail
 /// # use bytes::Bytes;
-/// # use nitinol_contract::{Aggregate, Codec, Event, EventType, Family, Latest, TypeName};
+/// # use nitinol_contract::{Aggregate, Codec, Format, MediaType, Event, EventType, Family, Latest, TypeName};
 /// # #[derive(Clone)]
 /// # struct Noted;
 /// # struct NotedCodec;
+/// # impl Format for NotedCodec {
+/// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+/// # }
 /// # impl Codec<Noted> for NotedCodec {
 /// #     type Error = std::convert::Infallible;
 /// #     fn encode(_: &Noted) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }

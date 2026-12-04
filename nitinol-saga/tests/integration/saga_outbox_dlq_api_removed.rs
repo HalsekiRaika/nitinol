@@ -59,7 +59,7 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::Event;
 use nitinol_persistence::{EventType, Family, TypeName};
 
@@ -163,6 +163,10 @@ const PROBE_LABEL: &str = "downstream-label";
 // items on.
 
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Signal> for UnitCodec {
     type Error = std::convert::Infallible;

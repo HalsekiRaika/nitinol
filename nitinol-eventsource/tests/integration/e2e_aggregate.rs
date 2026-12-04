@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use futures_util::TryStreamExt;
 use nitinol_eventsource::{
-    codec::Codec, system::EventSourceSystem, Aggregate, Decider, Decision, Event, Never, Query,
+    codec::{Codec, Format, MediaType},
+    system::EventSourceSystem,
+    Aggregate, Decider, Decision, Event, Never, Query,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::InMemoryEventStore;
@@ -75,6 +77,10 @@ impl Query<GetCount> for Counter {
 // Fixtures: JsonCodec (serde_json-backed)
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;

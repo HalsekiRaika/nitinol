@@ -30,13 +30,16 @@ use crate::decision::Decision;
 /// ```rust
 /// use bytes::Bytes;
 /// use nitinol_contract::{
-///     Aggregate, Codec, Decider, Decision, Event, EventType, Family, Never, TypeName,
+///     Aggregate, Codec, Format, MediaType, Decider, Decision, Event, EventType, Family, Never, TypeName,
 /// };
 ///
 /// #[derive(Clone)]
 /// enum CounterEvent { Incremented }
 ///
 /// struct CounterEventCodec;
+/// impl Format for CounterEventCodec {
+///     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+/// }
 /// impl Codec<CounterEvent> for CounterEventCodec {
 ///     type Error = std::convert::Infallible;
 ///     fn encode(_: &CounterEvent) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }

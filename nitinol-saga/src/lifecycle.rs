@@ -41,6 +41,7 @@ reserved_event! {
         family = "nitinol.saga",
         type_name = "lifecycle",
         declared_by = LifecycleEvent,
+        content_type = "application/protobuf",
     }
 
     // The facts a lifecycle row records.  A stored row names the declaration,

@@ -56,7 +56,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use fixture::{committed, typed};
 use linkme::distributed_slice;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
     Event, ProjectionContext, ProjectionId, Projector, ProjectorHandle, ProjectorProps, TxProvider,
@@ -90,12 +90,18 @@ const RENDEZVOUS_DEADLINE: Duration = Duration::from_secs(30);
 const INCREMENTED: EventType =
     EventType::new(Family::new("sqlx.offset"), TypeName::new("Incremented"));
 
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
+
 /// What makes `INCREMENTED` restorable: a store resolves what its binary
 /// linked, so an event type a clause appends has to be declared to the
 /// collection the same way a domain event is.
 #[distributed_slice(EVENT_REGISTRY)]
-static INCREMENTED_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new(concat!(module_path!(), "::INCREMENTED"), &[INCREMENTED]);
+static INCREMENTED_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
+    concat!(module_path!(), "::INCREMENTED"),
+    INCREMENTED,
+    1,
+    OCTETS,
+);
 
 #[derive(Clone)]
 struct Incremented;
@@ -109,6 +115,10 @@ impl Event for Incremented {
 /// The event says all it has to say by existing, so there is nothing for a
 /// codec to carry.
 struct NoPayload;
+
+impl Format for NoPayload {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for NoPayload {
     type Error = std::convert::Infallible;

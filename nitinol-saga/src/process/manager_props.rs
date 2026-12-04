@@ -301,7 +301,7 @@ where
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
@@ -314,6 +314,9 @@ where
     /// # struct DocCodec;
     /// # #[derive(Clone)] struct OrderPlaced;
     /// # #[derive(Clone)] struct ReservationRequested;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<OrderPlaced> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &OrderPlaced) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -387,7 +390,7 @@ where
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::PersistenceProvider;
@@ -399,6 +402,9 @@ where
     /// # #[derive(Clone)] struct OrderPlaced;
     /// # #[derive(Clone)] struct StockReserved;
     /// # #[derive(Clone)] struct ReservationRequested;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<OrderPlaced> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &OrderPlaced) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -463,7 +469,7 @@ mod compile_fail_fixtures {
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::PersistenceProvider;
@@ -474,6 +480,9 @@ mod compile_fail_fixtures {
     /// # struct DocCodec;
     /// # #[derive(Clone)] struct OrderPlaced;
     /// # #[derive(Clone)] struct ReservationRequested;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<OrderPlaced> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &OrderPlaced) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -520,7 +529,7 @@ mod compile_fail_fixtures {
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::PersistenceProvider;
@@ -531,6 +540,9 @@ mod compile_fail_fixtures {
     /// # struct DocCodec;
     /// # #[derive(Clone)] struct OrderPlaced;
     /// # #[derive(Clone)] struct ReservationRequested;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<OrderPlaced> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &OrderPlaced) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -580,7 +592,7 @@ mod compile_fail_fixtures {
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::PersistenceProvider;
@@ -592,6 +604,9 @@ mod compile_fail_fixtures {
     /// # #[derive(Clone)] struct OrderPlaced;
     /// # #[derive(Clone)] struct Undeclared;
     /// # #[derive(Clone)] struct ReservationRequested;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<OrderPlaced> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &OrderPlaced) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }

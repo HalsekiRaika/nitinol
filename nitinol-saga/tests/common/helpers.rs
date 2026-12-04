@@ -6,7 +6,7 @@
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_persistence::__private::reserved_family;
 use nitinol_persistence::{EventType, Family, LoadedEvent, TypeName};
 use nitinol_saga::{SagaEffect, SagaId, ScheduleSpec, TimerName};
@@ -14,6 +14,10 @@ use nitinol_saga::{SagaEffect, SagaId, ScheduleSpec, TimerName};
 // JsonCodec — shared across all integration tests
 
 pub struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;

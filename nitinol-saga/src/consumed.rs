@@ -77,6 +77,7 @@ reserved_event! {
         family = "nitinol.saga",
         type_name = "consumed",
         declared_by = ConsumedPositionEvent,
+        content_type = "application/protobuf",
     }
 
     // The one fact a consumed record states.  A stored row names the

@@ -10,8 +10,9 @@ use bytes::Bytes;
 
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, Event,
-    Never, Query, TellError,
+    codec::{Codec, Format, MediaType},
+    Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, Event, Never, Query,
+    TellError,
 };
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryEventStore, Journal};
@@ -108,6 +109,10 @@ impl Query<GetCount> for Counter {
 /// Pass-through codec for Incremented (unit struct — no data to encode).
 /// Encodes to empty bytes; decodes by returning Incremented regardless of payload.
 struct TestCodec;
+
+impl Format for TestCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for TestCodec {
     type Error = std::convert::Infallible;
@@ -362,6 +367,10 @@ impl Decider<SwingOp> for CounterEnum {
 }
 
 struct CounterOpCodec;
+
+impl Format for CounterOpCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<CounterOp> for CounterOpCodec {
     type Error = std::convert::Infallible;

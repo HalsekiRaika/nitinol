@@ -4,13 +4,17 @@
 //! importing `nitinol::eventsource`.
 
 use bytes::Bytes;
-use nitinol::contract::{Codec, Event};
+use nitinol::contract::{Codec, Event, Format, MediaType};
 
 #[derive(Clone, Event)]
 #[event(family = "shop.orders", codec = ShippedCodec)]
 struct Shipped;
 
 struct ShippedCodec;
+
+impl Format for ShippedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Shipped> for ShippedCodec {
     type Error = std::convert::Infallible;

@@ -39,7 +39,7 @@ use jiff::Timestamp;
 use linkme::distributed_slice;
 use nitinol_persistence::error::LoadError;
 use nitinol_persistence::{
-    EventRegistryEntry, EventType, Family, LoadQuery, TypeName, EVENT_REGISTRY,
+    EventRegistryEntry, EventType, Family, LoadQuery, MediaType, TypeName, EVENT_REGISTRY,
 };
 use nitinol_sqlx::UnknownEventType;
 
@@ -48,20 +48,22 @@ const NESTED: EventType =
     EventType::new(Family::new("sqlx.round-trip.deep"), TypeName::new("Nested"));
 const CHOICE: EventType = EventType::new(Family::new("sqlx.round-trip"), TypeName::new("Choice"));
 
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
+
 /// The three shapes a canonical path has — no family, a deep family, a shallow
 /// one — each declared the way a `#[derive(Event)]` type declares itself: one
 /// entry per declaring type, carrying the one path it is written down as.
 #[distributed_slice(EVENT_REGISTRY)]
 static BARE_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new(concat!(module_path!(), "::Bare"), &[BARE]);
+    EventRegistryEntry::event(concat!(module_path!(), "::Bare"), BARE, 1, OCTETS);
 
 #[distributed_slice(EVENT_REGISTRY)]
 static NESTED_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new(concat!(module_path!(), "::Nested"), &[NESTED]);
+    EventRegistryEntry::event(concat!(module_path!(), "::Nested"), NESTED, 1, OCTETS);
 
 #[distributed_slice(EVENT_REGISTRY)]
 static CHOICE_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new(concat!(module_path!(), "::Choice"), &[CHOICE]);
+    EventRegistryEntry::event(concat!(module_path!(), "::Choice"), CHOICE, 1, OCTETS);
 
 /// An event type with no entry anywhere in this binary.
 ///

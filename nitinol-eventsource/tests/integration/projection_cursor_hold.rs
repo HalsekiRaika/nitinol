@@ -40,7 +40,8 @@ use bytes::Bytes;
 
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Event, ProjectionContext, ProjectionId, Projector, ProjectorProps, TxProvider,
+    codec::{Codec, Format, MediaType},
+    Event, ProjectionContext, ProjectionId, Projector, ProjectorProps, TxProvider,
 };
 use nitinol_persistence::error::OffsetError;
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
@@ -120,6 +121,10 @@ const UNREGISTERED_EVENT_TYPE: EventType =
     EventType::new(Family::new("issue109"), TypeName::new("Unregistered"));
 
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Evt> for UnitCodec {
     type Error = std::convert::Infallible;

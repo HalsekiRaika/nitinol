@@ -11,6 +11,7 @@
 //! | [`Query<M>`](Query) | Read-only question asked of the current aggregate state |
 //! | [`Event`] | Marker for domain events; names the codec that writes them |
 //! | [`Snapshotable`] | How an aggregate's snapshot value is captured and read back |
+//! | [`Snapshot`] | Marker for snapshot values; names the codec that writes them |
 //! | [`Recovery`] | What [`Aggregate::Recover`] may name |
 //! | [`Never`] | Replay the whole stream; asks the store for nothing but the journal |
 //! | [`Latest`] | Recover from the system's newest snapshot, then replay what followed it |
@@ -31,7 +32,7 @@
 //! ```
 //! # use std::convert::Infallible;
 //! # use bytes::Bytes;
-//! # use nitinol_eventsource::codec::Codec;
+//! # use nitinol_eventsource::codec::{Codec, Format, MediaType};
 //! # use nitinol_eventsource::system::EventSourceSystem;
 //! # use nitinol_eventsource::{Aggregate, AggregateProxy, Decider, Decision, Event, Never};
 //! # use nitinol_persistence::provider::PersistenceProvider;
@@ -41,6 +42,9 @@
 //! # #[derive(Clone)]
 //! # struct Incremented;
 //! # struct IncrementedCodec;
+//! # impl Format for IncrementedCodec {
+//! #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+//! # }
 //! # impl Codec<Incremented> for IncrementedCodec {
 //! #     type Error = Infallible;
 //! #     fn encode(_: &Incremented) -> Result<Bytes, Infallible> { Ok(Bytes::new()) }
@@ -158,7 +162,7 @@ pub mod system;
 // them and because these are the paths downstream code already imports.
 pub use nitinol_contract::{
     Accepting, Aggregate, Decider, Decision, Event, Latest, Never, Query, RecoverPolicy, Recovery,
-    Snapshotable,
+    Snapshot, Snapshotable,
 };
 
 // Framework-managed persistent message abstraction. Hidden from docs and not

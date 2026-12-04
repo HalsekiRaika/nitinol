@@ -20,8 +20,8 @@
 
 use nitinol_contract::__private::{reserved_event_registry_entry, reserved_family};
 use nitinol_contract::{
-    is_within_reserved_namespace, EventRegistryEntry, EventType, Family, TypeName,
-    RESERVED_NAMESPACE,
+    is_within_reserved_namespace, DeclarationKind, EventRegistryEntry, EventType, Family,
+    MediaType, TypeName, RESERVED_NAMESPACE,
 };
 
 /// Names inside the reserved namespace, and names outside it that a naive
@@ -135,40 +135,48 @@ fn family_new_accepts_every_family_outside_the_reserved_namespace() {
 
 const FRAMEWORK_FAMILY: Family = reserved_family("nitinol.saga");
 const FRAMEWORK_MARKER: EventType = EventType::new(FRAMEWORK_FAMILY, TypeName::new("outbox"));
+const PROTOBUF: MediaType = MediaType::new("application/protobuf");
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
 
-/// An entry carries a `&'static [EventType]`, so the event types it would claim
-/// are named here rather than borrowed from a call.
-static RESERVED_CLAIM: &[EventType] = &[FRAMEWORK_MARKER];
-
-static FRAMEWORK_ENTRY: EventRegistryEntry =
-    reserved_event_registry_entry("reserved_namespace::OutboxEvent", RESERVED_CLAIM);
+static FRAMEWORK_ENTRY: EventRegistryEntry = reserved_event_registry_entry(
+    "reserved_namespace::OutboxEvent",
+    DeclarationKind::Event,
+    FRAMEWORK_MARKER,
+    1,
+    PROTOBUF,
+);
 
 // An entry claiming a reserved family is refused the same way, because a
 // declaration reaches the column through its entry as much as through its
-// `EVENT_TYPE`.
+// `EVENT_TYPE` — whichever kind of declaration it is.
 
 const OPENED: EventType = EventType::new(Family::new("shop.order"), TypeName::new("Opened"));
-static OPENED_CLAIM: &[EventType] = &[OPENED];
 
 #[test]
 #[should_panic(expected = "reserved namespace")]
-fn event_registry_entry_new_refuses_an_event_type_of_a_reserved_family() {
-    let _ = EventRegistryEntry::new("reserved_namespace::Impostor", RESERVED_CLAIM);
+fn an_event_entry_refuses_a_path_of_a_reserved_family() {
+    let _ = EventRegistryEntry::event("reserved_namespace::Impostor", FRAMEWORK_MARKER, 1, OCTETS);
 }
 
-/// Given an entry claiming an event type outside the namespace, When it is
-/// built, Then it is accepted and tells the machinery exactly what it was
-/// declared with: the declaring type, and the event types it claims.
-///
-/// Those two are what the machinery collects to restore a row's declaration
-/// and to name both sides of a collision, so an entry that dropped or swapped
-/// either would leave the declaration unreachable.
 #[test]
-fn event_registry_entry_new_accepts_an_event_type_outside_the_namespace() {
-    let entry = EventRegistryEntry::new("reserved_namespace::Opened", OPENED_CLAIM);
+#[should_panic(expected = "reserved namespace")]
+fn a_snapshot_entry_refuses_a_path_of_a_reserved_family() {
+    let _ =
+        EventRegistryEntry::snapshot("reserved_namespace::Impostor", FRAMEWORK_MARKER, 1, OCTETS);
+}
+
+/// Given an entry claiming a path outside the namespace, When it is built, Then
+/// it is accepted and tells the machinery exactly what it was declared with.
+///
+/// Those values are what the machinery collects to restore a row's declaration
+/// and to name both sides of a collision, so an entry that dropped or swapped
+/// one would leave the declaration unreachable.
+#[test]
+fn an_event_entry_accepts_a_path_outside_the_namespace() {
+    let entry = EventRegistryEntry::event("reserved_namespace::Opened", OPENED, 1, OCTETS);
 
     assert_eq!(entry.declared_by(), "reserved_namespace::Opened");
-    assert_eq!(entry.event_types(), OPENED_CLAIM);
+    assert_eq!(entry.path(), OPENED);
 }
 
 #[test]
@@ -206,5 +214,40 @@ fn the_framework_entry_constructor_admits_a_reserved_family() {
         FRAMEWORK_ENTRY.declared_by(),
         "reserved_namespace::OutboxEvent"
     );
-    assert_eq!(FRAMEWORK_ENTRY.event_types(), RESERVED_CLAIM);
+    assert_eq!(FRAMEWORK_ENTRY.kind(), DeclarationKind::Event);
+    assert_eq!(FRAMEWORK_ENTRY.path(), FRAMEWORK_MARKER);
+    assert_eq!(FRAMEWORK_ENTRY.revision(), 1);
+    assert_eq!(FRAMEWORK_ENTRY.content_type(), PROTOBUF);
+}
+
+/// Given the framework's entry constructor, When it is asked for a snapshot
+/// declaration at a raised revision, Then the entry carries that kind and that
+/// revision — the constructor passes every value through, not only the path.
+#[test]
+fn the_framework_entry_constructor_carries_the_kind_and_revision_it_was_given() {
+    let entry = reserved_event_registry_entry(
+        "reserved_namespace::OutboxState",
+        DeclarationKind::Snapshot,
+        FRAMEWORK_MARKER,
+        4,
+        OCTETS,
+    );
+
+    assert_eq!(entry.kind(), DeclarationKind::Snapshot);
+    assert_eq!(entry.revision(), 4);
+    assert_eq!(entry.content_type(), OCTETS);
+}
+
+/// The framework's constructor waives the namespace rule and nothing else: a
+/// revision is numbered from 1 whoever declares it.
+#[test]
+#[should_panic]
+fn the_framework_entry_constructor_still_refuses_revision_zero() {
+    let _ = reserved_event_registry_entry(
+        "reserved_namespace::OutboxEvent",
+        DeclarationKind::Event,
+        FRAMEWORK_MARKER,
+        0,
+        PROTOBUF,
+    );
 }

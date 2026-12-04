@@ -408,7 +408,7 @@ mod compile_fail_fixtures {
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use nitinol_eventsource::{Event, Projector, ProjectorProps, ProjectionContext};
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::ProjectionId;
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_persistence::{EventType, Family, TypeName};
@@ -418,6 +418,9 @@ mod compile_fail_fixtures {
     /// # use bytes::Bytes;
     /// # #[derive(Clone, PartialEq, Debug)] struct MyEv;
     /// # struct MyCodec;
+    /// # impl Format for MyCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<MyEv> for MyCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &MyEv) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -451,7 +454,7 @@ mod compile_fail_fixtures {
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use nitinol_eventsource::{Event, Projector, ProjectorProps, ProjectionContext};
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::ProjectionId;
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_persistence::{EventType, Family, TypeName};
@@ -461,6 +464,9 @@ mod compile_fail_fixtures {
     /// # use bytes::Bytes;
     /// # #[derive(Clone, PartialEq, Debug)] struct MyEv;
     /// # struct MyCodec;
+    /// # impl Format for MyCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<MyEv> for MyCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &MyEv) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -496,7 +502,7 @@ mod compile_fail_fixtures {
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use nitinol_eventsource::{Event, Projector, ProjectorProps, ProjectionContext, TxProvider};
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::ProjectionId;
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_persistence::{EventType, Family, TypeName};
@@ -506,6 +512,9 @@ mod compile_fail_fixtures {
     /// # use bytes::Bytes;
     /// # #[derive(Clone, PartialEq, Debug)] struct MyEv;
     /// # struct MyCodec;
+    /// # impl Format for MyCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<MyEv> for MyCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &MyEv) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }

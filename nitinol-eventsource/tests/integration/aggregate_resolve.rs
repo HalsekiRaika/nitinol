@@ -23,8 +23,9 @@ use tokio::sync::Barrier;
 use nitinol_eventsource::error::PersistError;
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, Event,
-    Latest, Never, Query, Snapshotable,
+    codec::{Codec, Format, MediaType},
+    Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, Event, Latest, Never,
+    Query, Snapshot, Snapshotable,
 };
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
@@ -76,17 +77,28 @@ impl Aggregate for SnapshottingCounter {
     }
 }
 
-impl Snapshotable for SnapshottingCounter {
-    type Snapshot = u64;
+/// What a [`SnapshottingCounter`] is captured as: its value.
+#[derive(Serialize, Deserialize)]
+struct SnapshottingCounterSnapshot(u64);
+
+impl Snapshot for SnapshottingCounterSnapshot {
+    const SNAPSHOT_TYPE: EventType = EventType::new(
+        Family::new("resolve"),
+        TypeName::new("SnapshottingCounterSnapshot"),
+    );
 
     type Codec = JsonCodec;
+}
 
-    fn capture(&self) -> u64 {
-        self.value
+impl Snapshotable for SnapshottingCounter {
+    type Snapshot = SnapshottingCounterSnapshot;
+
+    fn capture(&self) -> SnapshottingCounterSnapshot {
+        SnapshottingCounterSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: SnapshottingCounterSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 
@@ -125,6 +137,10 @@ impl Decider<Increment> for SnapshottingCounter {
 // Fixtures: codec
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;

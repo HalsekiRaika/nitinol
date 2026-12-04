@@ -21,10 +21,11 @@ use bytes::Bytes;
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    Aggregate, AggregateProxy, Decider, Decision, Event, Latest, Never, Query, Snapshotable,
+    Aggregate, AggregateProxy, Decider, Decision, Event, Latest, Never, Query, Snapshot,
+    Snapshotable,
 };
 use nitinol_persistence::error::{AppendError, LoadError, OffsetError};
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, SagaOffsetSlot, Unprovided};
@@ -57,6 +58,10 @@ pub const TEST_POLL_INTERVAL: Duration = Duration::from_millis(25);
 pub const FIXTURE_LOCK: &str = "a fixture lock guards only a read or a push, so no holder panics";
 
 pub struct DeliveryCodec;
+
+impl Format for DeliveryCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for DeliveryCodec {
     type Error = serde_json::Error;
@@ -265,17 +270,28 @@ impl Aggregate for Shelf {
     }
 }
 
-impl Snapshotable for Shelf {
-    type Snapshot = Vec<String>;
-    type Codec = DeliveryCodec;
+/// The operations a [`Shelf`] is checkpointed with. Transparent, so its bytes
+/// are the JSON array of the operations themselves.
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ShelfSnapshot(Vec<String>);
 
-    fn capture(&self) -> Vec<String> {
-        self.operations.clone()
+impl Snapshot for ShelfSnapshot {
+    const SNAPSHOT_TYPE: EventType =
+        EventType::new(Family::new("delivery.host"), TypeName::new("ShelfSnapshot"));
+    type Codec = DeliveryCodec;
+}
+
+impl Snapshotable for Shelf {
+    type Snapshot = ShelfSnapshot;
+
+    fn capture(&self) -> ShelfSnapshot {
+        ShelfSnapshot(self.operations.clone())
     }
 
-    fn recover(snapshot: Vec<String>) -> Self {
+    fn recover(snapshot: ShelfSnapshot) -> Self {
         Self {
-            operations: snapshot,
+            operations: snapshot.0,
         }
     }
 }

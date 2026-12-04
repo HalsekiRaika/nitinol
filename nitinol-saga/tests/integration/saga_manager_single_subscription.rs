@@ -20,7 +20,7 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
@@ -70,6 +70,10 @@ impl Event for ReservationRequested {
 /// JSON codec for the upstream event type that counts every decode.  Bound to
 /// `OrderPlaced` alone so unrelated decodes cannot inflate the counter.
 struct CountingUpstreamCodec;
+
+impl Format for CountingUpstreamCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl Codec<OrderPlaced> for CountingUpstreamCodec {
     type Error = serde_json::Error;

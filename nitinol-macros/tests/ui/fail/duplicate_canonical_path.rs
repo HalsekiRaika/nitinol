@@ -14,7 +14,7 @@
 
 mod first {
     use bytes::Bytes;
-    use nitinol::contract::Codec;
+    use nitinol::contract::{Codec, Format, MediaType};
     use nitinol::eventsource::Event;
 
     #[derive(Clone, Event)]
@@ -22,6 +22,10 @@ mod first {
     pub struct Duplicate;
 
     pub struct DuplicateCodec;
+
+    impl Format for DuplicateCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<Duplicate> for DuplicateCodec {
         type Error = std::convert::Infallible;
@@ -38,7 +42,7 @@ mod first {
 
 mod second {
     use bytes::Bytes;
-    use nitinol::contract::Codec;
+    use nitinol::contract::{Codec, Format, MediaType};
     use nitinol::eventsource::Event;
 
     #[derive(Clone, Event)]
@@ -46,6 +50,10 @@ mod second {
     pub struct Duplicate;
 
     pub struct DuplicateCodec;
+
+    impl Format for DuplicateCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<Duplicate> for DuplicateCodec {
         type Error = std::convert::Infallible;

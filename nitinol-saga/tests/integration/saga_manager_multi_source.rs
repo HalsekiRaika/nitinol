@@ -32,7 +32,7 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
@@ -92,6 +92,10 @@ impl Event for Noted {
 /// cannot inflate that source's counter.
 struct CountingOrderCodec;
 
+impl Format for CountingOrderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
+
 impl Codec<OrderPlaced> for CountingOrderCodec {
     type Error = serde_json::Error;
 
@@ -106,6 +110,10 @@ impl Codec<OrderPlaced> for CountingOrderCodec {
 }
 
 struct CountingStockCodec;
+
+impl Format for CountingStockCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl Codec<StockReserved> for CountingStockCodec {
     type Error = serde_json::Error;

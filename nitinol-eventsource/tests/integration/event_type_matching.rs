@@ -13,7 +13,10 @@
 //! that implement it live.
 
 use bytes::Bytes;
-use nitinol_eventsource::{codec::Codec, Event, MatchesEventType};
+use nitinol_eventsource::{
+    codec::{Codec, Format, MediaType},
+    Event, MatchesEventType,
+};
 use nitinol_persistence::{EventType, Family, TypeName};
 
 #[derive(Clone)]
@@ -25,6 +28,10 @@ struct OrderCancelled;
 /// The codec both declarations name. These tests read identity alone, so the
 /// format only has to exist.
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<OrderPlaced> for UnitCodec {
     type Error = std::convert::Infallible;

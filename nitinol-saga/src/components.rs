@@ -87,7 +87,7 @@ impl<S: Saga> SagaComponents<S> {
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::{EventType, Family, TypeName};
     /// # use nitinol_saga::{
@@ -96,6 +96,9 @@ impl<S: Saga> SagaComponents<S> {
     /// # struct DocCodec;
     /// # #[derive(Clone)] struct Nudge;
     /// # #[derive(Clone)] struct Noted;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<Nudge> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &Nudge) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -119,6 +122,9 @@ impl<S: Saga> SagaComponents<S> {
     /// # #[derive(SagaSubscribe)] enum Observed { Nudge(Nudge) }
     /// # struct Reminder;
     /// # struct ReminderCodec;
+    /// # impl Format for ReminderCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<Reminder> for ReminderCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &Reminder) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }

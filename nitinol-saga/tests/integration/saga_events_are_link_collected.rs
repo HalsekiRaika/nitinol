@@ -24,6 +24,10 @@
 //! is ever written — and `no_path_beneath_a_marker_is_collected` pins that a
 //! registry answers for none.
 //!
+//! Each of those records is written by prost, so each entry names
+//! `application/protobuf` as its content type, at the first revision of its
+//! wire shape.
+//!
 //! Three declarations the saga used to carry are named there too, as the paths
 //! nothing owns any more. A registry that still answered for one of them would
 //! hand a 0.4 row to a reader, which is the opposite of what
@@ -31,6 +35,7 @@
 //! must refuse to load, not resolve.
 
 use nitinol_persistence::__private::linked_event_registry;
+use nitinol_persistence::{DeclarationKind, EventRegistryEntry, MediaType, EVENT_REGISTRY};
 use nitinol_saga::SagaId;
 
 /// Every canonical path the saga writes onto a saga's own stream: one per
@@ -146,4 +151,31 @@ fn no_path_beneath_a_marker_is_collected() {
          carried by its payload; a registry answering for these would give a second identity to a \
          record that has one — or revive a declaration this version withdrew: {claimed:?}"
     );
+}
+
+#[test]
+fn every_saga_record_declares_the_protobuf_format_at_its_first_revision() {
+    let _ = SagaId::new("saga.collection.probe");
+
+    let linked: &[EventRegistryEntry] = &EVENT_REGISTRY;
+    for path in JOURNALLED_PATHS {
+        let declared: Vec<&EventRegistryEntry> = linked
+            .iter()
+            .filter(|entry| entry.path().to_path().to_string() == *path)
+            .collect();
+        let [entry] = declared[..] else {
+            panic!(
+                "{path} is one declaration and places one entry, and {} were linked",
+                declared.len()
+            )
+        };
+
+        assert_eq!(entry.kind(), DeclarationKind::Event, "{path}");
+        assert_eq!(entry.revision(), 1, "{path}");
+        assert_eq!(
+            entry.content_type(),
+            MediaType::new("application/protobuf"),
+            "{path} is a prost record, and its entry names the format it is written in"
+        );
+    }
 }

@@ -1,5 +1,5 @@
 use bytes::{BufMut, Bytes, BytesMut};
-use nitinol_contract::{Codec, Event, EventType, Family, TypeName};
+use nitinol_contract::{Codec, Event, EventType, Family, Format, MediaType, TypeName};
 
 const FAMILY: Family = Family::new("conformance.ledger");
 const TYPE_NAME: TypeName = TypeName::new("fact");
@@ -107,6 +107,10 @@ impl LedgerEvent {
 /// reads back the same bytes the interpreter wrote, whatever machinery wrote
 /// them.
 pub struct LedgerCodec;
+
+impl Format for LedgerCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<LedgerEvent> for LedgerCodec {
     type Error = MalformedLedgerEvent;

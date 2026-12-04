@@ -22,8 +22,9 @@ use serde::{Deserialize, Serialize};
 use nitinol_eventsource::error::PersistError;
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, Event,
-    Never, Query, RetryPolicy,
+    codec::{Codec, Format, MediaType},
+    Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, Event, Never, Query,
+    RetryPolicy,
 };
 use nitinol_persistence::error::{AppendError, LoadError};
 use nitinol_persistence::provider::PersistenceProvider;
@@ -131,6 +132,10 @@ impl Query<GetCount> for Counter {
 // Fixtures: codec
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;

@@ -15,7 +15,7 @@
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::error::{AskError, CodecError, PersistError, Retryability};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{Aggregate, AggregateProps, Decider, Decision, Event, Never};
@@ -41,6 +41,10 @@ struct MyEvent {
 /// reached through its type rather than through a value.
 struct JsonCodec;
 
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
+
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
 
@@ -60,6 +64,10 @@ struct AlwaysFailCodec;
 #[derive(Debug, thiserror::Error)]
 #[error("forced codec failure")]
 struct ForcedError;
+
+impl Format for AlwaysFailCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<MyEvent> for AlwaysFailCodec {
     type Error = ForcedError;

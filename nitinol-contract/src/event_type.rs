@@ -16,12 +16,12 @@
 //! [`is_within_reserved_namespace`] — is defined here, beside [`Family`], as
 //! part of the identity a domain promises the machinery. It has two
 //! enforcement points, each placed with the side that learns the name: a family
-//! is refused by [`Family::new`] and [`EventRegistryEntry::new`] while the
+//! is refused by [`Family::new`] and [`EventRegistryEntry::event`] while the
 //! constant holding it is evaluated, and a stream key is refused when the
 //! identifier is constructed, by `nitinol-persistence`'s `reject_reserved_id`,
 //! which reads the same rule from here.
 //!
-//! [`EventRegistryEntry::new`]: crate::EventRegistryEntry::new
+//! [`EventRegistryEntry::event`]: crate::EventRegistryEntry::event
 //!
 //! # Design note — why `EventType` does not implement `FromStr`
 //!

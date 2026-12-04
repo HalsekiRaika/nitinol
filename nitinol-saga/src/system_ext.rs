@@ -66,7 +66,7 @@ pub trait SagaSystemExt {
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
@@ -77,6 +77,9 @@ pub trait SagaSystemExt {
     /// # struct DocCodec;
     /// # #[derive(Clone)] struct OrderPlaced;
     /// # #[derive(Clone)] struct ReservationRequested;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<OrderPlaced> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &OrderPlaced) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -123,7 +126,7 @@ pub trait SagaSystemExt {
     /// ```rust,no_run
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::PersistenceProvider;
@@ -134,6 +137,9 @@ pub trait SagaSystemExt {
     /// # struct DocCodec;
     /// # #[derive(Clone)] struct OrderPlaced;
     /// # #[derive(Clone)] struct ReservationRequested;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<OrderPlaced> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &OrderPlaced) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }

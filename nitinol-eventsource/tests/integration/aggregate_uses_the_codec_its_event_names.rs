@@ -21,7 +21,7 @@
 use bytes::Bytes;
 use futures_util::TryStreamExt;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
     Aggregate, AggregateProps, AggregateProxy, Decider, Decision, Event, Never, Query,
@@ -49,6 +49,10 @@ impl IncrementedCodec {
 #[derive(Debug, thiserror::Error)]
 #[error("payload is not an `inc/` record")]
 struct NotAnIncrement;
+
+impl Format for IncrementedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for IncrementedCodec {
     type Error = NotAnIncrement;
@@ -127,6 +131,10 @@ impl LabelledCodec {
 #[derive(Debug, thiserror::Error)]
 #[error("payload is not an `lbl/` record")]
 struct NotALabel;
+
+impl Format for LabelledCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Labelled> for LabelledCodec {
     type Error = NotALabel;

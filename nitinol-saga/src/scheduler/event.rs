@@ -38,6 +38,7 @@ reserved_event! {
         family = "nitinol.saga",
         type_name = "schedule",
         declared_by = ScheduleEvent,
+        content_type = "application/protobuf",
     }
 
     // The transitions a schedule marker records — the scheduler's whole arm

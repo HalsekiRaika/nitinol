@@ -14,7 +14,10 @@
 //! and the row a user `Event` builds is pinned in `event_appending.rs`.
 
 use bytes::Bytes;
-use nitinol_eventsource::{codec::Codec, Event, SystemEvent, SystemEventDecodeError};
+use nitinol_eventsource::{
+    codec::{Codec, Format, MediaType},
+    Event, SystemEvent, SystemEventDecodeError,
+};
 use nitinol_persistence::{EventType, Family, TypeName};
 
 // Event — the declaration names the path
@@ -25,6 +28,10 @@ struct Incremented;
 /// The codec `Incremented` names. These tests read the identity, so the format
 /// only has to exist.
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for UnitCodec {
     type Error = std::convert::Infallible;
@@ -52,6 +59,10 @@ enum OrderEvent {
 }
 
 struct OrderEventCodec;
+
+impl Format for OrderEventCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<OrderEvent> for OrderEventCodec {
     type Error = std::convert::Infallible;

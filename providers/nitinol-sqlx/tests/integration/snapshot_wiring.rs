@@ -60,10 +60,10 @@ use super::harness;
 
 use bytes::Bytes;
 use linkme::distributed_slice;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    Aggregate, AggregateProps, AggregateProxy, Decider, Decision, Event, Latest, Query,
+    Aggregate, AggregateProps, AggregateProxy, Decider, Decision, Event, Latest, Query, Snapshot,
     Snapshotable,
 };
 use nitinol_persistence::provider::{PersistenceProvider, SnapshotSlot, Store};
@@ -92,12 +92,18 @@ const RECOVERED: u64 = SNAPSHOT_STATE + (EVENTS - SNAPSHOT_AT);
 const INCREMENTED: EventType =
     EventType::new(Family::new("sqlx.snapshot"), TypeName::new("Incremented"));
 
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
+
 /// What makes `INCREMENTED` restorable: a store resolves what its binary
 /// linked, so an event type a clause journals has to be declared to the
 /// collection the same way a domain event is.
 #[distributed_slice(EVENT_REGISTRY)]
-static INCREMENTED_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new(concat!(module_path!(), "::INCREMENTED"), &[INCREMENTED]);
+static INCREMENTED_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
+    concat!(module_path!(), "::INCREMENTED"),
+    INCREMENTED,
+    1,
+    OCTETS,
+);
 
 #[derive(Clone)]
 struct Incremented;
@@ -111,6 +117,10 @@ impl Event for Incremented {
 /// The event says all it has to say by existing, so there is nothing for a
 /// codec to carry.
 struct NoPayload;
+
+impl Format for NoPayload {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for NoPayload {
     type Error = std::convert::Infallible;
@@ -142,17 +152,27 @@ impl Aggregate for Counter {
 }
 
 impl Snapshotable for Counter {
-    type Snapshot = u64;
+    type Snapshot = CounterSnapshot;
+
+    fn capture(&self) -> CounterSnapshot {
+        CounterSnapshot(self.value)
+    }
+
+    fn recover(snapshot: CounterSnapshot) -> Self {
+        Self { value: snapshot.0 }
+    }
+}
+
+/// What a `Counter` is captured as: its count, written big-endian.
+struct CounterSnapshot(u64);
+
+impl Snapshot for CounterSnapshot {
+    const SNAPSHOT_TYPE: EventType = EventType::new(
+        Family::new("sqlx.snapshot.state"),
+        TypeName::new("CounterSnapshot"),
+    );
 
     type Codec = BigEndianCount;
-
-    fn capture(&self) -> u64 {
-        self.value
-    }
-
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
-    }
 }
 
 struct BigEndianCount;
@@ -161,17 +181,22 @@ struct BigEndianCount;
 #[error("a count is eight bytes, and this snapshot carried {0}")]
 struct NotACount(usize);
 
-impl Codec<u64> for BigEndianCount {
+impl Format for BigEndianCount {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<CounterSnapshot> for BigEndianCount {
     type Error = NotACount;
 
-    fn encode(value: &u64) -> Result<Bytes, Self::Error> {
-        Ok(Bytes::from(value.to_be_bytes().to_vec()))
+    fn encode(value: &CounterSnapshot) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from(value.0.to_be_bytes().to_vec()))
     }
 
-    fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<CounterSnapshot, Self::Error> {
         payload
             .try_into()
             .map(u64::from_be_bytes)
+            .map(CounterSnapshot)
             .map_err(|_| NotACount(payload.len()))
     }
 }

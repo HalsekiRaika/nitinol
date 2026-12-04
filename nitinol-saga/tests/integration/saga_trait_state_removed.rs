@@ -14,7 +14,7 @@
 use async_trait::async_trait;
 
 use bytes::Bytes;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::Event;
 use nitinol_persistence::{EventType, Family, TypeName};
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
@@ -23,6 +23,10 @@ use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
 /// `apply` is called directly — but `Event` names the codec that would write
 /// it, so one is declared.
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Counted> for UnitCodec {
     type Error = std::convert::Infallible;

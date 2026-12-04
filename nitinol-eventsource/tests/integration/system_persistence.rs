@@ -59,7 +59,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use nitinol_eventsource::{
-    codec::Codec,
+    codec::{Codec, Format, MediaType},
     system::{ContingentSystem, EventSourceSystem},
     Aggregate, Decider, Decision, Event, Never, ProjectionContext, ProjectionId, Projector,
     ProjectorProps,
@@ -77,6 +77,10 @@ use nitinol_runtime::ProcessSystem;
 // Fixtures
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;

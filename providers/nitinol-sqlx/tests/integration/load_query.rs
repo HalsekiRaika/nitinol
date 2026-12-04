@@ -26,7 +26,8 @@ use super::harness;
 use fixture::{committed, highest, observe, payloads, recorded, typed};
 use linkme::distributed_slice;
 use nitinol_persistence::{
-    EventRegistryEntry, EventType, Family, LoadQuery, MaterializedPath, TypeName, EVENT_REGISTRY,
+    EventRegistryEntry, EventType, Family, LoadQuery, MaterializedPath, MediaType, TypeName,
+    EVENT_REGISTRY,
 };
 
 const UNDER: EventType = EventType::new(Family::new("sqlx.prefix"), TypeName::new("Under"));
@@ -35,13 +36,49 @@ const SIBLING: EventType = EventType::new(Family::new("sqlx.prefixed"), TypeName
 const UNDERSCORE: EventType = EventType::new(Family::new("sqlx.prefix_"), TypeName::new("Under"));
 const PERCENT: EventType = EventType::new(Family::new("sqlx.prefix%"), TypeName::new("Under"));
 
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
+
 /// The five neighbouring paths, declared to the collection so that what this
 /// clause judges is the prefix comparison rather than what a store could
 /// restore.
 #[distributed_slice(EVENT_REGISTRY)]
-static PREFIX_NEIGHBOURS: EventRegistryEntry = EventRegistryEntry::new(
+static UNDER_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
     concat!(module_path!(), "::prefix_neighbours"),
-    &[UNDER, DEEPER, SIBLING, UNDERSCORE, PERCENT],
+    UNDER,
+    1,
+    OCTETS,
+);
+
+#[distributed_slice(EVENT_REGISTRY)]
+static DEEPER_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
+    concat!(module_path!(), "::prefix_neighbours"),
+    DEEPER,
+    1,
+    OCTETS,
+);
+
+#[distributed_slice(EVENT_REGISTRY)]
+static SIBLING_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
+    concat!(module_path!(), "::prefix_neighbours"),
+    SIBLING,
+    1,
+    OCTETS,
+);
+
+#[distributed_slice(EVENT_REGISTRY)]
+static UNDERSCORE_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
+    concat!(module_path!(), "::prefix_neighbours"),
+    UNDERSCORE,
+    1,
+    OCTETS,
+);
+
+#[distributed_slice(EVENT_REGISTRY)]
+static PERCENT_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
+    concat!(module_path!(), "::prefix_neighbours"),
+    PERCENT,
+    1,
+    OCTETS,
 );
 
 #[tokio::test]

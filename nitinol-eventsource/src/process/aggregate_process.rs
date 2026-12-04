@@ -2,7 +2,7 @@ use std::borrow::Borrow;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
-use nitinol_contract::{Aggregate, Decider, Decision, Event, Query, Snapshotable};
+use nitinol_contract::{Aggregate, Decider, Decision, Event, Query, Snapshot, Snapshotable};
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::{AggregateId, LoadQuery, PersistedSnapshot};
@@ -387,13 +387,13 @@ impl<A> AggregateProcess<A>
 where
     A: Aggregate + Snapshotable,
 {
-    /// The current state, captured and written by the codec the aggregate
-    /// names.
+    /// The current state, captured and written by the codec its snapshot
+    /// value names.
     ///
     /// Synchronous so the captured value — which need not be `Send` — is gone
     /// before the handler awaits the save.
     fn encode_snapshot(&self) -> Result<Bytes, CodecError> {
-        codec::encode::<<A as Snapshotable>::Codec, A::Snapshot>(&self.state.capture())
+        codec::encode::<<A::Snapshot as Snapshot>::Codec, A::Snapshot>(&self.state.capture())
     }
 }
 

@@ -23,7 +23,10 @@ use serde::{Deserialize, Serialize};
 
 use nitinol_eventsource::system::{ContingentSystem, EventSourceSystem};
 use nitinol_eventsource::Shutdown;
-use nitinol_eventsource::{codec::Codec, Aggregate, Decider, Decision, Event, Never};
+use nitinol_eventsource::{
+    codec::{Codec, Format, MediaType},
+    Aggregate, Decider, Decision, Event, Never,
+};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::InMemoryStore;
 use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
@@ -66,6 +69,10 @@ impl Decider<Increment> for Counter {
 }
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;

@@ -35,7 +35,12 @@
 
 use linkme::distributed_slice;
 use nitinol_persistence::__private::linked_event_registry;
-use nitinol_persistence::{EventRegistryEntry, EventType, Family, TypeName, EVENT_REGISTRY};
+use nitinol_persistence::{
+    EventRegistryEntry, EventType, Family, MediaType, TypeName, EVENT_REGISTRY,
+};
+
+/// The format these hand-placed entries name; nothing here encodes a payload.
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
 
 const CONTESTED: EventType = EventType::new(Family::new("collision.link"), TypeName::new("C"));
 
@@ -43,10 +48,12 @@ const FIRST_DECLARER: &str = "event_registry_link_collision::FirstC";
 const SECOND_DECLARER: &str = "event_registry_link_collision::SecondC";
 
 #[distributed_slice(EVENT_REGISTRY)]
-static FIRST_ENTRY: EventRegistryEntry = EventRegistryEntry::new(FIRST_DECLARER, &[CONTESTED]);
+static FIRST_ENTRY: EventRegistryEntry =
+    EventRegistryEntry::event(FIRST_DECLARER, CONTESTED, 1, OCTETS);
 
 #[distributed_slice(EVENT_REGISTRY)]
-static SECOND_ENTRY: EventRegistryEntry = EventRegistryEntry::new(SECOND_DECLARER, &[CONTESTED]);
+static SECOND_ENTRY: EventRegistryEntry =
+    EventRegistryEntry::event(SECOND_DECLARER, CONTESTED, 1, OCTETS);
 
 #[test]
 fn a_collision_among_linked_entries_fails_the_build_of_the_registry() {

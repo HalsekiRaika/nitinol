@@ -26,7 +26,7 @@
 //! ```
 //! use std::convert::Infallible;
 //! use bytes::Bytes;
-//! use nitinol::eventsource::codec::Codec;
+//! use nitinol::eventsource::codec::{Codec, Format, MediaType};
 //! use nitinol::eventsource::system::EventSourceSystem;
 //! use nitinol::eventsource::{Aggregate, Decider, Decision, Event, Never};
 //! use nitinol::persistence::{provider::PersistenceProvider, store::InMemoryStore, AggregateId};
@@ -38,6 +38,9 @@
 //!
 //! struct CounterCodec;
 //!
+//! impl Format for CounterCodec {
+//!     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+//! }
 //! impl Codec<Incremented> for CounterCodec {
 //!     type Error = Infallible;
 //!     fn encode(_event: &Incremented) -> Result<Bytes, Self::Error> {
@@ -94,7 +97,7 @@
 //! |----------------|---------|
 //! | `runtime`      | `runtime` — process runtime (`ProcessSystem`, `Process`, …) |
 //! | `persistence`  | `persistence` — persistence abstractions (`EventStore`, IDs, …) |
-//! | `contract`     | `contract` — runtime-free aggregate contract (`Aggregate`, `Decider`, `Decision`, `Query`, `Event`, `Codec`, `Snapshotable`, `Recovery` / `Never` / `Latest`, `#[derive(Event)]`) and the event identity it is written in (`EventType`, `Family`, `TypeName`, `MaterializedPath`, `EventRegistryEntry`, …) |
+//! | `contract`     | `contract` — runtime-free aggregate contract (`Aggregate`, `Decider`, `Decision`, `Query`, `Event`, `Codec`, `Format`, `MediaType`, `Snapshot`, `Snapshotable`, `Recovery` / `Never` / `Latest`, `#[derive(Event)]`, `#[derive(Snapshot)]`) and the event identity it is written in (`EventType`, `Family`, `TypeName`, `MaterializedPath`, `EventRegistryEntry`, …) |
 //! | `eventsource`  | `eventsource` — event sourcing layer (`Aggregate`, `Projector`, …) |
 //! | `saga`         | `saga` — event-sourced process manager (`Saga`, `SagaEffect`, …) |
 //! | `full`         | All of the above |
@@ -181,8 +184,8 @@ pub use nitinol_persistence as persistence;
 /// Facade for the `contract` feature.
 ///
 /// What a domain layer needs to define an aggregate, decide what its commands
-/// mean, and answer queries about its state — the pure traits and the derive
-/// that writes an `Event` impl — and nothing that runs one. This feature
+/// mean, and answer queries about its state — the pure traits and the derives
+/// that write an `Event` or a `Snapshot` impl — and nothing that runs one. This feature
 /// reaches no async runtime, so a crate that keeps itself Tokio-free can
 /// depend on `nitinol` through it alone.
 ///
@@ -197,16 +200,20 @@ pub use nitinol_persistence as persistence;
 #[cfg_attr(docsrs, doc(cfg(feature = "contract")))]
 pub mod contract {
     pub use nitinol_contract::{
-        is_within_reserved_namespace, Accepting, Aggregate, Codec, Decider, Decision, Event,
-        EventRegistryEntry, EventType, Family, Latest, MaterializedPath,
-        MaterializedPathParseError, Never, ParsedEventType, Query, RecoverPolicy, Recovery,
-        Snapshotable, TypeName, RESERVED_NAMESPACE,
+        is_within_reserved_namespace, Accepting, Aggregate, Codec, Decider, Decision,
+        DeclarationKind, Event, EventRegistryEntry, EventType, Family, Format, Latest,
+        MaterializedPath, MaterializedPathParseError, MediaType, Never, ParsedEventType, Query,
+        RecoverPolicy, Recovery, Snapshot, Snapshotable, TypeName, RESERVED_NAMESPACE,
     };
 
     /// `#[derive(Event)]` macro, co-located with the `Event` trait so a single
     /// `use nitinol::contract::Event;` brings both into scope (trait in the
     /// type namespace, derive in the macro namespace — as `serde` does).
     pub use nitinol_macros::Event;
+
+    /// `#[derive(Snapshot)]` macro, co-located with the `Snapshot` trait as
+    /// `#[derive(Event)]` is with `Event`.
+    pub use nitinol_macros::Snapshot;
 }
 
 /// Facade for the `eventsource` feature.
@@ -234,7 +241,7 @@ pub mod eventsource {
 
     pub use nitinol_eventsource::Event;
     pub use nitinol_eventsource::{Accepting, Decider, Decision};
-    pub use nitinol_eventsource::{Aggregate, Snapshotable};
+    pub use nitinol_eventsource::{Aggregate, Snapshot, Snapshotable};
     pub use nitinol_eventsource::{
         Latest, Never, RecoverOn, RecoverOnContingent, RecoverPolicy, Recovery,
     };
@@ -243,6 +250,10 @@ pub mod eventsource {
     /// `use nitinol::eventsource::Event;` brings both into scope (trait in the
     /// type namespace, derive in the macro namespace — as `serde` does).
     pub use nitinol_macros::Event;
+
+    /// `#[derive(Snapshot)]` macro, co-located with the `Snapshot` trait as
+    /// `#[derive(Event)]` is with `Event`.
+    pub use nitinol_macros::Snapshot;
 
     pub use nitinol_eventsource::IdleTimeout;
     pub use nitinol_eventsource::Query;
@@ -271,7 +282,8 @@ pub use nitinol_saga as saga;
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres")))]
 pub use nitinol_sqlx as sqlx;
 
-/// What the code `#[derive(Event)]` writes reaches, and nothing a user writes.
+/// What the code `#[derive(Event)]` and `#[derive(Snapshot)]` write reaches, and
+/// nothing a user writes.
 ///
 /// The expansion places an entry in
 /// [`persistence::EVENT_REGISTRY`](nitinol_persistence::EVENT_REGISTRY), which

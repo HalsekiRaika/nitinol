@@ -1,0 +1,5 @@
+error: #[derive(Snapshot)] does not support unions
+ --> tests/ui/fail/snapshot_union.rs:8:7
+  |
+8 | union Bad {
+  |       ^^^

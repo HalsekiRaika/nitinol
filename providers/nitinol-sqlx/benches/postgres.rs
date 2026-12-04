@@ -33,7 +33,7 @@ use jiff::Timestamp;
 use linkme::distributed_slice;
 use nitinol_persistence::store::{EventStore, OffsetScope, OffsetStore};
 use nitinol_persistence::{
-    AppendingEvent, EventRegistryEntry, EventType, Family, TypeName, EVENT_REGISTRY,
+    AppendingEvent, EventRegistryEntry, EventType, Family, MediaType, TypeName, EVENT_REGISTRY,
 };
 use nitinol_sqlx::{PostgresEventStore, PostgresOffsetStore};
 use postgres::BenchDatabase;
@@ -41,12 +41,14 @@ use tokio::runtime::Runtime;
 
 const RECORDED: EventType = EventType::new(Family::new("bench.sqlx"), TypeName::new("Recorded"));
 
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
+
 /// What makes `RECORDED` restorable: a store serves the event types its binary
 /// linked, so one a benchmark appends is declared to the collection the same
 /// way a domain event is.
 #[distributed_slice(EVENT_REGISTRY)]
 static RECORDED_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new(concat!(module_path!(), "::RECORDED"), &[RECORDED]);
+    EventRegistryEntry::event(concat!(module_path!(), "::RECORDED"), RECORDED, 1, OCTETS);
 
 const PAYLOAD: &[u8] = b"bench";
 

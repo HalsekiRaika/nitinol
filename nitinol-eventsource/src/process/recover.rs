@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use nitinol_contract::{Aggregate, Latest, Never, Recovery, Snapshotable};
+use nitinol_contract::{Aggregate, Latest, Never, Recovery, Snapshot, Snapshotable};
 use nitinol_persistence::provider::{SnapshotSlot, Store};
 
 use crate::codec;
@@ -68,10 +68,11 @@ impl<A: Snapshotable> SnapshotRecovery<A> {
     fn from_source(source: SnapshotSource) -> Self {
         Self {
             source,
-            // No codec argument anywhere: the aggregate named the format
-            // alongside the snapshot value it writes.
+            // No codec argument anywhere: the snapshot value the aggregate
+            // names states the format it is written in.
             recover: Arc::new(|payload: &[u8]| {
-                codec::decode::<<A as Snapshotable>::Codec, A::Snapshot>(payload).map(A::recover)
+                codec::decode::<<A::Snapshot as Snapshot>::Codec, A::Snapshot>(payload)
+                    .map(A::recover)
             }),
         }
     }
@@ -158,7 +159,7 @@ where
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
-    use nitinol_contract::{Codec, Event};
+    use nitinol_contract::{Codec, Event, Format, MediaType};
     use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
     use nitinol_persistence::store::{InMemoryEventStore, InMemoryStore};
     use nitinol_persistence::{EventType, Family, TypeName};
@@ -172,6 +173,10 @@ mod tests {
     #[derive(Clone)]
     struct ProbeEvent;
     struct ProbeCodec;
+
+    impl Format for ProbeCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<ProbeEvent> for ProbeCodec {
         type Error = std::convert::Infallible;
@@ -202,30 +207,40 @@ mod tests {
     #[error("a probe snapshot payload is 8 bytes, got {0}")]
     struct ProbeSnapshotDecodeError(usize);
 
-    impl Codec<u64> for ProbeCodec {
+    struct ProbeSnapshot(u64);
+
+    impl Snapshot for ProbeSnapshot {
+        const SNAPSHOT_TYPE: EventType = EventType::new(
+            Family::new("recover.pid.probe"),
+            TypeName::new("ProbeSnapshot"),
+        );
+        type Codec = ProbeCodec;
+    }
+
+    impl Codec<ProbeSnapshot> for ProbeCodec {
         type Error = ProbeSnapshotDecodeError;
 
-        fn encode(value: &u64) -> Result<Bytes, Self::Error> {
-            Ok(Bytes::from(value.to_be_bytes().to_vec()))
+        fn encode(value: &ProbeSnapshot) -> Result<Bytes, Self::Error> {
+            Ok(Bytes::from(value.0.to_be_bytes().to_vec()))
         }
 
-        fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+        fn decode(payload: &[u8]) -> Result<ProbeSnapshot, Self::Error> {
             payload
                 .try_into()
                 .map(u64::from_be_bytes)
+                .map(ProbeSnapshot)
                 .map_err(|_| ProbeSnapshotDecodeError(payload.len()))
         }
     }
 
     impl Snapshotable for Probe {
-        type Snapshot = u64;
-        type Codec = ProbeCodec;
+        type Snapshot = ProbeSnapshot;
 
-        fn capture(&self) -> u64 {
-            0
+        fn capture(&self) -> ProbeSnapshot {
+            ProbeSnapshot(0)
         }
 
-        fn recover(_snapshot: u64) -> Self {
+        fn recover(_snapshot: ProbeSnapshot) -> Self {
             Self
         }
     }

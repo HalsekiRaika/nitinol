@@ -684,7 +684,7 @@ mod tests {
     use nitinol_persistence::{AggregateId, AppendingEvent, Family, LoadedEvent, TypeName};
     use nitinol_runtime::process::{AnyProxy, ProcessState};
 
-    use crate::codec::Codec;
+    use crate::codec::{Codec, Format, MediaType};
     use crate::durable_stream::{BatchPollerProcess, DEFAULT_POLL_INTERVAL};
     use crate::projection::process::ProjectorProcess;
     use crate::projection::{ProjectionContext, Projector, ProjectorHandle, ProjectorProps};
@@ -695,6 +695,10 @@ mod tests {
     struct Noted;
 
     struct UnitCodec;
+
+    impl Format for UnitCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<Noted> for UnitCodec {
         type Error = Infallible;

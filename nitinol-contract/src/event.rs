@@ -13,6 +13,14 @@ pub trait Event: Clone + Send + Sync + 'static {
     /// names the declaration and the payload names the case.
     const EVENT_TYPE: EventType;
 
+    /// The number of this declaration's wire shape.
+    ///
+    /// Not a crate version and not SemVer: it counts the incompatible changes
+    /// this one declaration's shape has gone through, starting from 1. It is
+    /// raised only on an incompatible change; a compatible one, such as adding
+    /// a field with a default, leaves it where it is. `0` is not a revision.
+    const REVISION: u32 = 1;
+
     /// The codec that writes this event down and reads it back.
     ///
     /// The format belongs to the event rather than to the wiring that later

@@ -62,7 +62,7 @@ use bytes::Bytes;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
     Event, ProjectionContext, ProjectionId, Projector, ProjectorProps, TxProvider,
@@ -110,6 +110,10 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Pass-through codec: `Incremented` carries no payload, so the format only has
 /// to exist.
 struct EventCodec;
+
+impl Format for EventCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for EventCodec {
     type Error = std::convert::Infallible;

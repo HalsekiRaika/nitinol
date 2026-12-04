@@ -8,7 +8,9 @@
 //! `tests/aggregate_proxy_snapshot.rs`.
 //!
 //! - the save side, where the caller reaches the format through
-//!   `<Counter as Snapshotable>::Codec` rather than through an injected handle;
+//!   `<<Counter as Snapshotable>::Snapshot as Snapshot>::Codec` — the codec
+//!   named by the snapshot value the aggregate names — rather than through an
+//!   injected handle;
 //! - the recover side, where the wiring declares nothing at all — `Counter`'s
 //!   own `Recover = Latest` is what asks for the newest snapshot, and the
 //!   activation still decodes what was saved.
@@ -24,10 +26,10 @@
 
 use bytes::Bytes;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    Aggregate, AggregateProps, AggregateProxy, Decider, Decision, Event, Latest, Query,
+    Aggregate, AggregateProps, AggregateProxy, Decider, Decision, Event, Latest, Query, Snapshot,
     Snapshotable,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, SnapshotSlot, Store};
@@ -49,6 +51,10 @@ impl IncrementedCodec {
 #[derive(Debug, thiserror::Error)]
 #[error("payload is not an event record")]
 struct NotAnEvent;
+
+impl Format for IncrementedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for IncrementedCodec {
     type Error = NotAnEvent;
@@ -85,19 +91,24 @@ impl CounterSnapshotCodec {
 #[error("payload is not a `snap/` record")]
 struct NotASnapshot;
 
-impl Codec<u64> for CounterSnapshotCodec {
+impl Format for CounterSnapshotCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<CounterSnapshot> for CounterSnapshotCodec {
     type Error = NotASnapshot;
 
-    fn encode(value: &u64) -> Result<Bytes, Self::Error> {
+    fn encode(value: &CounterSnapshot) -> Result<Bytes, Self::Error> {
         let mut out = Vec::from(Self::TAG);
-        out.extend_from_slice(&value.to_be_bytes());
+        out.extend_from_slice(&value.0.to_be_bytes());
         Ok(Bytes::from(out))
     }
 
-    fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<CounterSnapshot, Self::Error> {
         let body = payload.strip_prefix(Self::TAG).ok_or(NotASnapshot)?;
         body.try_into()
             .map(u64::from_be_bytes)
+            .map(CounterSnapshot)
             .map_err(|_| NotASnapshot)
     }
 }
@@ -116,16 +127,27 @@ impl Aggregate for Counter {
     }
 }
 
-impl Snapshotable for Counter {
-    type Snapshot = u64;
-    type Codec = CounterSnapshotCodec;
+/// What a [`Counter`] is captured as; it names the codec the snapshot is
+/// written in.
+struct CounterSnapshot(u64);
 
-    fn capture(&self) -> u64 {
-        self.value
+impl Snapshot for CounterSnapshot {
+    const SNAPSHOT_TYPE: EventType = EventType::new(
+        Family::new("named.snapshot"),
+        TypeName::new("CounterSnapshot"),
+    );
+    type Codec = CounterSnapshotCodec;
+}
+
+impl Snapshotable for Counter {
+    type Snapshot = CounterSnapshot;
+
+    fn capture(&self) -> CounterSnapshot {
+        CounterSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: CounterSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 
@@ -176,16 +198,19 @@ async fn spawn_counter<St: SnapshotSlot>(
 }
 
 /// The save side as a caller performs it: capture a domain value, then reach
-/// the format through the aggregate's own associated type.
+/// the format through the snapshot value the aggregate's own associated type
+/// names.
 fn encode_capture(counter: &Counter) -> Bytes {
-    <<Counter as Snapshotable>::Codec as Codec<u64>>::encode(&counter.capture())
-        .expect("the snapshot must encode through the codec the aggregate names")
+    <<<Counter as Snapshotable>::Snapshot as Snapshot>::Codec as Codec<CounterSnapshot>>::encode(
+        &counter.capture(),
+    )
+    .expect("the snapshot must encode through the codec the aggregate names")
 }
 
 // The save side
 
 /// Given a caller that captures a snapshot, When it encodes through
-/// `<Counter as Snapshotable>::Codec`, Then the bytes carry the named snapshot
+/// `<<Counter as Snapshotable>::Snapshot as Snapshot>::Codec`, Then the bytes carry the named snapshot
 /// codec's tag rather than the event codec's.
 #[test]
 fn a_caller_reaches_the_snapshot_format_through_the_aggregates_codec() {

@@ -4,7 +4,7 @@
 //! declaration rather than from the wiring.
 
 use bytes::Bytes;
-use nitinol::contract::Codec;
+use nitinol::contract::{Codec, Format, MediaType};
 use nitinol::eventsource::Event;
 use nitinol::saga::{DeadlineMessage, SagaSubscribe};
 
@@ -13,6 +13,10 @@ use nitinol::saga::{DeadlineMessage, SagaSubscribe};
 struct OrderPlaced;
 
 struct OrderPlacedCodec;
+
+impl Format for OrderPlacedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<OrderPlaced> for OrderPlacedCodec {
     type Error = std::convert::Infallible;
@@ -31,6 +35,10 @@ impl Codec<OrderPlaced> for OrderPlacedCodec {
 struct StockReserved;
 
 struct StockReservedCodec;
+
+impl Format for StockReservedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<StockReserved> for StockReservedCodec {
     type Error = std::convert::Infallible;
@@ -51,6 +59,10 @@ impl Codec<StockReserved> for StockReservedCodec {
 struct Reminder;
 
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;

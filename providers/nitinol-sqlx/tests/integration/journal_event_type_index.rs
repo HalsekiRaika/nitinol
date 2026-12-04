@@ -31,7 +31,8 @@ use super::statistics::{analyze, index_reads, publish_statistics, sequential_row
 use linkme::distributed_slice;
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::{
-    AppendingEvent, EventRegistryEntry, EventType, Family, LoadQuery, TypeName, EVENT_REGISTRY,
+    AppendingEvent, EventRegistryEntry, EventType, Family, LoadQuery, MediaType, TypeName,
+    EVENT_REGISTRY,
 };
 use nitinol_sqlx::PostgresEventStore;
 
@@ -42,10 +43,22 @@ const FOLLOWED: EventType = EventType::new(Family::new("index.probe"), TypeName:
 /// onto the same streams.
 const CROWD: EventType = EventType::new(Family::new("index.probe"), TypeName::new("Crowd"));
 
+const OCTETS: MediaType = MediaType::new("application/octet-stream");
+
 #[distributed_slice(EVENT_REGISTRY)]
-static INDEX_PROBE_TYPES: EventRegistryEntry = EventRegistryEntry::new(
+static FOLLOWED_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
     concat!(module_path!(), "::index_probe_types"),
-    &[FOLLOWED, CROWD],
+    FOLLOWED,
+    1,
+    OCTETS,
+);
+
+#[distributed_slice(EVENT_REGISTRY)]
+static CROWD_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
+    concat!(module_path!(), "::index_probe_types"),
+    CROWD,
+    1,
+    OCTETS,
 );
 
 /// The index this clause is about.

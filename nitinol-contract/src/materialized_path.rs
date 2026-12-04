@@ -1,6 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::event::DeclaresEventType;
 use crate::event_type::EventType;
 
 /// The canonical `.`-separated path an [`EventType`] is written down as.
@@ -18,6 +19,30 @@ impl MaterializedPath {
             return false;
         }
         self.segments[..ancestor.segments.len()] == ancestor.segments[..]
+    }
+
+    /// Is this the path `declared` is written down as?
+    ///
+    /// The segments are compared one by one against the declared family split
+    /// on `.` followed by the type name, so `shop.orders.Opened` is not
+    /// `shop.order` / `Opened`. An empty family contributes no segment.
+    pub fn matches_type(&self, declared: EventType) -> bool {
+        let family = declared.family().as_str();
+        let family_segments = (!family.is_empty())
+            .then(|| family.split('.'))
+            .into_iter()
+            .flatten();
+        let declared_segments =
+            family_segments.chain(std::iter::once(declared.type_name().as_str()));
+        self.segments
+            .iter()
+            .map(String::as_str)
+            .eq(declared_segments)
+    }
+
+    /// Is this the path `T` declares?
+    pub fn matches<T: DeclaresEventType>(&self) -> bool {
+        self.matches_type(T::EVENT_TYPE)
     }
 }
 
@@ -52,6 +77,8 @@ impl fmt::Display for MaterializedPathParseError {
 
 impl std::error::Error for MaterializedPathParseError {}
 
+/// A path is non-empty and has no empty segment: the same shape rule a
+/// non-empty family obeys.
 impl FromStr for MaterializedPath {
     type Err = MaterializedPathParseError;
 
