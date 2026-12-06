@@ -176,10 +176,11 @@
 //!   same string, and it round-trips through `parse::<MaterializedPath>()` and
 //!   [`ParsedEventType::from_path`]. That string is the only encoding both
 //!   sides of the column agree on.
-//! - **ID-3** — one canonical path is claimed by one declaration. A
-//!   declaration tells the machinery its path as an [`EventRegistryEntry`], and
-//!   the machinery gathers the entries to restore a row's declaration from the
-//!   path the row carries. Two declarations claiming one path fail the build.
+//! - **ID-3** — one canonical path is claimed by one declaration of each kind.
+//!   A declaration tells the machinery its path as an [`EventRegistryEntry`],
+//!   and the machinery gathers the entries to enumerate the declarations a
+//!   binary linked and look one up by its kind and path. Two declarations of
+//!   one kind claiming one path fail the build.
 //!   The contract states the obligation; the machinery enforces it, with an
 //!   exported symbol per path and with the registry it builds.
 //! - **ID-4** — `nitinol` and every name beneath it belong to the framework: a

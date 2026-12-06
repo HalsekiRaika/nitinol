@@ -828,7 +828,7 @@ async fn load_saga_events(store: &Journal, saga_id: &SagaId) -> Vec<LoadedEvent>
 fn decisions(events: &[LoadedEvent]) -> Vec<&LoadedEvent> {
     events
         .iter()
-        .filter(|e| e.event_type == ReservationRequested::EVENT_TYPE)
+        .filter(|e| e.event_type.matches::<ReservationRequested>())
         .collect()
 }
 
@@ -848,7 +848,7 @@ fn positions(events: &[LoadedEvent]) -> Vec<ConsumedFactPayload> {
 fn position_rows(events: &[LoadedEvent]) -> usize {
     events
         .iter()
-        .filter(|e| e.event_type == CONSUMED_MARKER)
+        .filter(|e| e.event_type.matches_type(CONSUMED_MARKER))
         .count()
 }
 
@@ -935,7 +935,12 @@ async fn wait_for_saga_rows(
     let deadline = std::time::Instant::now() + BARRIER_TIMEOUT;
     loop {
         let events = load_saga_events(store, saga_id).await;
-        if events.iter().filter(|e| e.event_type == event_type).count() >= expected {
+        if events
+            .iter()
+            .filter(|e| e.event_type.matches_type(event_type))
+            .count()
+            >= expected
+        {
             return events;
         }
         assert!(
@@ -2008,7 +2013,9 @@ async fn an_input_whose_middle_append_never_landed_is_not_recorded_as_consumed()
 
     let events = load_saga_events(&journal, &saga_id).await;
     assert!(
-        !events.iter().any(|e| e.event_type == SCHEDULE_MARKER),
+        !events
+            .iter()
+            .any(|e| e.event_type.matches_type(SCHEDULE_MARKER)),
         "the middle append must have been the one that failed; stream held {:?}",
         describe(&events)
     );
@@ -2041,7 +2048,7 @@ async fn an_input_whose_middle_append_never_landed_is_not_recorded_as_consumed()
     assert_eq!(
         events
             .iter()
-            .filter(|e| e.event_type == SCHEDULE_MARKER)
+            .filter(|e| e.event_type.matches_type(SCHEDULE_MARKER))
             .count(),
         1,
         "the cancellation the first attempt lost is re-made by the second, \

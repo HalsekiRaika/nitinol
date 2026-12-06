@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use linkme::distributed_slice;
-use nitinol_contract::{EventRegistryEntry, EventType};
+use nitinol_contract::{DeclarationKind, EventRegistryEntry, MaterializedPath};
 
 /// Where every declaration in a binary places its entry.
 ///
@@ -25,11 +25,16 @@ use nitinol_contract::{EventRegistryEntry, EventType};
 /// );
 /// ```
 ///
-/// - Placing the entry is the whole of it: the [`EventRegistry`] a store serves
-///   its loads out of is built once for the process, out of this slice.
+/// - Placing the entry is the whole of it: [`linked_registry`] enumerates the
+///   declarations this binary linked out of this slice, in place of
+///   reflection, and looks one up by its kind and path.
+/// - The slice is not what a row is loaded through. A store loads every row
+///   with the path it carries, whether or not a declaration of this binary
+///   claims that path.
 /// - The linker fills the slice, so a crate no item of the binary references
-///   may be dropped from the link with its entries, silently. A row carrying
-///   one of the dropped paths then fails its load as an unknown event type; a
+///   may be dropped from the link with its entries, silently. Its rows are
+///   still loaded; what is lost is the declaration — the enumeration does not
+///   list it, and two of its declarations claiming one path go unnoticed. A
 ///   binary that depends on a crate only for its event declarations has to
 ///   reference something of that crate.
 /// - Collection is native-only (servers, Tauri); WASM targets do not gather
@@ -37,39 +42,58 @@ use nitinol_contract::{EventRegistryEntry, EventType};
 #[distributed_slice]
 pub static EVENT_REGISTRY: [EventRegistryEntry];
 
-/// The event types a store may restore, looked up by the canonical path a row
-/// carries.
+/// The declarations of a binary, keyed by their kind and the canonical path
+/// each is written down as.
 ///
-/// The path a type is stored under is `event_type.to_path().to_string()`, which
-/// is the encoding both sides of the column agree on.
+/// An event and a snapshot value may be written down as one path: they are
+/// declarations of different kinds, and each is found under its own. Two
+/// declarations of one kind cannot share a path; the registry is not built
+/// from entries that do.
 #[derive(Debug)]
 pub struct EventRegistry {
-    by_path: HashMap<String, EventType>,
+    declarations: HashMap<(DeclarationKind, String), &'static EventRegistryEntry>,
 }
 
 impl EventRegistry {
-    /// Returns the event type stored under `path`, or `None` if no linked
-    /// declaration claims it.
-    pub fn resolve(&self, path: &str) -> Option<EventType> {
-        self.by_path.get(path).copied()
+    /// The declaration of `kind` written down as `path`, or `None` if no entry
+    /// of that kind claims it.
+    pub fn lookup(
+        &self,
+        kind: DeclarationKind,
+        path: &MaterializedPath,
+    ) -> Option<&'static EventRegistryEntry> {
+        self.declarations.get(&(kind, path.to_string())).copied()
+    }
+
+    /// Every declaration the registry was built from, of both kinds, in no
+    /// particular order.
+    pub fn declarations(&self) -> impl Iterator<Item = &'static EventRegistryEntry> + '_ {
+        self.declarations.values().copied()
+    }
+
+    /// How many declarations the registry was built from.
+    pub fn len(&self) -> usize {
+        self.declarations.len()
+    }
+
+    /// Whether the registry was built from no declarations at all.
+    pub fn is_empty(&self) -> bool {
+        self.declarations.is_empty()
     }
 }
 
-/// The registry of everything this binary linked, built once for the process.
+/// The declarations this binary linked, built once for the process.
 ///
-/// What it answers for is what reached [`EVENT_REGISTRY`]; see that slice for
-/// what link-time collection does not reach. A store holds what this hands it
-/// rather than building one of its own, so there is no construction for a
-/// caller to perform — or to forget — and two registries of one binary cannot
-/// disagree.
+/// What it lists is what reached [`EVENT_REGISTRY`]; see that slice for what
+/// link-time collection does not reach. It stands in for reflection: it
+/// enumerates the declarations and looks one up by its kind and path. It does
+/// not restore rows — a row is loaded with the path it carries, declared or
+/// not.
 ///
 /// A binary whose declarations collide has no registry either time it is asked
 /// for: the outcome is built once and handed out again, so the refusal is not
 /// consumed by whoever asked first.
-///
-/// Reachable only through `nitinol_persistence::__private`; it is not a user
-/// surface.
-pub fn linked_event_registry() -> Result<&'static EventRegistry, &'static EventRegistryError> {
+pub fn linked_registry() -> Result<&'static EventRegistry, &'static EventRegistryError> {
     static LINKED: LazyLock<Result<EventRegistry, EventRegistryError>> =
         LazyLock::new(|| event_registry_from_entries(EVENT_REGISTRY.iter()));
 
@@ -78,12 +102,12 @@ pub fn linked_event_registry() -> Result<&'static EventRegistry, &'static EventR
 
 /// The registry of `entries`, whatever gathered them.
 ///
-/// One canonical path answers for one event type, so an entry claiming a path
-/// another entry already claimed fails the build outright: two types declaring
-/// one family and one type name between them are written down as the same
-/// string, and serving one of them would restore the other's rows as the wrong
-/// type. A declaration collected twice fails the same way — which of the two
-/// copies the linker placed last would otherwise decide what the registry
+/// One canonical path answers for one declaration of each kind, so an entry
+/// claiming a path another entry of its kind already claimed fails the build
+/// outright: two types declaring one family and one type name between them are
+/// written down as the same string, and a lookup of it would find whichever
+/// came last. A declaration collected twice fails the same way — which of the
+/// two copies the linker placed last would otherwise decide what the registry
 /// answers.
 ///
 /// This is the run-time half of the two layers a collision is caught by. The
@@ -94,56 +118,76 @@ pub fn linked_event_registry() -> Result<&'static EventRegistry, &'static EventR
 /// Reachable only through `nitinol_persistence::__private`, where it serves the
 /// process-wide build above and the suites that judge this validation on its
 /// own; it is not a user surface.
-pub fn event_registry_from_entries<'a, I>(entries: I) -> Result<EventRegistry, EventRegistryError>
+pub fn event_registry_from_entries<I>(entries: I) -> Result<EventRegistry, EventRegistryError>
 where
-    I: IntoIterator<Item = &'a EventRegistryEntry>,
+    I: IntoIterator<Item = &'static EventRegistryEntry>,
 {
-    // Ordered by path so that a refusal reads the same from one build to the
-    // next: the order entries reach here in is the linker's, which nothing in
-    // the source fixes.
-    let mut claims: BTreeMap<String, Claim> = BTreeMap::new();
+    // Ordered by kind and path so that a refusal reads the same from one build
+    // to the next: the order entries reach here in is the linker's, which
+    // nothing in the source fixes.
+    let mut claims: BTreeMap<(&'static str, String), Claim> = BTreeMap::new();
     for entry in entries {
-        let path = entry.path();
+        let kind = entry.kind();
+        let path = entry.path().to_path().to_string();
         claims
-            .entry(path.to_path().to_string())
+            .entry((kind_label(kind), path))
             .or_insert_with(|| Claim {
-                event_type: path,
-                declared_by: Vec::new(),
+                kind,
+                entries: Vec::new(),
             })
-            .declared_by
-            .push(entry.declared_by());
+            .entries
+            .push(entry);
     }
 
-    let mut by_path = HashMap::with_capacity(claims.len());
+    let mut declarations = HashMap::with_capacity(claims.len());
     let mut collisions = Vec::new();
-    for (path, claim) in claims {
-        // Every contested path is reported, not only the first, so a caller
-        // fixes them in one pass rather than one build per collision.
-        if claim.declared_by.len() > 1 {
-            let mut declared_by = claim.declared_by;
-            declared_by.sort_unstable();
-            collisions.push(Collision { path, declared_by });
-            continue;
+    for ((_, path), claim) in claims {
+        match claim.entries.as_slice() {
+            [entry] => {
+                declarations.insert((claim.kind, path), *entry);
+            }
+            // Every contested path is reported, not only the first, so a
+            // caller fixes them in one pass rather than one build per
+            // collision.
+            contested => {
+                let mut declared_by: Vec<&'static str> =
+                    contested.iter().map(|entry| entry.declared_by()).collect();
+                declared_by.sort_unstable();
+                collisions.push(Collision {
+                    kind: claim.kind,
+                    path,
+                    declared_by,
+                });
+            }
         }
-        by_path.insert(path, claim.event_type);
     }
 
     if !collisions.is_empty() {
         return Err(EventRegistryError { collisions });
     }
 
-    Ok(EventRegistry { by_path })
+    Ok(EventRegistry { declarations })
 }
 
-/// What has been claimed for one canonical path while entries are being read.
+/// How a kind of declaration is named in a refusal, and ordered among others.
+fn kind_label(kind: DeclarationKind) -> &'static str {
+    match kind {
+        DeclarationKind::Event => "event",
+        DeclarationKind::Snapshot => "snapshot",
+    }
+}
+
+/// Every entry of one kind that claimed one canonical path while entries are
+/// being read.
 struct Claim {
-    event_type: EventType,
-    declared_by: Vec<&'static str>,
+    kind: DeclarationKind,
+    entries: Vec<&'static EventRegistryEntry>,
 }
 
-/// One canonical path, and every declaration that claimed it.
+/// One canonical path, and every declaration of one kind that claimed it.
 #[derive(Clone, Debug)]
 struct Collision {
+    kind: DeclarationKind,
     path: String,
     declared_by: Vec<&'static str>,
 }
@@ -161,13 +205,19 @@ pub struct EventRegistryError {
 impl fmt::Display for EventRegistryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(
-            "a canonical path answers for one event type, and these were claimed more than once: ",
+            "a canonical path answers for one declaration of each kind, and these were claimed \
+             more than once: ",
         )?;
         for (nth, collision) in self.collisions.iter().enumerate() {
             if nth > 0 {
                 f.write_str("; ")?;
             }
-            write!(f, "{:?} claimed by ", collision.path)?;
+            write!(
+                f,
+                "{} {:?} claimed by ",
+                kind_label(collision.kind),
+                collision.path
+            )?;
             for (nth, declared_by) in collision.declared_by.iter().enumerate() {
                 if nth > 0 {
                     f.write_str(", ")?;

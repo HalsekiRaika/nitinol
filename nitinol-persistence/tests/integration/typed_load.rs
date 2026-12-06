@@ -330,7 +330,7 @@ async fn load_2_leaves_out_the_rows_of_a_deeper_declaration_its_path_reaches() {
         .await
         .expect("collecting a loaded stream succeeds");
     assert!(
-        loaded.iter().any(|row| row.event_type == DEEPER),
+        loaded.iter().any(|row| row.event_type.matches_type(DEEPER)),
         "the load of the erased query serves the deeper declaration's row, or \
          the read is not what leaves it out"
     );
@@ -375,7 +375,7 @@ async fn load_2_keeps_the_order_and_positions_load_serves_its_rows_at() {
         .expect("collecting a loaded stream succeeds");
     let expected: Vec<(String, u64, u64, Timestamp)> = loaded
         .into_iter()
-        .filter(|row| row.event_type == WANTED)
+        .filter(|row| row.event_type.matches_type(WANTED))
         .map(|row| {
             (
                 row.stream_key,
@@ -488,8 +488,8 @@ async fn load_2_a_payload_its_codec_cannot_read_is_an_error_in_place_and_the_rea
             source,
         }) => {
             assert_eq!(
-                (*event_type, stream_key.as_str(), *global_sequence),
-                (WANTED, "stream-a", positions[1]),
+                (event_type, stream_key.as_str(), *global_sequence),
+                (&WANTED.to_path(), "stream-a", positions[1]),
                 "the decode error names the type, the stream and the global \
                  position of the row it could not read"
             );

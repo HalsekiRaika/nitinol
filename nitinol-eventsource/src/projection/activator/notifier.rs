@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nitinol_persistence::store::AppendObserver;
-use nitinol_persistence::{AppendOutcome, EventType};
+use nitinol_persistence::{AppendOutcome, EventType, MaterializedPath};
 use nitinol_runtime::process::ProcessProxy;
 
 use super::ProjectionActivator;
@@ -17,7 +17,9 @@ pub(crate) struct Appended {
     pub(crate) head: u64,
     /// The stream's sequence after the append: that of its last event.
     pub(crate) stream_version: u64,
-    pub(crate) types: Vec<EventType>,
+    /// The path of each event's type, as a watcher reading the rows back
+    /// would see it.
+    pub(crate) types: Vec<MaterializedPath>,
 }
 
 impl Appended {
@@ -30,7 +32,7 @@ impl Appended {
             key: Arc::from(key),
             head,
             stream_version: outcome.stream_version,
-            types: types.to_vec(),
+            types: types.iter().map(EventType::to_path).collect(),
         })
     }
 }
@@ -105,7 +107,12 @@ mod tests {
                 appended.stream_version,
                 appended.types
             ),
-            ("stream", 13, 3, vec![FIRST, SECOND, FIRST]),
+            (
+                "stream",
+                13,
+                3,
+                vec![FIRST.to_path(), SECOND.to_path(), FIRST.to_path()]
+            ),
             "the notice must name the stream, the append's last global position, the stream's \
              version after it and the type of every event in it, in the order appended"
         );

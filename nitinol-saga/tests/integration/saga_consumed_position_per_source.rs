@@ -108,7 +108,7 @@ fn encode_consumed_position(source: &str, sequence: u64, source_event_type: &str
 }
 
 fn consumed_position_of(event: &LoadedEvent) -> Option<PerSourceConsumedPayload> {
-    if event.event_type != CONSUMED_MARKER {
+    if !event.event_type.matches_type(CONSUMED_MARKER) {
         return None;
     }
     <PerSourceConsumedMarker as prost::Message>::decode(&event.payload[..])

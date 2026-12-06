@@ -125,7 +125,7 @@ async fn load_saga_events(store: &Journal, saga_id: &SagaId) -> Vec<LoadedEvent>
 fn decisions(events: &[LoadedEvent]) -> Vec<&LoadedEvent> {
     events
         .iter()
-        .filter(|e| e.event_type == ReservationRequested::EVENT_TYPE)
+        .filter(|e| e.event_type.matches::<ReservationRequested>())
         .collect()
 }
 

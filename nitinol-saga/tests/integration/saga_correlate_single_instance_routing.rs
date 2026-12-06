@@ -329,7 +329,7 @@ async fn a_record_that_names_no_instance_is_silent_and_writes_nothing() {
         assert_eq!(
             events
                 .iter()
-                .filter(|e| e.event_type == CONSUMED_MARKER)
+                .filter(|e| e.event_type.matches_type(CONSUMED_MARKER))
                 .count(),
             events.len(),
             "the records `{instance}` was handed decide nothing, so a position \

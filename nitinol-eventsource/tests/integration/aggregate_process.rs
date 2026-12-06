@@ -422,7 +422,7 @@ async fn aggregate_persist_stores_the_declared_event_type_for_every_arm() {
     for event in &events {
         assert_eq!(
             event.event_type,
-            CounterOp::EVENT_TYPE,
+            CounterOp::EVENT_TYPE.to_path(),
             "a row of a declared event carries that declaration's canonical path"
         );
     }

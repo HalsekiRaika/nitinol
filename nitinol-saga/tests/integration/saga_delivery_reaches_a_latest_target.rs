@@ -39,7 +39,6 @@ use delivery::{
 };
 
 use nitinol_eventsource::system::EventSourceSystem;
-use nitinol_eventsource::Event;
 use nitinol_persistence::provider::{PersistenceProvider, SagaOffsetSlot, Store};
 use nitinol_persistence::store::{InMemoryStore, Journal, OffsetScope, OffsetStore};
 use nitinol_persistence::{AggregateId, LoadQuery, PersistedSnapshot};
@@ -84,7 +83,7 @@ async fn recorded_operations(journal: &Journal, id: &AggregateId) -> Vec<String>
         .expect("collecting a stream of an in-memory store succeeds");
     loaded
         .iter()
-        .filter(|event| event.event_type == Recorded::EVENT_TYPE)
+        .filter(|event| event.event_type.matches::<Recorded>())
         .map(|event| {
             serde_json::from_slice::<Recorded>(&event.payload)
                 .expect("the receiver's event is encoded with the codec its type names")

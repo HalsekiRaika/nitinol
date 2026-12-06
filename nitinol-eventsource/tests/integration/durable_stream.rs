@@ -49,7 +49,7 @@ impl Event for Evt {
 const OTHER_EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("OtherEvt"));
 
 fn to_envelope(loaded: LoadedEvent) -> Option<EventEnvelope<Evt>> {
-    if loaded.event_type != Evt::EVENT_TYPE {
+    if !loaded.event_type.matches::<Evt>() {
         return None;
     }
     Some(EventEnvelope {
@@ -761,7 +761,7 @@ async fn durable_stream_poller_panic_ends_the_poller_without_a_rebuild() {
         if panic_armed_for_transform.swap(false, Ordering::SeqCst) {
             panic!("intentional poller panic");
         }
-        if loaded.event_type != Evt::EVENT_TYPE {
+        if !loaded.event_type.matches::<Evt>() {
             return None;
         }
         Some(EventEnvelope {
@@ -837,7 +837,7 @@ async fn durable_stream_subscribe_from_poller_stops_when_subscriber_terminates()
     let transform_calls_inner = Arc::clone(&transform_calls);
     let counting_transform = move |loaded: LoadedEvent| -> Option<EventEnvelope<Evt>> {
         transform_calls_inner.fetch_add(1, Ordering::SeqCst);
-        if loaded.event_type != Evt::EVENT_TYPE {
+        if !loaded.event_type.matches::<Evt>() {
             return None;
         }
         Some(EventEnvelope {
@@ -958,7 +958,7 @@ async fn durable_stream_drop_proxy_keeps_direct_poller_until_subscriber_stops() 
     let transform_calls_inner = Arc::clone(&transform_calls);
     let counting_transform = move |loaded: LoadedEvent| -> Option<EventEnvelope<Evt>> {
         transform_calls_inner.fetch_add(1, Ordering::SeqCst);
-        if loaded.event_type != Evt::EVENT_TYPE {
+        if !loaded.event_type.matches::<Evt>() {
             return None;
         }
         Some(EventEnvelope {

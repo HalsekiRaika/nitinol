@@ -96,7 +96,7 @@
 //! | Feature        | Contents |
 //! |----------------|---------|
 //! | `runtime`      | `runtime` — process runtime (`ProcessSystem`, `Process`, …) |
-//! | `persistence`  | `persistence` — persistence abstractions (`EventStore`, IDs, …) |
+//! | `persistence`  | `persistence` — persistence abstractions (`EventStore`, IDs, `linked_registry`, …) |
 //! | `contract`     | `contract` — runtime-free aggregate contract (`Aggregate`, `Decider`, `Decision`, `Query`, `Event`, `Codec`, `Format`, `MediaType`, `Snapshot`, `Snapshotable`, `Recovery` / `Never` / `Latest`, `#[derive(Event)]`, `#[derive(Snapshot)]`) and the event identity it is written in (`EventType`, `Family`, `TypeName`, `MaterializedPath`, `EventRegistryEntry`, …) |
 //! | `eventsource`  | `eventsource` — event sourcing layer (`Aggregate`, `Projector`, …) |
 //! | `saga`         | `saga` — event-sourced process manager (`Saga`, `SagaEffect`, …) |

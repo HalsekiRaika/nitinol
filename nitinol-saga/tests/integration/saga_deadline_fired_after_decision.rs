@@ -456,10 +456,10 @@ fn stream_facts(events: &[LoadedEvent]) -> Vec<String> {
             if let Some(kind) = lifecycle_kind_of(event) {
                 return lifecycle_fact(&kind).to_owned();
             }
-            if event.event_type == CONSUMED_MARKER {
+            if event.event_type.matches_type(CONSUMED_MARKER) {
                 return "consumed".to_owned();
             }
-            if event.event_type == Recorded::EVENT_TYPE {
+            if event.event_type.matches::<Recorded>() {
                 return "recorded".to_owned();
             }
             event.event_type.to_string()

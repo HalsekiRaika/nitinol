@@ -180,7 +180,7 @@ async fn end_variant_stops_saga_process_and_prevents_further_handle_calls() {
     let events_after_first = load_saga_events(&journal, &saga_id).await;
     let user_events_after_first: Vec<&LoadedEvent> = events_after_first
         .iter()
-        .filter(|e| e.event_type == ReservationRequested::EVENT_TYPE)
+        .filter(|e| e.event_type.matches::<ReservationRequested>())
         .collect();
     assert_eq!(
         user_events_after_first.len(),
@@ -210,7 +210,7 @@ async fn end_variant_stops_saga_process_and_prevents_further_handle_calls() {
     let final_events = load_saga_events(&journal, &saga_id).await;
     let final_user_events: Vec<&LoadedEvent> = final_events
         .iter()
-        .filter(|e| e.event_type == ReservationRequested::EVENT_TYPE)
+        .filter(|e| e.event_type.matches::<ReservationRequested>())
         .collect();
     assert_eq!(
         final_user_events.len(),

@@ -19,7 +19,7 @@ use crate::projection::activator::{
     CaughtUp, OffsetRestored, ProjectionActivator, ReadTakenUp, Settled,
 };
 use crate::projection::delivery::{self, Batch, BatchOutcome, BatchRecord, ProjectionIdentity};
-use crate::projection::handler::EventTypeHandler;
+use crate::projection::handler::{EventTypeHandler, HandlerTable};
 use crate::projection::tx_provider::ErasedTxProvider;
 use crate::projection::ProjectionId;
 
@@ -58,7 +58,7 @@ pub(crate) struct ProjectorProcess<P, Cs, Tx = ()> {
     pub(crate) delivery_mode: DeliveryMode,
     pub(crate) catchup_origin: CatchupOrigin,
     pub(crate) producer: Arc<dyn Fn() -> P + Send + Sync>,
-    pub(crate) handlers: Vec<Arc<dyn EventTypeHandler<P, Tx>>>,
+    pub(crate) handlers: Arc<HandlerTable<P, Tx>>,
     pub(crate) tx_provider: Option<Arc<dyn ErasedTxProvider<Tx> + Send + Sync>>,
     pub(crate) poll_interval: Duration,
     pub(crate) batch_limit: NonZeroUsize,
@@ -179,21 +179,17 @@ where
             return BatchRecord::Skipped { position };
         }
 
-        match self
-            .handlers
-            .iter()
-            .find(|h| h.event_type() == loaded.event_type)
-        {
-            Some(h) => BatchRecord::ToProject {
+        match self.handlers.get(&loaded.event_type) {
+            Some(handler) => BatchRecord::ToProject {
                 position,
-                item: (Arc::clone(h), loaded.payload),
+                item: (Arc::clone(handler), loaded.payload),
             },
             None => {
                 // No handler is registered for this type, so there is no
                 // application to fail and nothing a redelivery would change.
                 // Holding the cursor here would stall every event behind it.
                 tracing::debug!(
-                    event_type = ?loaded.event_type,
+                    event_type = %loaded.event_type,
                     "skipping unregistered event type",
                 );
                 BatchRecord::Skipped { position }
@@ -375,7 +371,7 @@ mod tests {
     use nitinol_runtime::{ProcessSystem, Props};
 
     use crate::codec::{Codec, Format, MediaType};
-    use crate::projection::handler::ConcreteHandler;
+    use crate::projection::handler::{handler_table, ConcreteHandler};
     use crate::projection::{ProjectionContext, Projector};
     use crate::Event;
 
@@ -442,10 +438,11 @@ mod tests {
             .await
             .expect("recording an earlier incarnation's offset must succeed");
         let projected = Arc::new(AtomicU64::new(0));
-        let handler: Arc<dyn EventTypeHandler<CountingProjector, ()>> =
-            Arc::new(ConcreteHandler::<CountingProjector, Noted> {
+        let handlers = Arc::new(handler_table::<CountingProjector, ()>(vec![Arc::new(
+            ConcreteHandler::<CountingProjector, Noted> {
                 _phantom: PhantomData,
-            });
+            },
+        )]));
         let system = ProcessSystem::new().await;
         let activator = ProjectionActivator::spawn(&system, None).await;
         let projector = {
@@ -464,7 +461,7 @@ mod tests {
                         projected: Arc::clone(&projected),
                     })
                 },
-                handlers: vec![Arc::clone(&handler)],
+                handlers: Arc::clone(&handlers),
                 tx_provider: None,
                 poll_interval: crate::DEFAULT_POLL_INTERVAL,
                 batch_limit: crate::DEFAULT_BATCH_LIMIT,
@@ -479,7 +476,7 @@ mod tests {
             stream_key: stream.as_str().to_owned(),
             sequence: 3,
             global_sequence: 3,
-            event_type: Noted::EVENT_TYPE,
+            event_type: Noted::EVENT_TYPE.to_path(),
             payload: Bytes::new(),
             occurred_at: jiff::Timestamp::now(),
         };

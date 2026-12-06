@@ -292,7 +292,7 @@ async fn requested_skus(journal: &Journal, saga_id: &SagaId) -> Vec<String> {
         .expect("collecting the saga's own stream succeeds");
     loaded
         .iter()
-        .filter(|event| event.event_type == ReservationRequested::EVENT_TYPE)
+        .filter(|event| event.event_type.matches::<ReservationRequested>())
         .map(|event| {
             serde_json::from_slice::<ReservationRequested>(&event.payload)
                 .expect("the saga's own event is encoded with the codec its type names")

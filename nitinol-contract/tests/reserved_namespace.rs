@@ -168,9 +168,9 @@ fn a_snapshot_entry_refuses_a_path_of_a_reserved_family() {
 /// Given an entry claiming a path outside the namespace, When it is built, Then
 /// it is accepted and tells the machinery exactly what it was declared with.
 ///
-/// Those values are what the machinery collects to restore a row's declaration
-/// and to name both sides of a collision, so an entry that dropped or swapped
-/// one would leave the declaration unreachable.
+/// Those values are what the machinery collects to list a declaration, look it
+/// up by kind and path, and name both sides of a collision, so an entry that
+/// dropped or swapped one would leave the declaration unreachable.
 #[test]
 fn an_event_entry_accepts_a_path_outside_the_namespace() {
     let entry = EventRegistryEntry::event("reserved_namespace::Opened", OPENED, 1, OCTETS);

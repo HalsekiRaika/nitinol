@@ -1,6 +1,6 @@
 use bytes::Bytes;
 use jiff::Timestamp;
-use nitinol_contract::EventType;
+use nitinol_contract::{EventType, MaterializedPath};
 
 /// Append only. Does not carry `global_sequence` because it is assigned by the DB.
 ///
@@ -30,8 +30,9 @@ pub struct LoadedEvent {
     pub sequence: u64,
     /// The event's position across the whole store.
     pub global_sequence: u64,
-    /// The type the event was stored as.
-    pub event_type: EventType,
+    /// The path the row carries: the type it was stored as, written down as
+    /// its canonical path, whether or not this binary declares that type.
+    pub event_type: MaterializedPath,
     /// The encoded event.
     pub payload: Bytes,
     /// When the event occurred.

@@ -153,7 +153,7 @@ async fn wait_for_domain_rows(
 fn domain_rows(events: &[LoadedEvent]) -> Vec<&LoadedEvent> {
     events
         .iter()
-        .filter(|e| e.event_type == WorkflowEvent::EVENT_TYPE)
+        .filter(|e| e.event_type.matches::<WorkflowEvent>())
         .collect()
 }
 
@@ -210,7 +210,7 @@ async fn saga_persist_stores_the_declared_event_type_for_every_arm() {
     for row in &rows {
         assert_eq!(
             row.event_type,
-            WorkflowEvent::EVENT_TYPE,
+            WorkflowEvent::EVENT_TYPE.to_path(),
             "a row of a declared event carries that declaration's canonical path"
         );
     }

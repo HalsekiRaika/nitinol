@@ -28,12 +28,8 @@ use super::fixture;
 use super::harness;
 use super::statistics::{analyze, index_reads, publish_statistics, sequential_rows_read};
 
-use linkme::distributed_slice;
 use nitinol_persistence::store::Journal;
-use nitinol_persistence::{
-    AppendingEvent, EventRegistryEntry, EventType, Family, LoadQuery, MediaType, TypeName,
-    EVENT_REGISTRY,
-};
+use nitinol_persistence::{AppendingEvent, EventType, Family, LoadQuery, TypeName};
 use nitinol_sqlx::PostgresEventStore;
 
 /// The type the consumer follows — rare on the streams it is stored in.
@@ -42,24 +38,6 @@ const FOLLOWED: EventType = EventType::new(Family::new("index.probe"), TypeName:
 /// The type that outnumbers it, standing for the records a framework writes
 /// onto the same streams.
 const CROWD: EventType = EventType::new(Family::new("index.probe"), TypeName::new("Crowd"));
-
-const OCTETS: MediaType = MediaType::new("application/octet-stream");
-
-#[distributed_slice(EVENT_REGISTRY)]
-static FOLLOWED_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
-    concat!(module_path!(), "::index_probe_types"),
-    FOLLOWED,
-    1,
-    OCTETS,
-);
-
-#[distributed_slice(EVENT_REGISTRY)]
-static CROWD_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
-    concat!(module_path!(), "::index_probe_types"),
-    CROWD,
-    1,
-    OCTETS,
-);
 
 /// The index this clause is about.
 const INDEX: &str = "nitinol_journal_event_type_global_sequence";

@@ -51,11 +51,7 @@ use super::fixture;
 use super::harness;
 
 use fixture::{committed, highest, observe, payloads, typed};
-use linkme::distributed_slice;
-use nitinol_persistence::{
-    EventRegistryEntry, EventType, Family, LoadQuery, MaterializedPath, MediaType, TypeName,
-    EVENT_REGISTRY,
-};
+use nitinol_persistence::{EventType, Family, LoadQuery, MaterializedPath, TypeName};
 
 const SELECTED: EventType = EventType::new(Family::new("conj.prefix"), TypeName::new("Selected"));
 const DESCENDANT: EventType =
@@ -64,48 +60,6 @@ const SIBLING: EventType = EventType::new(Family::new("conj.prefixed"), TypeName
 const UNDERSCORE: EventType =
     EventType::new(Family::new("conj.prefix_"), TypeName::new("Selected"));
 const PERCENT: EventType = EventType::new(Family::new("conj.prefix%"), TypeName::new("Selected"));
-
-const OCTETS: MediaType = MediaType::new("application/octet-stream");
-
-#[distributed_slice(EVENT_REGISTRY)]
-static SELECTED_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
-    concat!(module_path!(), "::conjunction_paths"),
-    SELECTED,
-    1,
-    OCTETS,
-);
-
-#[distributed_slice(EVENT_REGISTRY)]
-static DESCENDANT_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
-    concat!(module_path!(), "::conjunction_paths"),
-    DESCENDANT,
-    1,
-    OCTETS,
-);
-
-#[distributed_slice(EVENT_REGISTRY)]
-static SIBLING_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
-    concat!(module_path!(), "::conjunction_paths"),
-    SIBLING,
-    1,
-    OCTETS,
-);
-
-#[distributed_slice(EVENT_REGISTRY)]
-static UNDERSCORE_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
-    concat!(module_path!(), "::conjunction_paths"),
-    UNDERSCORE,
-    1,
-    OCTETS,
-);
-
-#[distributed_slice(EVENT_REGISTRY)]
-static PERCENT_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
-    concat!(module_path!(), "::conjunction_paths"),
-    PERCENT,
-    1,
-    OCTETS,
-);
 
 const WITHIN: &str = "conj.prefix";
 

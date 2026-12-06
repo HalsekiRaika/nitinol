@@ -4,7 +4,7 @@
 //! serves is one snapshot of the journal: a commit that lands while a reader is
 //! being served cannot appear part-way through what it is reading.
 //!
-//! A row the store cannot restore is served as a failure in the stream, never
+//! A row the store cannot read is served as a failure in the stream, never
 //! passed over. A reader following the global order records the highest
 //! `global_sequence` it has seen and asks only for what lies beyond it, so a
 //! row skipped here is a row nobody ever reads and nothing ever reports.
@@ -14,31 +14,30 @@ use futures_util::StreamExt;
 use jiff::Timestamp;
 use nitinol_persistence::error::LoadError;
 use nitinol_persistence::store::EventStream;
-use nitinol_persistence::{EventRegistry, LoadQuery, LoadedEvent};
+use nitinol_persistence::{LoadQuery, LoadedEvent, MaterializedPath, MaterializedPathParseError};
 use sqlx::{Execute as _, PgPool, Postgres, QueryBuilder};
 
 use super::failure::Failure;
 use super::numbering;
 use super::timestamp::Instant;
 
-/// A stored row carries a path no collected entry answers for.
+/// A stored row's event type column is not a materialized path.
 ///
-/// Restoring it as some other type would misroute it and skipping it would hide
-/// it from every reader, so the row's load fails and the path it carried is
-/// named — which is how a link that dropped a crate's declarations is told
-/// apart from a corrupt row.
+/// Every path a declaration is written down as parses, so a row carrying one
+/// that does not was not written by an append of this store. Skipping it would
+/// hide it from every reader, so that row's load fails, naming the string it
+/// carried; the rows around it are still served.
 #[derive(Debug, thiserror::Error)]
-#[error("no event type was collected under the path {path:?}")]
-pub struct UnknownEventType {
-    /// The path the stored row carried.
+#[error("the stored event type {path:?} is not a materialized path")]
+pub struct MalformedEventType {
+    /// The string the stored row carried.
     pub path: String,
+    /// Why it is not a path.
+    #[source]
+    pub source: MaterializedPathParseError,
 }
 
-pub(super) fn load<'a>(
-    pool: &'a PgPool,
-    event_types: &'a EventRegistry,
-    query: LoadQuery,
-) -> Result<EventStream<'a>, LoadError> {
+pub(super) fn load(pool: &PgPool, query: LoadQuery) -> Result<EventStream<'_>, LoadError> {
     let mut statement = Conditions::of(query)?.into_statement();
 
     // A query built from the builder borrows it, and the stream handed back
@@ -53,7 +52,7 @@ pub(super) fn load<'a>(
 
     Ok(Box::pin(rows.map(move |row| {
         row.map_err(Failure::from)
-            .and_then(|row| restore(event_types, row))
+            .and_then(restore)
             .map_err(LoadError::from)
     })))
 }
@@ -193,13 +192,14 @@ struct StoredEvent {
     occurred_at: Instant,
 }
 
-fn restore(event_types: &EventRegistry, row: StoredEvent) -> Result<LoadedEvent, Failure> {
-    let Some(event_type) = event_types.resolve(&row.event_type) else {
-        return Err(UnknownEventType {
+fn restore(row: StoredEvent) -> Result<LoadedEvent, Failure> {
+    let event_type = row
+        .event_type
+        .parse::<MaterializedPath>()
+        .map_err(|source| MalformedEventType {
             path: row.event_type,
-        }
-        .into());
-    };
+            source,
+        })?;
 
     Ok(LoadedEvent {
         stream_key: row.persistence_id,

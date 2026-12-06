@@ -47,7 +47,8 @@ use nitinol_persistence::__private::reserved_family;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, ParsedEventType,
+    TypeName,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
@@ -332,10 +333,10 @@ async fn no_dead_letter_row_is_written() {
         .stream
         .iter()
         .filter(|e| {
-            e.event_type == released
+            e.event_type.matches_type(released)
                 // Anything else of the framework's own that is not the position
                 // would be a trace under another name.
-                || (e.event_type.family() == reserved && e.event_type != CONSUMED_MARKER)
+                || (ParsedEventType::from_path(e.event_type.clone()).family == reserved.as_str() && !e.event_type.matches_type(CONSUMED_MARKER))
         })
         .map(|e| format!("{}@{}", e.event_type, e.sequence))
         .collect();

@@ -59,7 +59,6 @@ use super::fixture;
 use super::harness;
 
 use bytes::Bytes;
-use linkme::distributed_slice;
 use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
@@ -67,9 +66,7 @@ use nitinol_eventsource::{
     Snapshotable,
 };
 use nitinol_persistence::provider::{PersistenceProvider, SnapshotSlot, Store};
-use nitinol_persistence::{
-    AggregateId, EventRegistryEntry, EventType, Family, PersistedSnapshot, TypeName, EVENT_REGISTRY,
-};
+use nitinol_persistence::{AggregateId, EventType, Family, PersistedSnapshot, TypeName};
 use nitinol_runtime::ProcessSystem;
 use nitinol_sqlx::PostgresStore;
 use sqlx::PgPool;
@@ -91,19 +88,6 @@ const RECOVERED: u64 = SNAPSHOT_STATE + (EVENTS - SNAPSHOT_AT);
 
 const INCREMENTED: EventType =
     EventType::new(Family::new("sqlx.snapshot"), TypeName::new("Incremented"));
-
-const OCTETS: MediaType = MediaType::new("application/octet-stream");
-
-/// What makes `INCREMENTED` restorable: a store resolves what its binary
-/// linked, so an event type a clause journals has to be declared to the
-/// collection the same way a domain event is.
-#[distributed_slice(EVENT_REGISTRY)]
-static INCREMENTED_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
-    concat!(module_path!(), "::INCREMENTED"),
-    INCREMENTED,
-    1,
-    OCTETS,
-);
 
 #[derive(Clone)]
 struct Incremented;

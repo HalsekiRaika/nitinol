@@ -35,8 +35,7 @@ reserved_event! {
     /// The one identity every lifecycle fact is written down as.
     ///
     /// What a binary linking this crate collects for the saga's lifecycle, so
-    /// that a load of a saga's own stream restores the fact rather than failing
-    /// on it.
+    /// that the registry lists it among the binary's declarations.
     pub(crate) const LIFECYCLE_MARKER {
         family = "nitinol.saga",
         type_name = "lifecycle",

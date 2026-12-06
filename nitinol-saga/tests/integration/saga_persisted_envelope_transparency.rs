@@ -191,7 +191,7 @@ async fn domain_event_is_persisted_as_raw_codec_payload_not_wrapped_by_envelope(
         let events = load_saga_events(&store, &saga_id).await;
         if let Some(ev) = events
             .into_iter()
-            .find(|e| e.event_type == DomainEvt::EVENT_TYPE)
+            .find(|e| e.event_type.matches::<DomainEvt>())
         {
             break ev;
         }
@@ -204,7 +204,7 @@ async fn domain_event_is_persisted_as_raw_codec_payload_not_wrapped_by_envelope(
 
     assert_eq!(
         domain_event.event_type,
-        DomainEvt::EVENT_TYPE,
+        DomainEvt::EVENT_TYPE.to_path(),
         "domain event must be stored under its own EventType; the transparent \
          envelope must not rewrite the wire event_type"
     );
@@ -233,7 +233,8 @@ async fn domain_event_is_persisted_as_raw_codec_payload_not_wrapped_by_envelope(
     // says which one a regression confused the domain event for.
     for framework_record in [SCHEDULE_MARKER, CONSUMED_MARKER, LIFECYCLE_MARKER] {
         assert_ne!(
-            domain_event.event_type, framework_record,
+            domain_event.event_type,
+            framework_record.to_path(),
             "a domain event must never be stored under a framework record's \
              identity: replay classifies by that identity alone, so the saga's \
              own decision would be folded as bookkeeping and never applied"

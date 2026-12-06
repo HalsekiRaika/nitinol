@@ -179,7 +179,7 @@ async fn persisted_skus(store: &Journal, saga_id: &SagaId) -> Vec<String> {
     loaded_stream(store, saga_id)
         .await
         .iter()
-        .filter(|event| event.event_type == ReservationRequested::EVENT_TYPE)
+        .filter(|event| event.event_type.matches::<ReservationRequested>())
         .map(|event| {
             serde_json::from_slice::<ReservationRequested>(&event.payload)
                 .expect("the saga's own event must be encoded with the codec its event type names")

@@ -8,7 +8,7 @@
 //! `reserved_namespace` tests), and stream keys are refused here, by
 //! `reject_reserved_id`, when an identifier is constructed. This file fixes the
 //! second point, and that a framework record admitted by the reserved
-//! constructors is restored by the registry this crate builds.
+//! constructors is found in the registry this crate builds.
 //!
 //! The boundary is the same one [`MaterializedPath::is_within`] uses for event
 //! types: `nitinol` is reserved as a *path root*, so `nitinol.saga` is inside it
@@ -97,15 +97,23 @@ static FRAMEWORK_ENTRY: EventRegistryEntry = reserved_event_registry_entry(
 );
 
 #[test]
-fn an_entry_built_by_the_framework_constructor_resolves_in_a_registry() {
+fn an_entry_built_by_the_framework_constructor_is_found_in_a_registry() {
     let registry = event_registry_from_entries([&FRAMEWORK_ENTRY])
         .expect("a framework entry claiming one canonical path builds a registry");
 
+    let found = registry
+        .lookup(
+            DeclarationKind::Event,
+            &"nitinol.saga.outbox"
+                .parse()
+                .expect("a framework record's path parses as a materialized path"),
+        )
+        .map(EventRegistryEntry::path);
     assert_eq!(
-        registry.resolve("nitinol.saga.outbox"),
+        found,
         Some(FRAMEWORK_MARKER),
-        "a framework record is restored from the path it is stored under, the same way a user \
-         declaration is — the reserved constructor changes who may declare the name, not what \
-         the registry does with it"
+        "a framework record is found under its kind and the path it is written down as, the same \
+         way a user declaration is — the reserved constructor changes who may declare the name, \
+         not what the registry does with it"
     );
 }

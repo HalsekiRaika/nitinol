@@ -259,7 +259,7 @@ struct Seen {
 /// Carry every `Incremented` row and skip the rest, advancing the cursor past
 /// what it skipped.
 fn to_seen(loaded: LoadedEvent) -> Option<Seen> {
-    (loaded.event_type == Incremented::EVENT_TYPE).then_some(Seen {
+    loaded.event_type.matches::<Incremented>().then_some(Seen {
         sequence: loaded.sequence,
     })
 }

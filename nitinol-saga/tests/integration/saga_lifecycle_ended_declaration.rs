@@ -247,7 +247,7 @@ async fn a_terminated_stream_holds_no_outbox_row() {
     let released = released_outbox_identity();
     let offending: Vec<String> = stream
         .iter()
-        .filter(|e| e.event_type == released)
+        .filter(|e| e.event_type.matches_type(released))
         .map(|e| format!("{}@{}", e.event_type, e.sequence))
         .collect();
 

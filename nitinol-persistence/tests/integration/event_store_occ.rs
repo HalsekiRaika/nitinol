@@ -31,7 +31,9 @@ use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::{EventStore, InMemoryEventStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{
+    AggregateId, AppendingEvent, EventType, Family, LoadQuery, MaterializedPath, TypeName,
+};
 
 fn make_event(sequence: u64, event_type: EventType, payload: &'static [u8]) -> AppendingEvent {
     AppendingEvent {
@@ -51,7 +53,7 @@ struct StoredEvent {
     stream_key: String,
     sequence: u64,
     global_sequence: u64,
-    event_type: EventType,
+    event_type: MaterializedPath,
     payload: Bytes,
     occurred_at: Timestamp,
 }
@@ -167,7 +169,7 @@ async fn occ_2_duplicate_genesis_append_preserves_first_write() {
             stream_key: agg.as_str().to_owned(),
             sequence: 1,
             global_sequence: genesis_global_sequence,
-            event_type: created,
+            event_type: created.to_path(),
             payload: Bytes::from_static(b"genesis-original"),
             occurred_at: genesis_occurred_at,
         },

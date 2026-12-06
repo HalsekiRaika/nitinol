@@ -319,7 +319,7 @@ async fn a_handled_input_writes_nothing_under_the_released_position_identity() {
     let released = released_position_identity();
     let offending: Vec<String> = stream
         .iter()
-        .filter(|e| e.event_type == released)
+        .filter(|e| e.event_type.matches_type(released))
         .map(|e| format!("{}@{}", e.event_type, e.sequence))
         .collect();
 

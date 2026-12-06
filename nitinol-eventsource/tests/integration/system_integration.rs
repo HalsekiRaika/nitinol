@@ -31,7 +31,8 @@ use nitinol_eventsource::{
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore, InMemorySnapshotStore};
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, PersistedSnapshot, TypeName,
+    AggregateId, AppendingEvent, EventType, Family, LoadQuery, MaterializedPath, PersistedSnapshot,
+    TypeName,
 };
 use nitinol_runtime::ProcessSystem;
 
@@ -265,10 +266,11 @@ async fn spawn_aggregate_creates_working_aggregate_proxy() {
         .try_collect()
         .await
         .expect("collect must succeed");
-    let event_types: Vec<EventType> = loaded.into_iter().map(|event| event.event_type).collect();
+    let event_types: Vec<MaterializedPath> =
+        loaded.into_iter().map(|event| event.event_type).collect();
     assert_eq!(
         event_types,
-        vec![Incremented::EVENT_TYPE],
+        vec![Incremented::EVENT_TYPE.to_path()],
         "the accepted command's fact must have reached the stream"
     );
 }

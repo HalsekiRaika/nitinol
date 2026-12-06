@@ -5,7 +5,8 @@
 //!             needs no database)
 //!     Given #[derive(Event)] types — a struct, and an enum
 //!     When a registry is built from what this binary linked
-//!     Then each type's canonical path resolves, with nothing registered by hand
+//!     Then each type is found under its canonical path, with nothing
+//!          registered by hand
 //!
 //!   Scenario: one declaration, one path
 //!     Given an enum whose arms carry different payloads
@@ -14,7 +15,7 @@
 //!   Scenario: two families that differ only where a dot is
 //!     Given `shop.registry.sub.Leaf` and `shop.registry_sub.Leaf`
 //!     When a registry is built from what this binary linked
-//!     Then both resolve, each to its own event type
+//!     Then both are found, each as its own event type
 //!
 //!   Scenario: an entry is the whole declaration
 //!     Given derived events, with and without a revision, and a generic one
@@ -26,7 +27,7 @@
 //!     Given #[derive(Snapshot)] types, with and without a revision
 //!     When the entry each placed is read back
 //!     Then it is one entry of kind `Snapshot`, at the declared revision,
-//!          naming its codec's content type, and its path resolves
+//!          naming its codec's content type, and it is found under its path
 //! ```
 //!
 //! The derive is still pure sugar for the hand-written `impl Event` — what it
@@ -54,13 +55,20 @@ use nitinol::contract::{
     Codec, DeclarationKind, EventRegistryEntry, EventType, Format, MediaType, Snapshot,
 };
 use nitinol::eventsource::Event;
-use nitinol::persistence::__private::linked_event_registry;
-use nitinol::persistence::{EventRegistry, EVENT_REGISTRY};
+use nitinol::persistence::{linked_registry, EventRegistry, MaterializedPath, EVENT_REGISTRY};
 
 /// The registry a binary that registered nothing by hand still has.
 fn collected() -> &'static EventRegistry {
-    linked_event_registry()
-        .expect("the event types this binary derives claim distinct canonical paths")
+    linked_registry().expect("the event types this binary derives claim distinct canonical paths")
+}
+
+/// The path the declaration of `kind` the registry finds under `path` is
+/// written down as.
+fn found(registry: &EventRegistry, kind: DeclarationKind, path: &str) -> Option<EventType> {
+    let path: MaterializedPath = path
+        .parse()
+        .expect("a fixture path parses as a materialized path");
+    registry.lookup(kind, &path).map(EventRegistryEntry::path)
 }
 
 // struct with a family
@@ -147,7 +155,7 @@ fn a_derived_struct_event_is_collected_under_its_canonical_path() {
     let registry = collected();
 
     assert_eq!(
-        registry.resolve("shop.registry.Opened"),
+        found(registry, DeclarationKind::Event, "shop.registry.Opened"),
         Some(Opened::EVENT_TYPE),
         "a derived event is served by the registry with nothing registered by hand, and it is \
          served as the very `EVENT_TYPE` the derive wrote"
@@ -159,7 +167,7 @@ fn a_derived_event_with_no_family_is_collected_under_its_type_name_alone() {
     let registry = collected();
 
     assert_eq!(
-        registry.resolve("Unfamilied"),
+        found(registry, DeclarationKind::Event, "Unfamilied"),
         Some(Unfamilied::EVENT_TYPE),
         "an empty family is carried into the entry verbatim: the path collected is the path the \
          column holds, which for an empty family is the type name alone"
@@ -171,7 +179,7 @@ fn a_derived_enum_is_collected_once_under_the_path_its_rows_carry() {
     let registry = collected();
 
     assert_eq!(
-        registry.resolve("shop.registry.Settled"),
+        found(registry, DeclarationKind::Event, "shop.registry.Settled"),
         Some(Settled::EVENT_TYPE),
         "every row of this enum carries `shop.registry.Settled`, and that is the path the entry \
          has to answer for"
@@ -179,7 +187,11 @@ fn a_derived_enum_is_collected_once_under_the_path_its_rows_carry() {
 
     for arm in ["Paid", "Refunded", "Cancelled"] {
         assert_eq!(
-            registry.resolve(&format!("shop.registry.Settled.{arm}")),
+            found(
+                registry,
+                DeclarationKind::Event,
+                &format!("shop.registry.Settled.{arm}")
+            ),
             None,
             "an arm is not a declaration: nothing writes `shop.registry.Settled.{arm}` into the \
              column, so nothing may answer for it either — a second entry there would be a second \
@@ -260,13 +272,13 @@ fn two_families_a_dot_apart_are_collected_as_the_two_declarations_they_are() {
          these paths is restorable as one type only"
     );
     assert_eq!(
-        registry.resolve("shop.registry.sub.Leaf"),
+        found(registry, DeclarationKind::Event, "shop.registry.sub.Leaf"),
         Some(dotted_family::Leaf::EVENT_TYPE),
         "a family's dots are part of the path a row carries, and the declaration written under \
          that path is the one that answers for it"
     );
     assert_eq!(
-        registry.resolve("shop.registry_sub.Leaf"),
+        found(registry, DeclarationKind::Event, "shop.registry_sub.Leaf"),
         Some(underscored_family::Leaf::EVENT_TYPE),
         "an underscore is an ordinary character of a family, and the declaration carrying it is \
          its own — not a spelling of the dotted one"
@@ -278,7 +290,7 @@ fn a_type_the_binary_does_not_derive_is_not_collected() {
     let registry = collected();
 
     assert_eq!(
-        registry.resolve("shop.registry.Withdrawn"),
+        found(registry, DeclarationKind::Event, "shop.registry.Withdrawn"),
         None,
         "the derive collects the types it expanded over, not every name in their family"
     );
@@ -448,18 +460,26 @@ fn a_derived_snapshot_entry_carries_the_revision_and_content_type_it_declared() 
 }
 
 /// Given derived snapshots beside derived events, When the registry is built
-/// from what this binary linked, Then it builds, and each snapshot's path
-/// resolves to the snapshot type it declares.
+/// from what this binary linked, Then it builds, and each snapshot is found
+/// under its kind and the path of the snapshot type it declares.
 #[test]
 fn a_derived_snapshot_path_is_collected_beside_the_event_paths() {
     let registry = collected();
 
     assert_eq!(
-        registry.resolve("shop.registry.snapshot.LedgerSnapshot"),
+        found(
+            registry,
+            DeclarationKind::Snapshot,
+            "shop.registry.snapshot.LedgerSnapshot"
+        ),
         Some(LedgerSnapshot::SNAPSHOT_TYPE)
     );
     assert_eq!(
-        registry.resolve("shop.registry.snapshot.CursorSnapshot"),
+        found(
+            registry,
+            DeclarationKind::Snapshot,
+            "shop.registry.snapshot.CursorSnapshot"
+        ),
         Some(CursorSnapshot::SNAPSHOT_TYPE)
     );
 }

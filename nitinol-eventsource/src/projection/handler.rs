@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use nitinol_contract::Event;
-use nitinol_persistence::EventType;
+use nitinol_persistence::{EventType, MaterializedPath};
 
 use crate::codec;
 use crate::projection::context::ProjectionContext;
@@ -28,6 +30,30 @@ where
         payload: Bytes,
         ctx: &mut ProjectionContext<'_, Tx>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+}
+
+/// A projection's handlers, keyed by the path each one's event type is
+/// written down as: a loaded row is dispatched by looking its path up here.
+pub(crate) type HandlerTable<P, Tx> = HashMap<MaterializedPath, Arc<dyn EventTypeHandler<P, Tx>>>;
+
+/// The table of `handlers`, built once for a projection.
+///
+/// A type subscribed twice keeps the handler it was first subscribed with, as
+/// a search through the handlers in subscription order would find.
+pub(crate) fn handler_table<P, Tx>(
+    handlers: Vec<Arc<dyn EventTypeHandler<P, Tx>>>,
+) -> HandlerTable<P, Tx>
+where
+    P: Send + Sync,
+    Tx: Send,
+{
+    let mut table = HandlerTable::with_capacity(handlers.len());
+    for handler in handlers {
+        table
+            .entry(handler.event_type().to_path())
+            .or_insert(handler);
+    }
+    table
 }
 
 pub(crate) struct ConcreteHandler<P, E> {

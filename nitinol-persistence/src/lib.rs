@@ -103,21 +103,28 @@
 //! the boundary rule, the constant, and the way the framework's own records get
 //! the names they reserved.
 //!
-//! # Restoring an event type
+//! # What the registry is for
 //!
-//! A stored row carries a canonical path, and every component of an
-//! [`EventType`] is a `&'static str`, so the path cannot become one again
-//! without leaking the string it was read into. [`EventRegistry`] is the way
-//! back, and what it answers for is collected by the linker rather than
-//! registered by hand: a declaration places the [`EventRegistryEntry`] the
-//! contract defines in [`EVENT_REGISTRY`], which this crate owns, and the
-//! framework builds one registry per process out of what the binary linked.
-//! There is nothing to construct and nothing to hand a store. See
+//! A store parses the event type column into a [`MaterializedPath`] once, at
+//! its boundary, and a [`LoadedEvent`] carries that path as it is. A row of a
+//! type this binary does not declare is loaded like any other: knowing a type
+//! is the business of a typed read, which keeps the rows whose path
+//! [`matches`](MaterializedPath::matches) the type it reads, and of a
+//! projector's table of handlers — not of the store.
+//!
+//! [`EventRegistry`] is the declarations this binary linked, enumerated in
+//! place of reflection and looked up by [`DeclarationKind`] and path. What it
+//! lists is collected by the linker rather than registered by hand: a
+//! declaration places the [`EventRegistryEntry`] the contract defines in
+//! [`EVENT_REGISTRY`], which this crate owns, and [`linked_registry`] builds
+//! one registry per process out of what the binary linked. Building it is also
+//! where two declarations of one kind claiming one path are refused. See
 //! [`EVENT_REGISTRY`] for what link-time collection does not reach.
 //!
-//! # One declaration per canonical path
+//! # One declaration of each kind per canonical path
 //!
-//! Two declarations claiming one path are refused twice over: each carries an
+//! An event and a snapshot value may share a path; two declarations of one
+//! kind claiming one path are refused twice over: each carries an
 //! exported symbol named after its path, so the second is a definition rustc
 //! refuses within a crate and the linker refuses across crates — and the
 //! registry the process builds refuses the entries as well. The second layer
@@ -151,16 +158,15 @@ mod snapshot;
 ///
 /// No stability is promised for anything below.
 ///
-/// Building the registry is here for the same reason: what a store serves its
-/// loads out of is the framework's own business, and the constructors below are
-/// how the framework and the suites that judge its validation reach it.
+/// Building a registry out of entries handed over by hand is here too: it is
+/// how the suites that judge the registry's validation reach it on its own.
 #[doc(hidden)]
 pub mod __private {
     pub use linkme;
 
     pub use nitinol_contract::__private::{reserved_event_registry_entry, reserved_family};
 
-    pub use crate::event_registry::{event_registry_from_entries, linked_event_registry};
+    pub use crate::event_registry::event_registry_from_entries;
     pub use crate::event_symbol::{
         is_verbatim_event_symbol, is_verbatim_event_symbol_byte, EVENT_UNIQUENESS_SYMBOL_PREFIX,
         SNAPSHOT_UNIQUENESS_SYMBOL_PREFIX,
@@ -168,7 +174,7 @@ pub mod __private {
 }
 
 pub use event::{AppendingEvent, LoadedEvent};
-pub use event_registry::{EventRegistry, EventRegistryError, EVENT_REGISTRY};
+pub use event_registry::{linked_registry, EventRegistry, EventRegistryError, EVENT_REGISTRY};
 pub use id::AggregateId;
 // The event identity is defined by `nitinol-contract`, as what a domain
 // promises the machinery, and named here too because it is part of the shape

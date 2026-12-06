@@ -318,7 +318,12 @@ async fn wait_for_rows(
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         let events = load_saga_events(store, saga_id).await;
-        if events.iter().filter(|e| e.event_type == event_type).count() >= expected {
+        if events
+            .iter()
+            .filter(|e| e.event_type.matches_type(event_type))
+            .count()
+            >= expected
+        {
             return events;
         }
         if Instant::now() >= deadline {

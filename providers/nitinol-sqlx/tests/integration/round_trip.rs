@@ -1,5 +1,5 @@
 //! What a column has to give back unchanged: the instant an event occurred at,
-//! and the type it carries.
+//! and the path of the type it carries.
 //!
 //! ```gherkin
 //!   Scenario: occurred_at survives the column
@@ -8,24 +8,33 @@
 //!     Then each one carries the instant it was appended with, held at the
 //!          resolution the column has — never the moment the row was written
 //!
-//!   Scenario: a round-trip with nothing registered by hand
-//!     Given events of every shape an event type has, declared to the
-//!          collection and nowhere else
+//!   Scenario: a round-trip with nothing registered
+//!     Given events of every shape an event type has, declared nowhere
 //!     When a store opened with `PostgresEventStore::new(pool)` appends and
 //!          loads them
-//!     Then each one is restored as the event type it was stored from
+//!     Then each one carries the path of the event type it was stored from
 //!
-//!   Scenario: an event type nothing collected
-//!     Then the row fails its load rather than being passed over
+//!   Scenario: a row of a type no declaration claims
+//!     Given a row written into the journal by hand, carrying a path nothing
+//!          in this binary declares
+//!     When the stream is loaded
+//!     Then the row is served with the path it carried
+//!     And a typed read of another type leaves it out
+//!
+//!   Scenario: a row whose type column is not a path
+//!     Given rows carrying `a..b` and the empty string, between rows that are
+//!          well formed
+//!     When the stream is loaded
+//!     Then each malformed row fails its own load with `MalformedEventType`,
+//!          naming the string it carried, and the rows around it are served
 //! ```
 //!
-//! Collection is what makes the second scenario possible at all: every part of
-//! an `EventType` is a `&'static str`, so a value read out of a column cannot
-//! become one without leaking the string it was read into. What the store
-//! serves is what its binary linked, and the store takes no registry from its
-//! caller — which is what the third scenario turns on, since an event type this
-//! file declares no entry for is appended all the same (an append writes the
-//! path it is handed and asks the collection nothing).
+//! The store parses the column into a path where the row crosses into the
+//! process and asks no registry what the path names: knowing a type is the
+//! work of a typed read, not of the store. Rows written by hand reach the
+//! journal past every append, which is how a row of a type this binary does not
+//! declare — or a column no append could have written — is put in front of a
+//! load.
 //!
 //! Running any of this needs a database. Where none can be reached the clause
 //! judges nothing, which is not evidence that it holds.
@@ -33,44 +42,101 @@
 use super::fixture;
 use super::harness;
 
+use bytes::Bytes;
 use fixture::{at, committed, observe, typed, OCCURRED_AT_MICROSECOND};
 use futures_util::StreamExt;
 use jiff::Timestamp;
-use linkme::distributed_slice;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
+use nitinol_eventsource::Event;
 use nitinol_persistence::error::LoadError;
+use nitinol_persistence::store::{Journal, TypedLoad};
 use nitinol_persistence::{
-    EventRegistryEntry, EventType, Family, LoadQuery, MediaType, TypeName, EVENT_REGISTRY,
+    EventType, Family, LoadQuery, LoadedEvent, MaterializedPath, MaterializedPathParseError,
+    TypeName,
 };
-use nitinol_sqlx::UnknownEventType;
+use nitinol_sqlx::{MalformedEventType, PostgresEventStore};
+use sqlx::PgPool;
 
 const BARE: EventType = EventType::new(Family::new(""), TypeName::new("Bare"));
 const NESTED: EventType =
     EventType::new(Family::new("sqlx.round-trip.deep"), TypeName::new("Nested"));
 const CHOICE: EventType = EventType::new(Family::new("sqlx.round-trip"), TypeName::new("Choice"));
 
-const OCTETS: MediaType = MediaType::new("application/octet-stream");
+/// The type a typed read in this file reads.
+const KNOWN: EventType = EventType::new(Family::new("sqlx.round-trip"), TypeName::new("Known"));
 
-/// The three shapes a canonical path has — no family, a deep family, a shallow
-/// one — each declared the way a `#[derive(Event)]` type declares itself: one
-/// entry per declaring type, carrying the one path it is written down as.
-#[distributed_slice(EVENT_REGISTRY)]
-static BARE_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::event(concat!(module_path!(), "::Bare"), BARE, 1, OCTETS);
+/// A path no declaration in this binary claims, within `KNOWN`'s path so that
+/// the prefix a read of `KNOWN` hands the store reaches it: what leaves it out
+/// of the read is the read matching each row against `KNOWN`, not the store.
+const UNDECLARED_PATH: &str = "sqlx.round-trip.Known.Undeclared";
 
-#[distributed_slice(EVENT_REGISTRY)]
-static NESTED_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::event(concat!(module_path!(), "::Nested"), NESTED, 1, OCTETS);
+#[derive(Debug, Clone, PartialEq)]
+struct Known(String);
 
-#[distributed_slice(EVENT_REGISTRY)]
-static CHOICE_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::event(concat!(module_path!(), "::Choice"), CHOICE, 1, OCTETS);
+impl Event for Known {
+    const EVENT_TYPE: EventType = KNOWN;
 
-/// An event type with no entry anywhere in this binary.
+    type Codec = Utf8;
+}
+
+/// A payload is its text.
+struct Utf8;
+
+impl Format for Utf8 {
+    const CONTENT_TYPE: MediaType = MediaType::new("text/plain");
+}
+
+impl Codec<Known> for Utf8 {
+    type Error = std::str::Utf8Error;
+
+    fn encode(value: &Known) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from(value.0.clone()))
+    }
+
+    fn decode(payload: &[u8]) -> Result<Known, Self::Error> {
+        Ok(Known(std::str::from_utf8(payload)?.to_owned()))
+    }
+}
+
+/// Writes one row into the journal past the store, with the type column
+/// holding exactly `event_type`.
 ///
-/// Appending it is legal — an append writes the canonical path it is handed —
-/// and loading it is what nothing can answer for.
-const UNCOLLECTED: EventType =
-    EventType::new(Family::new("sqlx.round-trip"), TypeName::new("Uncollected"));
+/// The schema is fresh, so a clause numbers the global positions itself from
+/// one; nothing appends through the store afterwards.
+async fn written_by_hand(
+    pool: &PgPool,
+    stream: &str,
+    sequence: i64,
+    event_type: &str,
+    payload: &[u8],
+) {
+    sqlx::query(
+        r#"
+        INSERT INTO nitinol_journal
+            (persistence_id, sequence_number, global_sequence, event_type, payload, occurred_at)
+        VALUES ($1, $2, $2, $3, $4, '2023-11-14 22:13:20+00'::timestamptz)
+        "#,
+    )
+    .bind(stream)
+    .bind(sequence)
+    .bind(event_type)
+    .bind(payload)
+    .execute(pool)
+    .await
+    .expect("the schema this clause was handed must take a row written by hand");
+}
+
+fn journal_over(pool: PgPool) -> Journal {
+    Journal::from(
+        PostgresEventStore::new(pool)
+            .expect("the event types this test binary linked claim distinct canonical paths"),
+    )
+}
+
+fn path(text: &str) -> MaterializedPath {
+    text.parse()
+        .expect("a fixture path parses as a materialized path")
+}
 
 #[tokio::test]
 async fn occurred_at_round_trips_at_the_microsecond_resolution_the_column_holds() {
@@ -112,7 +178,7 @@ async fn occurred_at_round_trips_at_the_microsecond_resolution_the_column_holds(
 }
 
 #[tokio::test]
-async fn every_shape_of_event_type_round_trips_with_nothing_registered_by_hand() {
+async fn every_shape_of_event_type_round_trips_with_nothing_registered() {
     const STREAM: &str = "sqlx.round-trip.event-type";
 
     let Some(backend) = harness::postgres_backend().await else {
@@ -132,64 +198,191 @@ async fn every_shape_of_event_type_round_trips_with_nothing_registered_by_hand()
 
     let served = observe(&store, LoadQuery::by_stream(STREAM)).await;
 
-    let round_tripped: Vec<EventType> = served.iter().map(|event| event.event_type).collect();
+    let round_tripped: Vec<MaterializedPath> =
+        served.into_iter().map(|event| event.event_type).collect();
     assert_eq!(
         round_tripped,
-        vec![BARE, NESTED, CHOICE],
-        "a store opened over a pool alone restores every event type its binary declared — an \
-         empty family and a deep one included — and the declaration was a linked entry, not a \
-         registry handed to the store"
+        vec![BARE.to_path(), NESTED.to_path(), CHOICE.to_path()],
+        "a store opened over a pool alone serves every row with the path its type is written \
+         down as — an empty family and a deep one included — and none of these types is \
+         declared anywhere in this binary"
     );
 }
 
 #[tokio::test]
-async fn a_row_carrying_an_uncollected_event_type_fails_its_load_instead_of_vanishing() {
-    const STREAM: &str = "sqlx.round-trip.uncollected";
+async fn a_row_of_a_type_no_declaration_claims_is_loaded_with_its_path() {
+    const STREAM: &str = "sqlx.round-trip.undeclared";
 
     let Some(backend) = harness::postgres_backend().await else {
         return;
     };
-    let store = backend.bring_up_store().await;
-    committed(&store, STREAM, vec![typed(1, UNCOLLECTED, b"e1")]).await;
+    let schema = backend.migrated_schema().await;
+    let pool = schema.pool();
+    written_by_hand(&pool, STREAM, 1, "sqlx.round-trip.Known", b"first").await;
+    written_by_hand(&pool, STREAM, 2, UNDECLARED_PATH, b"nobody declared me").await;
+    written_by_hand(&pool, STREAM, 3, "sqlx.round-trip.Known", b"second").await;
+    let store = journal_over(pool);
+
+    let served: Vec<(u64, MaterializedPath, Bytes)> = observe(&store, LoadQuery::by_stream(STREAM))
+        .await
+        .into_iter()
+        .map(|event| (event.sequence, event.event_type, event.payload))
+        .collect();
+
+    assert_eq!(
+        served,
+        vec![
+            (1, KNOWN.to_path(), Bytes::from_static(b"first")),
+            (
+                2,
+                path(UNDECLARED_PATH),
+                Bytes::from_static(b"nobody declared me")
+            ),
+            (3, KNOWN.to_path(), Bytes::from_static(b"second")),
+        ],
+        "a row whose path nothing in this binary declares is served as it is, carrying the path \
+         it was stored with, rather than failing its load"
+    );
+}
+
+#[tokio::test]
+async fn a_typed_read_of_another_type_leaves_a_row_no_declaration_claims_out() {
+    const STREAM: &str = "sqlx.round-trip.undeclared.typed";
+
+    assert!(
+        path(UNDECLARED_PATH).is_within(&KNOWN.to_path()),
+        "the fixture needs the undeclared row within the prefix a read of `Known` hands the \
+         store, or it is the store rather than the read that leaves it out"
+    );
+    let Some(backend) = harness::postgres_backend().await else {
+        return;
+    };
+    let schema = backend.migrated_schema().await;
+    let pool = schema.pool();
+    written_by_hand(&pool, STREAM, 1, "sqlx.round-trip.Known", b"first").await;
+    written_by_hand(&pool, STREAM, 2, UNDECLARED_PATH, b"nobody declared me").await;
+    written_by_hand(&pool, STREAM, 3, "sqlx.round-trip.Known", b"second").await;
+    let store = journal_over(pool);
+
+    let read: Vec<(u64, Known)> = store
+        .read(LoadQuery::of::<Known>())
+        .await
+        .unwrap_or_else(|failure| panic!("the store failed a typed read outright: {failure}"))
+        .map(|item| {
+            let typed = item.unwrap_or_else(|failure| {
+                panic!("a typed read of `Known` failed on a row: {failure}")
+            });
+            (typed.sequence, typed.event)
+        })
+        .collect()
+        .await;
+
+    assert_eq!(
+        read,
+        vec![
+            (1, Known("first".to_owned())),
+            (3, Known("second".to_owned())),
+        ],
+        "a read of `Known` keeps the rows whose path matches `Known` and skips the undeclared \
+         row, rather than decoding it as `Known` or failing on it"
+    );
+}
+
+#[tokio::test]
+async fn a_row_whose_type_column_is_not_a_path_fails_its_own_load() {
+    const STREAM: &str = "sqlx.round-trip.malformed";
+
+    let Some(backend) = harness::postgres_backend().await else {
+        return;
+    };
+    let schema = backend.migrated_schema().await;
+    let pool = schema.pool();
+    written_by_hand(&pool, STREAM, 1, "sqlx.round-trip.Known", b"before").await;
+    written_by_hand(&pool, STREAM, 2, "a..b", b"empty segment").await;
+    written_by_hand(&pool, STREAM, 3, "sqlx.round-trip.Known", b"between").await;
+    written_by_hand(&pool, STREAM, 4, "", b"empty").await;
+    written_by_hand(&pool, STREAM, 5, "sqlx.round-trip.Known", b"after").await;
+    let store = journal_over(pool);
 
     let mut rows = store
         .load(LoadQuery::by_stream(STREAM))
         .await
         .expect("a load a store can answer at all opens its stream");
 
-    let first = rows.next().await.expect(
-        "the row is served rather than passed over: a reader that never sees it never learns it \
-         is there",
+    served_as(rows.next().await, 1, b"before");
+
+    let empty_segment = malformed(rows.next().await, "a..b");
+    assert!(
+        matches!(
+            empty_segment.source,
+            MaterializedPathParseError::EmptySegment { index: 1, .. }
+        ),
+        "`a..b` is refused for its empty second segment, and the failure carried {:?}",
+        empty_segment.source
     );
-    match first {
-        Err(LoadError::Backend(failure)) => {
-            let Some(unknown) = failure.downcast_ref::<UnknownEventType>() else {
+
+    served_as(rows.next().await, 3, b"between");
+
+    let empty = malformed(rows.next().await, "");
+    assert!(
+        matches!(empty.source, MaterializedPathParseError::Empty),
+        "the empty string is refused as a path with no segment, and the failure carried {:?}",
+        empty.source
+    );
+
+    served_as(rows.next().await, 5, b"after");
+    assert!(
+        rows.next().await.is_none(),
+        "the stream held five rows, and the store served more than five"
+    );
+}
+
+/// Requires the next item to be the well-formed `Known` row at `sequence`.
+fn served_as(item: Option<Result<LoadedEvent, LoadError>>, sequence: u64, payload: &[u8]) {
+    match item {
+        Some(Ok(event)) => {
+            assert_eq!(
+                (event.sequence, event.event_type, event.payload.as_ref()),
+                (sequence, KNOWN.to_path(), payload),
+                "a malformed row fails its own load and leaves the rows around it served"
+            );
+        }
+        Some(Err(failure)) => panic!(
+            "the well-formed row at sequence {sequence} is served, and the store reported \
+             {failure}"
+        ),
+        None => panic!("the stream ended before the well-formed row at sequence {sequence}"),
+    }
+}
+
+/// Requires the next item to be the load failure of a row carrying `stored`,
+/// and hands back what the failure named.
+fn malformed(item: Option<Result<LoadedEvent, LoadError>>, stored: &str) -> MalformedEventType {
+    match item {
+        Some(Err(LoadError::Backend(failure))) => {
+            let Ok(malformed) = failure.downcast::<MalformedEventType>() else {
                 panic!(
-                    "a row whose event type nothing collected fails with the path it carried, and \
-                     the store reported {failure}"
+                    "a row whose type column {stored:?} is not a path fails with \
+                     `MalformedEventType`, and the store reported something else"
                 )
             };
             assert_eq!(
-                unknown.path,
-                UNCOLLECTED.to_path().to_string(),
-                "the failure names the canonical path the row carried — which is how a link that \
-                 dropped a crate's declarations is told apart from a corrupt row"
+                malformed.path, stored,
+                "the failure names the string the row carried, exactly as stored"
             );
+            *malformed
         }
-        Err(other) => panic!(
-            "a row whose event type nothing collected is a backend failure, and the store \
-             reported {other}"
+        Some(Err(other)) => panic!(
+            "a row whose type column {stored:?} is not a path is a backend failure, and the \
+             store reported {other}"
         ),
-        Ok(event) => panic!(
-            "a row whose event type nothing collected cannot be restored, and the store served it \
-             as {:?}",
+        Some(Ok(event)) => panic!(
+            "a row whose type column {stored:?} is not a path cannot be served, and the store \
+             served it as {}",
             event.event_type
         ),
+        None => panic!("the stream ended before the row carrying {stored:?}"),
     }
-    assert!(
-        rows.next().await.is_none(),
-        "the stream held one row, and the store served more than one"
-    );
 }
 
 fn microseconds(count: i64) -> Timestamp {

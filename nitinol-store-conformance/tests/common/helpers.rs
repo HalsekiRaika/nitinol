@@ -240,7 +240,7 @@ impl SkewedEventStore {
                 stream_key: key.to_owned(),
                 sequence: event.sequence,
                 global_sequence,
-                event_type: event.event_type,
+                event_type: event.event_type.to_path(),
                 payload: event.payload,
                 occurred_at: event.occurred_at,
             });
@@ -384,7 +384,7 @@ fn matches_query(event: &LoadedEvent, query: &LoadQuery) -> bool {
         }
     }
     if let Some(ref prefix) = query.event_type_prefix {
-        if !event.event_type.to_path().is_within(prefix) {
+        if !event.event_type.is_within(prefix) {
             return false;
         }
     }

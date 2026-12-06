@@ -260,7 +260,7 @@ async fn recorded_skus(store: &Journal, id: &AggregateId) -> Vec<String> {
         .expect("collecting a stream of an in-memory store succeeds");
     loaded
         .iter()
-        .filter(|event| event.event_type == Recorded::EVENT_TYPE)
+        .filter(|event| event.event_type.matches::<Recorded>())
         .map(|event| {
             serde_json::from_slice::<Recorded>(&event.payload)
                 .expect("the aggregate's event is encoded with the codec its type names")

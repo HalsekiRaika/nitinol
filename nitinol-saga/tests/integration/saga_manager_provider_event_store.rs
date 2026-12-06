@@ -179,7 +179,7 @@ async fn instance_persisted_orders(store: &Journal, saga_id: &SagaId) -> Vec<Str
         .expect("collect instance events must succeed");
     loaded
         .iter()
-        .filter(|event| event.event_type == ReservationRequested::EVENT_TYPE)
+        .filter(|event| event.event_type.matches::<ReservationRequested>())
         .map(|event| {
             serde_json::from_slice::<ReservationRequested>(&event.payload)
                 .expect(

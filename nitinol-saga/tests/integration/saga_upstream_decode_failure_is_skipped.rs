@@ -77,7 +77,8 @@ use nitinol_persistence::__private::reserved_family;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, ParsedEventType,
+    TypeName,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription};
@@ -222,7 +223,10 @@ fn unexpected_framework_rows(events: &[LoadedEvent]) -> Vec<String> {
     let reserved = reserved_family("nitinol.saga");
     events
         .iter()
-        .filter(|e| e.event_type.family() == reserved && e.event_type != CONSUMED_MARKER)
+        .filter(|e| {
+            ParsedEventType::from_path(e.event_type.clone()).family == reserved.as_str()
+                && !e.event_type.matches_type(CONSUMED_MARKER)
+        })
         .map(|e| format!("{}@{}", e.event_type, e.sequence))
         .collect()
 }

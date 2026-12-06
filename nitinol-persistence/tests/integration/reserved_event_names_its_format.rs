@@ -15,9 +15,8 @@
 //!
 //! Each invocation sits in a module of its own, as the macro requires.
 
-use nitinol_persistence::__private::linked_event_registry;
 use nitinol_persistence::{
-    DeclarationKind, EventRegistryEntry, EventType, MediaType, EVENT_REGISTRY,
+    linked_registry, DeclarationKind, EventRegistryEntry, EventType, MediaType, EVENT_REGISTRY,
 };
 
 mod unrevised {
@@ -84,12 +83,17 @@ fn a_reserved_record_carries_the_revision_and_content_type_it_states() {
 }
 
 #[test]
-fn a_reserved_record_resolves_from_its_path_like_any_other() {
-    let registry = linked_event_registry()
+fn a_reserved_record_is_found_under_its_kind_and_path_like_any_other() {
+    let registry = linked_registry()
         .expect("a binary whose entries claim distinct canonical paths builds its registry");
 
-    assert_eq!(
-        registry.resolve("nitinol.persistence_test.revised"),
-        Some(revised::REVISED)
-    );
+    let found = registry
+        .lookup(
+            DeclarationKind::Event,
+            &"nitinol.persistence_test.revised"
+                .parse()
+                .expect("a reserved record's path parses as a materialized path"),
+        )
+        .map(EventRegistryEntry::path);
+    assert_eq!(found, Some(revised::REVISED));
 }

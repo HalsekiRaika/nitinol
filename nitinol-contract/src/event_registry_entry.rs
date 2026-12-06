@@ -20,8 +20,8 @@ pub enum DeclarationKind {
 ///
 /// The entry is how a declaration tells the machinery what it is: the machinery
 /// gathers every entry a binary links (the `EVENT_REGISTRY` slice
-/// `nitinol-persistence` owns) and restores a stored row's declaration from the
-/// path the row carries. What it reads is exactly what the entry was built
+/// `nitinol-persistence` owns), enumerates them and looks one up by its kind and
+/// path. What it reads is exactly what the entry was built
 /// with, through the accessors; building one stays with
 /// [`event`](Self::event) and [`snapshot`](Self::snapshot), which refuse the
 /// reserved namespace and revision `0`.

@@ -120,7 +120,7 @@ async fn one_fact_event_records_the_approval_and_fans_out_to_thirty_two_payslips
     );
     assert_eq!(
         fact_stream[0].event_type,
-        PayrollRunApproved::EVENT_TYPE,
+        PayrollRunApproved::EVENT_TYPE.to_path(),
         "the single record on the payroll run's stream must be the fact event"
     );
 
@@ -160,7 +160,7 @@ async fn one_fact_event_records_the_approval_and_fans_out_to_thirty_two_payslips
     );
     assert_eq!(
         saga_stream[0].event_type,
-        FanOutStarted::EVENT_TYPE,
+        FanOutStarted::EVENT_TYPE.to_path(),
         "the saga's decision event must lead its own stream"
     );
     assert_eq!(
@@ -363,7 +363,7 @@ async fn duplicate_genesis_append_conflicts_and_preserves_the_first_write() {
     );
     assert_eq!(
         genesis.event_type,
-        PayslipIssued::EVENT_TYPE,
+        PayslipIssued::EVENT_TYPE.to_path(),
         "a payslip's genesis record must be its issue event"
     );
 
@@ -375,7 +375,7 @@ async fn duplicate_genesis_append_conflicts_and_preserves_the_first_write() {
             key,
             vec![AppendingEvent {
                 sequence: genesis.sequence,
-                event_type: genesis.event_type,
+                event_type: PayslipIssued::EVENT_TYPE,
                 payload: genesis.payload.clone(),
                 occurred_at: genesis.occurred_at,
             }],

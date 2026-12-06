@@ -363,7 +363,10 @@ async fn wait_until_settled(store: &Journal, saga_id: &SagaId) -> Vec<LoadedEven
     let deadline = std::time::Instant::now() + PROBE_TIMEOUT;
     loop {
         let events = load_saga_events(store, saga_id).await;
-        if events.iter().any(|e| e.event_type == CONSUMED_MARKER) {
+        if events
+            .iter()
+            .any(|e| e.event_type.matches_type(CONSUMED_MARKER))
+        {
             return events;
         }
         assert!(

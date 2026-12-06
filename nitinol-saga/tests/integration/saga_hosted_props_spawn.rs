@@ -168,7 +168,7 @@ async fn noted_skus(store: &Journal, saga_id: &SagaId) -> Vec<String> {
         .expect("collecting the saga's own stream succeeds");
     loaded
         .iter()
-        .filter(|event| event.event_type == Noted::EVENT_TYPE)
+        .filter(|event| event.event_type.matches::<Noted>())
         .map(|event| {
             serde_json::from_slice::<Noted>(&event.payload)
                 .expect("the saga's own event is encoded with the codec its type names")

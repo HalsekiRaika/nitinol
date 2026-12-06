@@ -4,7 +4,7 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::Journal;
-use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, LoadQuery, MaterializedPath};
+use nitinol_persistence::{AppendOutcome, AppendingEvent, LoadQuery, MaterializedPath};
 
 use crate::fixture;
 use crate::under_test::StoreUnderTest;
@@ -515,7 +515,7 @@ struct Stored {
     stream_key: String,
     sequence: u64,
     global_sequence: u64,
-    event_type: EventType,
+    event_type: MaterializedPath,
     payload: Bytes,
     occurred_at: Timestamp,
 }

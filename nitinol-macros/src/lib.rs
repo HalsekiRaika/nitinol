@@ -21,9 +21,9 @@
 //! `nitinol::contract::EventRegistryEntry` in
 //! `nitinol::persistence::EVENT_REGISTRY`, carrying the one canonical path a
 //! stored row of this type can carry, the revision, and the content type the
-//! codec's `Format` names. That is what lets a store restore the
-//! type with nothing registered by hand, and a hand-written `impl Event` places
-//! the same entry itself.
+//! codec's `Format` names. That is what lists the declaration in
+//! `nitinol::persistence::linked_registry()` with nothing registered by hand,
+//! and a hand-written `impl Event` places the same entry itself.
 //!
 //! It also exports one symbol named after that path, which is what makes a
 //! second declaration of the same path a build failure rather than a

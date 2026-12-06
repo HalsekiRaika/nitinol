@@ -108,8 +108,9 @@ pub trait TypedLoad: sealed::Sealed {
     ///
     /// `read(q)` is what [`EventStore::load`] serves for
     /// [`q.into_untyped()`](LoadQuery::into_untyped), keeping the rows whose
-    /// `event_type` is `E::EVENT_TYPE` and reading each through `E::Codec`, in
-    /// the order and at the positions `load` serves them.
+    /// `event_type` [`matches`](crate::MaterializedPath::matches) `E` and reading
+    /// each through `E::Codec`, in the order and at the positions `load` serves
+    /// them.
     ///
     /// It follows from `LOAD-1` and is not something a backend implements:
     ///
@@ -166,7 +167,7 @@ impl<E: Event> Stream for TypedRows<'_, E> {
             match ready!(rows.as_mut().poll_next(cx)) {
                 None => return Poll::Ready(None),
                 Some(Err(failure)) => return Poll::Ready(Some(Err(failure))),
-                Some(Ok(row)) if row.event_type != E::EVENT_TYPE => {}
+                Some(Ok(row)) if !row.event_type.matches::<E>() => {}
                 Some(Ok(row)) => return Poll::Ready(Some(decoded(row))),
             }
         }

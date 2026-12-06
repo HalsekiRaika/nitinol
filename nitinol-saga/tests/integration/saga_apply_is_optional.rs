@@ -153,7 +153,7 @@ async fn wait_for_decisions(store: &Journal, saga_id: &SagaId, expected: usize) 
         let decisions: Vec<Translated> = load_saga_events(store, saga_id)
             .await
             .iter()
-            .filter(|event| event.event_type == Translated::EVENT_TYPE)
+            .filter(|event| event.event_type.matches::<Translated>())
             .map(|event| {
                 serde_json::from_slice::<Translated>(&event.payload)
                     .expect("the saga's own event must decode")

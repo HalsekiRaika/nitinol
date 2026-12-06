@@ -34,9 +34,8 @@
 //! This is the layer that refuses them there.
 
 use linkme::distributed_slice;
-use nitinol_persistence::__private::linked_event_registry;
 use nitinol_persistence::{
-    EventRegistryEntry, EventType, Family, MediaType, TypeName, EVENT_REGISTRY,
+    linked_registry, EventRegistryEntry, EventType, Family, MediaType, TypeName, EVENT_REGISTRY,
 };
 
 /// The format these hand-placed entries name; nothing here encodes a payload.
@@ -57,11 +56,11 @@ static SECOND_ENTRY: EventRegistryEntry =
 
 #[test]
 fn a_collision_among_linked_entries_fails_the_build_of_the_registry() {
-    let Err(refusal) = linked_event_registry() else {
+    let Err(refusal) = linked_registry() else {
         panic!(
             "a binary linking two declarations of one canonical path has no registry that could \
-             serve both, and building one was accepted — the rows of whichever lost would be \
-             restored as the other"
+             serve both, and building one was accepted — a lookup of the path would find \
+             whichever the linker placed last"
         )
     };
 
@@ -80,10 +79,10 @@ fn a_collision_among_linked_entries_fails_the_build_of_the_registry() {
 
 #[test]
 fn every_caller_is_told_about_the_collision_not_only_the_first() {
-    let first = linked_event_registry()
+    let first = linked_registry()
         .expect_err("a binary linking two declarations of one canonical path has no registry")
         .to_string();
-    let second = linked_event_registry()
+    let second = linked_registry()
         .expect_err("a binary linking two declarations of one canonical path has no registry")
         .to_string();
 

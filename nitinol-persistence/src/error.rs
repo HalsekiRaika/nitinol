@@ -1,6 +1,6 @@
 //! Errors returned by the event, snapshot and offset stores.
 
-use nitinol_contract::EventType;
+use nitinol_contract::MaterializedPath;
 
 /// The reason an append to an event store failed.
 #[derive(Debug, thiserror::Error)]
@@ -41,8 +41,8 @@ pub enum LoadError {
          in stream {stream_key:?} could not be decoded: {source}"
     )]
     Decode {
-        /// The event type the row was stored as.
-        event_type: EventType,
+        /// The path the row carries.
+        event_type: MaterializedPath,
         /// The stream the row belongs to.
         stream_key: String,
         /// The row's position across the store.

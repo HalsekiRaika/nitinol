@@ -25,11 +25,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use futures_core::future::BoxFuture;
-use linkme::distributed_slice;
 use nitinol_persistence::store::Journal;
-use nitinol_persistence::{
-    EventRegistryEntry, EventType, Family, MediaType, TypeName, EVENT_REGISTRY,
-};
 use nitinol_sqlx::{PostgresEventStore, PostgresOffsetStore};
 use nitinol_store_conformance::offset::OffsetStoreUnderTest;
 use nitinol_store_conformance::{Executor, StoreUnderTest};
@@ -39,27 +35,6 @@ use testcontainers::core::WaitFor;
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, Healthcheck, ImageExt};
 use testcontainers_modules::postgres::Postgres;
-
-/// The one event type the conformance suite appends.
-///
-/// The suite keeps its own constant to itself and its reader panics on a load
-/// it cannot decode, so a store brought up in a binary that did not collect
-/// this type fails every clause that reads anything back.
-pub const CONFORMANCE_FACT: EventType =
-    EventType::new(Family::new("occ.conformance"), TypeName::new("Fact"));
-
-const OCTETS: MediaType = MediaType::new("application/octet-stream");
-
-/// What a hand-written event type has to place to be collected: the entry
-/// `#[derive(Event)]` writes for a domain type, written out here because this
-/// crate cannot reach the derive — it is what the umbrella crate depends on.
-#[distributed_slice(EVENT_REGISTRY)]
-static CONFORMANCE_FACT_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
-    concat!(module_path!(), "::CONFORMANCE_FACT"),
-    CONFORMANCE_FACT,
-    1,
-    OCTETS,
-);
 
 /// The image a run starts for itself, pinned by digest.
 ///
@@ -116,10 +91,6 @@ static SHARED_CONTAINER: OnceLock<tokio::sync::Mutex<Weak<ContainerAsync<Postgre
 static SCHEMAS: AtomicU64 = AtomicU64::new(0);
 
 /// The Postgres this run has, or `None` when the environment offers none.
-///
-/// What a store brought up here resolves as it loads is what this test binary
-/// linked, so a caller declares its event types by placing entries in the
-/// collection slice rather than by handing them over here.
 pub async fn postgres_backend() -> Option<PostgresBackend> {
     let (container, url) = match std::env::var("DATABASE_URL") {
         Ok(url) => (None, url),

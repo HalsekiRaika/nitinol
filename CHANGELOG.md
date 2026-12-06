@@ -38,6 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1, which `#[derive(Event)]` writes as `const REVISION: u32 = N` and carries
   into the entry it places. `revision = 0` and a non-integer are refused at the
   attribute.
+- (`nitinol-persistence`, `nitinol-sqlx`): a row of an event type the binary
+  does not declare is loaded as it is, with the path it carries, instead of
+  failing its load. A typed read and a projector still leave it out.
+- (`nitinol-persistence`): `linked_registry()`, the declarations this binary
+  linked, and `EventRegistry::lookup(kind, &path)`, `declarations()`, `len()`
+  and `is_empty()`. Reachable as `nitinol::persistence::linked_registry`.
+- (`nitinol-sqlx`): `MalformedEventType { path, source }`, the backend cause
+  of a row whose event type column is not a materialized path. Only that row's
+  load fails; the rows around it are still served.
 
 ### Changed
 
@@ -58,6 +67,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING** (`nitinol-persistence`): `reserved_event!` requires
   `content_type = "..."` after `declared_by`, and takes an optional
   `revision = N` after it.
+- **BREAKING** (`nitinol-persistence`): `LoadedEvent.event_type` and
+  `LoadError::Decode.event_type` are `MaterializedPath` instead of
+  `EventType`. Compare a loaded row with a declared type through
+  `MaterializedPath::matches::<E>()` or `matches_type(EVENT_TYPE)`.
+  `AppendingEvent.event_type` stays an `EventType`.
+- **BREAKING** (`nitinol-persistence`): `EventRegistry::resolve` is removed.
+  The registry is keyed by declaration kind and path: an event and a snapshot
+  may share a path, and only two declarations of one kind claiming one path
+  are refused. `__private::linked_event_registry` is replaced by the public
+  `linked_registry`.
+- **BREAKING** (`nitinol-sqlx`): `UnknownEventType` is removed. A store parses
+  the event type column into a path at its boundary and no longer restores
+  rows through the registry; `PostgresEventStore::new` still consults it to
+  refuse colliding declarations.
 
 ## [0.10.0] - 2026-12-03
 

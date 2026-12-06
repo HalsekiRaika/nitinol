@@ -82,7 +82,6 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use criterion::{BenchmarkId, Criterion, SamplingMode, Throughput};
 use jiff::Timestamp;
-use linkme::distributed_slice;
 use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
@@ -94,8 +93,7 @@ use nitinol_persistence::provider::{
 };
 use nitinol_persistence::store::{OffsetScope, OffsetStore};
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventRegistryEntry, EventType, Family, PersistedSnapshot,
-    TypeName, EVENT_REGISTRY,
+    AggregateId, AppendingEvent, EventType, Family, PersistedSnapshot, TypeName,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_sqlx::PostgresStore;
@@ -144,19 +142,6 @@ static PROJECTIONS: AtomicU64 = AtomicU64::new(0);
 const INCREMENTED: EventType = EventType::new(
     Family::new("bench.sqlx.system"),
     TypeName::new("Incremented"),
-);
-
-const OCTETS: MediaType = MediaType::new("application/octet-stream");
-
-/// What makes `INCREMENTED` restorable: a store serves the event types its
-/// binary linked, so one a benchmark appends is declared to the collection the
-/// same way a domain event is.
-#[distributed_slice(EVENT_REGISTRY)]
-static INCREMENTED_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
-    concat!(module_path!(), "::INCREMENTED"),
-    INCREMENTED,
-    1,
-    OCTETS,
 );
 
 #[derive(Clone)]

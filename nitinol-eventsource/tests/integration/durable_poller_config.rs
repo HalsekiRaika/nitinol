@@ -57,7 +57,7 @@ impl Event for Evt {
 }
 
 fn to_envelope(loaded: LoadedEvent) -> Option<EventEnvelope<Evt>> {
-    if loaded.event_type != Evt::EVENT_TYPE {
+    if !loaded.event_type.matches::<Evt>() {
         return None;
     }
     Some(EventEnvelope {

@@ -366,7 +366,7 @@ async fn both_declared_sources_reach_the_same_instance_as_their_own_variant() {
     let events = load_saga_events(&journal, &saga_id).await;
     let decisions: Vec<String> = events
         .iter()
-        .filter(|event| event.event_type == Noted::EVENT_TYPE)
+        .filter(|event| event.event_type.matches::<Noted>())
         .map(|event| {
             serde_json::from_slice::<Noted>(&event.payload)
                 .expect("the saga's own event must decode")

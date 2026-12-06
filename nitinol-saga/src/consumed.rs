@@ -71,8 +71,8 @@ use self::proto::{Consumed, ConsumedMarker};
 reserved_event! {
     /// The one identity every consumed fact is written down as.
     ///
-    /// What a binary linking this crate collects for the position, so that a
-    /// load of a saga's own stream restores it rather than failing on it.
+    /// What a binary linking this crate collects for the position, so that the
+    /// registry lists it among the binary's declarations.
     pub(crate) const CONSUMED_MARKER {
         family = "nitinol.saga",
         type_name = "consumed",

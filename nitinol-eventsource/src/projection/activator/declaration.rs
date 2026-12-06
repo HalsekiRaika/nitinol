@@ -7,22 +7,23 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nitinol_persistence::store::{DeliveryMode, Journal, OffsetScope, OffsetStore};
-use nitinol_persistence::EventType;
+use nitinol_persistence::MaterializedPath;
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{AnyProxy, ProcessProxy};
 use nitinol_runtime::{IdleTimeout, ProcessSystem, Props};
 
 use super::ProjectionActivator;
 use crate::durable_stream::ReadNow;
-use crate::projection::handler::EventTypeHandler;
+use crate::projection::handler::HandlerTable;
 use crate::projection::process::{CatchupOrigin, ProjectorProcess};
 use crate::projection::tx_provider::ErasedTxProvider;
 use crate::projection::ProjectionId;
 
 /// What an append has to touch for a projection to be woken by it.
 pub(crate) enum Interest {
-    /// A projection following every stream: the event types its handlers take.
-    EventTypes(Vec<EventType>),
+    /// A projection following every stream: the paths of the event types its
+    /// handlers take.
+    EventTypes(Vec<MaterializedPath>),
     /// A projection following one stream: that stream, whatever is appended to
     /// it.
     Stream(Arc<str>),
@@ -72,7 +73,10 @@ pub(crate) struct ProjectorDeclaration<P, Cs, Tx> {
     pub(crate) delivery_mode: DeliveryMode,
     pub(crate) catchup_origin: CatchupOrigin,
     pub(crate) producer: Arc<dyn Fn() -> P + Send + Sync>,
-    pub(crate) handlers: Vec<Arc<dyn EventTypeHandler<P, Tx>>>,
+    /// Built once, when the projection is registered, and shared by every
+    /// activation: what wakes the projection and what its projector dispatches
+    /// to are the same table.
+    pub(crate) handlers: Arc<HandlerTable<P, Tx>>,
     pub(crate) tx_provider: Option<Arc<dyn ErasedTxProvider<Tx> + Send + Sync>>,
     pub(crate) poll_interval: Duration,
     pub(crate) batch_limit: NonZeroUsize,
@@ -92,12 +96,7 @@ where
 
     fn interest(&self) -> Interest {
         match &self.catchup_origin {
-            CatchupOrigin::Global => Interest::EventTypes(
-                self.handlers
-                    .iter()
-                    .map(|handler| handler.event_type())
-                    .collect(),
-            ),
+            CatchupOrigin::Global => Interest::EventTypes(self.handlers.keys().cloned().collect()),
             CatchupOrigin::Aggregate(stream) => Interest::Stream(Arc::from(stream.as_str())),
         }
     }
@@ -118,7 +117,7 @@ where
         let delivery_mode = self.delivery_mode;
         let catchup_origin = self.catchup_origin.clone();
         let producer = Arc::clone(&self.producer);
-        let handlers = self.handlers.clone();
+        let handlers = Arc::clone(&self.handlers);
         let tx_provider = self.tx_provider.clone();
         let (poll_interval, batch_limit) = (self.poll_interval, self.batch_limit);
         let props = Props::new(move || ProjectorProcess {
@@ -129,7 +128,7 @@ where
             delivery_mode,
             catchup_origin: catchup_origin.clone(),
             producer: Arc::clone(&producer),
-            handlers: handlers.clone(),
+            handlers: Arc::clone(&handlers),
             tx_provider: tx_provider.clone(),
             poll_interval,
             batch_limit,

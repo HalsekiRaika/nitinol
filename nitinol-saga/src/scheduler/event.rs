@@ -31,9 +31,8 @@ use self::proto::{Cancelled, Fired, ScheduleMarker, Scheduled};
 reserved_event! {
     /// The one identity every schedule marker is written down as.
     ///
-    /// What a binary linking this crate collects for the scheduler, so that a
-    /// load of a saga's own stream restores its timer markers rather than
-    /// failing on them.
+    /// What a binary linking this crate collects for the scheduler, so that
+    /// the registry lists it among the binary's declarations.
     pub(crate) const SCHEDULE_MARKER {
         family = "nitinol.saga",
         type_name = "schedule",

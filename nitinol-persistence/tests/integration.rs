@@ -49,3 +49,5 @@ mod snapshot_slot_store_answers_with_its_album;
 mod snapshot_store;
 #[path = "integration/typed_load.rs"]
 mod typed_load;
+#[path = "integration/undeclared_event_type_loads_as_it_is.rs"]
+mod undeclared_event_type_loads_as_it_is;

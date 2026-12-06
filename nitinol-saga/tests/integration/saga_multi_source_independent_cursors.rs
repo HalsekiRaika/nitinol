@@ -273,7 +273,7 @@ async fn wait_for_positions(store: &Journal, saga_id: &SagaId, expected: usize) 
             .expect("collect saga events must succeed");
         let positions = rows
             .iter()
-            .filter(|row| row.event_type == CONSUMED_MARKER)
+            .filter(|row| row.event_type.matches_type(CONSUMED_MARKER))
             .count();
         if positions >= expected {
             return;

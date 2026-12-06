@@ -74,23 +74,29 @@ What it applied is recorded in `nitinol_migrations` rather than sqlx's default
 `_sqlx_migrations`, so your application's own `sqlx::migrate!()` can run against
 the same database.
 
-**Every event type is collected at link time, not registered by hand.** Each
-component of an `EventType` is a `&'static str`, so a path read out of a column
-cannot become one again without leaking the string it was read into.
+**A loaded row carries the path its type was stored under.** The event type
+column is parsed into a `MaterializedPath` once, at the store's boundary. A row
+of a type your binary does not declare is loaded as it is: knowing a type is
+the job of a typed read, which keeps the rows matching the type it reads, and of
+a projector's table of handlers — not of the store. A column that is not a path
+at all fails that row's load as `MalformedEventType`, and the rows around it are
+still served.
+
+**Declarations are collected at link time, not registered by hand.**
 `#[derive(Event)]` places what your type is written down as in
 `nitinol::persistence::EVENT_REGISTRY`, and the framework places its own
 records — a saga's schedule, consumed-position and lifecycle facts — the same
-way. The registry a load is served out of is built once for the process, out of
-what the binary linked; there is none to construct and none to hand over.
-`PostgresEventStore::new` refuses to open at all when two declarations claim one
+way. `nitinol::persistence::linked_registry()` enumerates what the binary
+linked and looks a declaration up by its kind and path. `PostgresEventStore::new`
+consults it only to refuse to open when two declarations of one kind claim one
 canonical path — though a collision that reaches it is one the build already
 had a chance to refuse, since a declaration carries a symbol named after its
-canonical path and a second claim on that path is a duplicate definition. A row
-whose type nothing collected fails its load rather than being passed over, and a
-projector that never sees a row never learns it is there.
+canonical path and a second claim on that path is a duplicate definition. No
+row is restored through it.
 
 A crate the binary references nothing of may be dropped from the link, and its
-declarations go with it silently. Where you depend on a crate purely for the
+declarations go with it silently: the enumeration does not list them, and a
+collision among them goes unnoticed. Where you depend on a crate purely for the
 events it declares, reference something of it.
 
 **A stream key is unique across the whole store.** Aggregates and sagas are

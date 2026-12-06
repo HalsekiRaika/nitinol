@@ -139,7 +139,7 @@ async fn e2e_ask_persists_the_fact_its_decision_stated() {
     );
     assert_eq!(
         loaded[0].event_type,
-        Incremented::EVENT_TYPE,
+        Incremented::EVENT_TYPE.to_path(),
         "the persisted event must be the Incremented the decision stated"
     );
 

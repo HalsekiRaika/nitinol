@@ -234,7 +234,7 @@ async fn a_restarted_delivery_host_completes_the_payslips_an_interrupted_fanout_
         let stream = load_stream(&store, key).await;
         assert_eq!(
             stream[0].event_type,
-            PayslipIssued::EVENT_TYPE,
+            PayslipIssued::EVENT_TYPE.to_path(),
             "payslip {key} must have been completed by the restarted host with its \
              own issue event"
         );

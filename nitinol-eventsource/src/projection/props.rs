@@ -13,7 +13,7 @@ use nitinol_runtime::IdleTimeout;
 use crate::durable_stream::{DEFAULT_BATCH_LIMIT, DEFAULT_POLL_INTERVAL};
 use crate::projection::activator::{ProjectorDeclaration, Register};
 use crate::projection::handle::ProjectorHandle;
-use crate::projection::handler::{ConcreteHandler, EventTypeHandler};
+use crate::projection::handler::{handler_table, ConcreteHandler, EventTypeHandler};
 use crate::projection::process::CatchupOrigin;
 use crate::projection::projector::Projector;
 use crate::projection::tx_provider::{ErasedTxProvider, TxProvider};
@@ -288,7 +288,7 @@ where
             delivery_mode: self.delivery_mode,
             catchup_origin: self.catchup_origin.0,
             producer: self.producer,
-            handlers: self.handlers,
+            handlers: Arc::new(handler_table(self.handlers)),
             tx_provider: self.tx_provider,
             poll_interval: self.poll_interval,
             batch_limit: self.batch_limit,

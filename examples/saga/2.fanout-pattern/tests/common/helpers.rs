@@ -14,7 +14,7 @@ use futures_util::TryStreamExt;
 use tokio::sync::Notify;
 
 use nitinol_eventsource::system::EventSourceSystem;
-use nitinol_eventsource::{AggregateProxy, Event};
+use nitinol_eventsource::AggregateProxy;
 use nitinol_persistence::error::{AppendError, LoadError};
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Unprovided};
 use nitinol_persistence::store::{
@@ -376,7 +376,7 @@ pub async fn wait_for_records(
 pub fn decisions(events: &[LoadedEvent]) -> Vec<&LoadedEvent> {
     events
         .iter()
-        .filter(|event| event.event_type == FanOutStarted::EVENT_TYPE)
+        .filter(|event| event.event_type.matches::<FanOutStarted>())
         .collect()
 }
 

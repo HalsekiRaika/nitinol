@@ -176,7 +176,10 @@ pub fn decode_schedule_kind(payload: &[u8]) -> ScheduleKind {
 }
 
 pub fn schedule_kind_of(event: &LoadedEvent) -> Option<ScheduleKind> {
-    (event.event_type == SCHEDULE_MARKER).then(|| decode_schedule_kind(&event.payload))
+    event
+        .event_type
+        .matches_type(SCHEDULE_MARKER)
+        .then(|| decode_schedule_kind(&event.payload))
 }
 
 /// The transition a schedule marker records, as the name the proto gives it.
@@ -238,7 +241,10 @@ pub fn decode_lifecycle_kind(payload: &[u8]) -> LifecycleKind {
 }
 
 pub fn lifecycle_kind_of(event: &LoadedEvent) -> Option<LifecycleKind> {
-    (event.event_type == LIFECYCLE_MARKER).then(|| decode_lifecycle_kind(&event.payload))
+    event
+        .event_type
+        .matches_type(LIFECYCLE_MARKER)
+        .then(|| decode_lifecycle_kind(&event.payload))
 }
 
 /// The fact a lifecycle row records, as the name the proto gives its `oneof`
@@ -318,7 +324,7 @@ pub fn decode_consumed_fact(payload: &[u8]) -> ConsumedFactPayload {
 /// has to be able to describe the stream it seeded without panicking on the
 /// very row under test.
 pub fn readable_consumed_fact_of(event: &LoadedEvent) -> Option<ConsumedFactPayload> {
-    if event.event_type != CONSUMED_MARKER {
+    if !event.event_type.matches_type(CONSUMED_MARKER) {
         return None;
     }
     <ConsumedMarkerPayload as prost::Message>::decode(&event.payload[..])

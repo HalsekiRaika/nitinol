@@ -118,17 +118,21 @@
 //! key share a stream: their sequence numbers collide and each refuses the
 //! other's appends.
 //!
-//! # What a collected event type is for
+//! # What a loaded event type is
 //!
-//! Every component of an [`EventType`](nitinol_persistence::EventType) is a
-//! `&'static str`, so a path read out of a column cannot become one again
-//! without leaking the string it was read into.
-//! [`EventRegistry`](nitinol_persistence::EventRegistry) is the way out, and
-//! what it answers for is gathered by the linker out of
-//! [`EVENT_REGISTRY`](nitinol_persistence::EVENT_REGISTRY). A row carrying a
-//! path nothing collected fails its load as [`UnknownEventType`] rather than
-//! being passed over — see `EVENT_REGISTRY` for the one way collection comes up
-//! short, a crate dropped from the link.
+//! The event type column is parsed into a
+//! [`MaterializedPath`](nitinol_persistence::MaterializedPath) once, at the
+//! store's boundary, and a loaded row carries that path. A row of a type this
+//! binary does not declare is loaded as it is; knowing a type is the job of a
+//! typed read, which keeps the rows matching the type it reads, and of a
+//! projector's table of handlers — not of the store. A column that is not a
+//! path at all fails that row's load as [`MalformedEventType`], and the rows
+//! around it are still served.
+//!
+//! The declarations this binary linked
+//! ([`linked_registry`](nitinol_persistence::linked_registry)) are consulted by
+//! [`PostgresEventStore::new`] only to refuse two of one kind claiming one
+//! path; no row is restored through them.
 
 #![warn(missing_docs)]
 
@@ -137,8 +141,8 @@ mod postgres;
 
 #[cfg(feature = "postgres")]
 pub use self::postgres::{
-    OffsetConflict, PostgresEventStore, PostgresOffsetStore, PostgresSnapshotStore, PostgresStore,
-    UnknownEventType,
+    MalformedEventType, OffsetConflict, PostgresEventStore, PostgresOffsetStore,
+    PostgresSnapshotStore, PostgresStore,
 };
 
 /// The `sqlx` this crate links, so a caller builds the pool it is handed

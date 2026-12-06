@@ -40,7 +40,7 @@ async fn append_and_load_by_stream_matches_payload_and_sequence() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].stream_key, agg.as_str());
     assert_eq!(events[0].sequence, 1);
-    assert_eq!(events[0].event_type, et);
+    assert_eq!(events[0].event_type, et.to_path());
     assert_eq!(events[0].payload, Bytes::from_static(b"hello world"));
 }
 
@@ -75,7 +75,7 @@ async fn load_by_event_type_returns_only_matching_events() {
     // Then: only TypeA events are returned
     assert_eq!(events.len(), 2);
     assert!(
-        events.iter().all(|e| e.event_type == type_a),
+        events.iter().all(|e| e.event_type.matches_type(type_a)),
         "all returned events must have event_type TypeA"
     );
 }

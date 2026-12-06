@@ -68,7 +68,7 @@ async fn seeded_store(agg: &AggregateId) -> InMemoryEventStore {
     store
 }
 
-async fn load_all(store: &InMemoryEventStore, query: LoadQuery) -> Vec<EventType> {
+async fn load_all(store: &InMemoryEventStore, query: LoadQuery) -> Vec<MaterializedPath> {
     let stream = store.load(query).await.expect("load should succeed");
     let events: Vec<_> = stream.try_collect().await.expect("collect should succeed");
     events.into_iter().map(|e| e.event_type).collect()
@@ -91,9 +91,9 @@ async fn prefix_search_by_family_returns_all_descendants() {
 
     // Then: both upstream declarations match; the downstream one does not
     assert_eq!(types.len(), 2);
-    assert!(types.contains(&order_placed()));
-    assert!(types.contains(&order_cancelled()));
-    assert!(!types.contains(&payment_captured()));
+    assert!(types.contains(&order_placed().to_path()));
+    assert!(types.contains(&order_cancelled().to_path()));
+    assert!(!types.contains(&payment_captured().to_path()));
 }
 
 /// Given a prefix that shares a raw string prefix but crosses no segment
@@ -129,7 +129,7 @@ async fn by_event_type_returns_the_rows_of_that_event_type_and_no_sibling() {
     let types = load_all(&store, LoadQuery::by_event_type(order_placed())).await;
 
     // Then: only that declaration's row is served
-    assert_eq!(types, vec![order_placed()]);
+    assert_eq!(types, vec![order_placed().to_path()]);
 }
 
 /// Given a family that no declaration in the store belongs to, When queried by
@@ -159,7 +159,7 @@ async fn prefix_search_composes_with_limit() {
 
     // Then: at most one event is returned
     assert_eq!(types.len(), 1);
-    assert!(types[0] == order_placed() || types[0] == order_cancelled());
+    assert!(types[0].matches_type(order_placed()) || types[0].matches_type(order_cancelled()));
 }
 
 /// Given events on two streams, When a prefix query is issued without a stream
@@ -189,6 +189,6 @@ async fn prefix_search_spans_all_streams() {
 
     // Then: events from both streams are returned
     assert_eq!(types.len(), 2);
-    assert!(types.contains(&order_placed()));
-    assert!(types.contains(&order_cancelled()));
+    assert!(types.contains(&order_placed().to_path()));
+    assert!(types.contains(&order_cancelled().to_path()));
 }

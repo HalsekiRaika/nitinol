@@ -147,7 +147,7 @@ impl<A> UpstreamSource<A> {
     /// what lets several sources read one stream key without reading each
     /// other's records.
     fn read(&self, loaded: &LoadedEvent) -> Option<A> {
-        if loaded.event_type != self.event_type {
+        if !loaded.event_type.matches_type(self.event_type) {
             return None;
         }
         match (self.decode)(&loaded.payload) {

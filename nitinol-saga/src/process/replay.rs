@@ -117,7 +117,7 @@ fn fold_loaded<S: Saga>(
     journal: &mut JournalState,
 ) -> Result<(), ()> {
     journal.observe_sequence(loaded.sequence);
-    match SagaPersisted::classify(loaded.event_type, &loaded.payload) {
+    match SagaPersisted::classify(&loaded.event_type, &loaded.payload) {
         Ok(persisted) => {
             if let Some(event) = journal.fold(persisted) {
                 state.apply(event);
