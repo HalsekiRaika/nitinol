@@ -73,7 +73,7 @@ use super::common;
 use common::{
     decode_schedule_kind, encode_consumed_fact, encode_schedule_scheduled, lifecycle_fact,
     lifecycle_kind_of, schedule_kind_of, schedule_transition, JsonCodec, ScheduleKind,
-    CONSUMED_MARKER, SCHEDULE_MARKER,
+    CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE, SCHEDULE_MARKER,
 };
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -543,6 +543,8 @@ async fn seed_firing(
             vec![AppendingEvent {
                 sequence: 1,
                 event_type: SCHEDULE_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_schedule_scheduled(
                     saga_id,
                     &TimerName::new(TIMER),
@@ -691,6 +693,8 @@ impl Incarnation {
                 vec![AppendingEvent {
                     sequence: boot_row,
                     event_type: CONSUMED_MARKER,
+                    content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                    revision: 1,
                     payload: encode_consumed_fact(
                         upstream_key,
                         BOOT_SEQUENCE,
@@ -707,12 +711,11 @@ impl Incarnation {
         upstream
             .append(
                 upstream_key,
-                vec![AppendingEvent {
-                    sequence: BOOT_SEQUENCE,
-                    event_type: Probe::EVENT_TYPE,
-                    payload: boot,
-                    occurred_at: jiff::Timestamp::now(),
-                }],
+                vec![AppendingEvent::of::<Probe>(
+                    BOOT_SEQUENCE,
+                    boot,
+                    jiff::Timestamp::now(),
+                )],
             )
             .await
             .expect("appending the boot record must succeed");
@@ -754,14 +757,13 @@ impl Incarnation {
         self.upstream
             .append(
                 self.upstream_key,
-                vec![AppendingEvent {
+                vec![AppendingEvent::of::<Probe>(
                     // The boot record holds this upstream's first sequence, so
                     // the probes that are actually asked about start after it.
-                    sequence: BOOT_SEQUENCE + sent,
-                    event_type: Probe::EVENT_TYPE,
+                    BOOT_SEQUENCE + sent,
                     payload,
-                    occurred_at: jiff::Timestamp::now(),
-                }],
+                    jiff::Timestamp::now(),
+                )],
             )
             .await
             .expect("append Probe must succeed");

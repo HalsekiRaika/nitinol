@@ -718,12 +718,11 @@ pub async fn append_decided_to(
     let outcome = journal
         .append(
             saga_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Decided>(
                 sequence,
-                event_type: Decided::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending a fixture row succeeds");
@@ -746,12 +745,11 @@ pub async fn append_row<E: Event + Serialize>(
     let outcome = store
         .append(
             stream,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<E>(
                 sequence,
-                event_type: E::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending a fixture row succeeds");

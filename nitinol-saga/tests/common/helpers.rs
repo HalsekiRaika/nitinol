@@ -73,6 +73,11 @@ pub fn shape_of<E: Clone>(effect: &SagaEffect<E>) -> Shape<E> {
 /// loaded — goes through the same constructor the framework itself does.
 const SAGA_FAMILY: Family = reserved_family("nitinol.saga");
 
+/// The content type every framework record on a saga's own stream is written
+/// in, at revision 1. A test that writes one of those records past the
+/// framework states it, as the framework's own writer does.
+pub const FRAMEWORK_RECORD_CONTENT_TYPE: MediaType = MediaType::new("application/protobuf");
+
 /// The one identity every schedule marker written on a saga's own stream is
 /// written down as.  The transition (`scheduled` / `cancelled` / `fired`) is
 /// carried by its payload's `oneof`, which [`schedule_kind_of`] reads.

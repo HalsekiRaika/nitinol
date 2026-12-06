@@ -186,11 +186,10 @@ impl EventStore for StallingStore {
 // Helpers
 
 async fn append_alpha(store: &Journal, stream: &AggregateId, sequence: u64, note: &str) {
-    append_raw(
+    append_raw::<Alpha>(
         store,
         stream,
         sequence,
-        Alpha::EVENT_TYPE,
         serde_json::to_vec(&Alpha {
             note: note.to_owned(),
         })
@@ -201,11 +200,10 @@ async fn append_alpha(store: &Journal, stream: &AggregateId, sequence: u64, note
 }
 
 async fn append_beta(store: &Journal, stream: &AggregateId, sequence: u64, note: &str) {
-    append_raw(
+    append_raw::<Beta>(
         store,
         stream,
         sequence,
-        Beta::EVENT_TYPE,
         serde_json::to_vec(&Beta {
             note: note.to_owned(),
         })
@@ -215,22 +213,20 @@ async fn append_beta(store: &Journal, stream: &AggregateId, sequence: u64, note:
     .await;
 }
 
-async fn append_raw(
+async fn append_raw<E: Event>(
     store: &Journal,
     stream: &AggregateId,
     sequence: u64,
-    event_type: EventType,
     payload: Bytes,
 ) {
     store
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<E>(
                 sequence,
-                event_type,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending an upstream record must succeed");

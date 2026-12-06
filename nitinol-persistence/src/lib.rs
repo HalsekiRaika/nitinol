@@ -25,7 +25,9 @@
 //! use bytes::Bytes;
 //! use futures_util::TryStreamExt;
 //! use nitinol_persistence::store::{EventStore, InMemoryEventStore};
-//! use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, LoadQuery, TypeName};
+//! use nitinol_persistence::{
+//!     AggregateId, AppendingEvent, EventType, Family, LoadQuery, MediaType, TypeName,
+//! };
 //!
 //! #[tokio::main]
 //! async fn main() {
@@ -34,6 +36,8 @@
 //!     let event = AppendingEvent {
 //!         sequence: 1,
 //!         event_type: EventType::new(Family::new("counter"), TypeName::new("incremented")),
+//!         content_type: MediaType::new("application/octet-stream"),
+//!         revision: 1,
 //!         payload: Bytes::new(),
 //!         occurred_at: jiff::Timestamp::now(),
 //!     };
@@ -57,9 +61,9 @@
 //!
 //! All three store traits carry behavioural contracts a backend has to
 //! reproduce, stated as labelled clauses on the trait itself:
-//! [`store::EventStore`] carries `OCC-1` … `OCC-5`, `LOAD-1`, `HEAD-1` and
-//! `HEAD-2`,
-//! [`store::SnapshotStore`] carries `SNAP-1` … `SNAP-4`, and
+//! [`store::EventStore`] carries `OCC-1` … `OCC-5`, `LOAD-1`, `HEAD-1`,
+//! `HEAD-2` and `ENV-1`,
+//! [`store::SnapshotStore`] carries `SNAP-1` … `SNAP-4` and `ENV-2`, and
 //! [`store::OffsetStore`] carries `OFS-1` … `OFS-6`.  One OCC clause is
 //! broken silently by the most obvious way to number events in a relational
 //! store, and one `OFS` clause by the most obvious way to read a missing row.
@@ -80,6 +84,21 @@
 //! result and the offset covering it settle in one transaction — is fixed
 //! against a supplier and a projector at once instead; each trait's
 //! documentation names where.
+//!
+//! # What a row states about itself
+//!
+//! A stored row states three things about its payload beside the bytes: the
+//! path of the declaration it was written by, the content type the payload is
+//! written in, and the revision of that declaration's wire shape it is written
+//! at. A snapshot states the same three about the value it holds. The writing
+//! side takes all three from the declaration —
+//! [`AppendingEvent::of`] does it for an event — so a user writes none of
+//! them. The reading side compares the content type and the revision with the
+//! declaration it reads into before decoding, through [`envelope`]: a row of
+//! another format or of another revision is told apart from bytes that are
+//! corrupt, and a snapshot that is not current is treated as absent. Because
+//! the row says what it is, a reader that has no Rust declaration at hand can
+//! still choose a decoder from the row alone.
 //!
 //! # Event identity
 //!
@@ -134,6 +153,7 @@
 
 #![warn(missing_docs)]
 
+pub mod envelope;
 pub mod error;
 pub mod provider;
 pub mod reserved;

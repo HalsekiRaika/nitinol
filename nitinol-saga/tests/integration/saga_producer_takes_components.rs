@@ -130,14 +130,13 @@ async fn append_ping(store: &Journal, at: &str) {
     store
         .append(
             at,
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: Ping::EVENT_TYPE,
-                payload: serde_json::to_vec(&Ping { at: at.to_owned() })
+            vec![AppendingEvent::of::<Ping>(
+                1,
+                serde_json::to_vec(&Ping { at: at.to_owned() })
                     .map(Bytes::from)
                     .expect("encode Ping must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Ping must succeed");

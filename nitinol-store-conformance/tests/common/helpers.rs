@@ -241,6 +241,8 @@ impl SkewedEventStore {
                 sequence: event.sequence,
                 global_sequence,
                 event_type: event.event_type.to_path(),
+                content_type: event.content_type.as_str().to_owned(),
+                revision: event.revision,
                 payload: event.payload,
                 occurred_at: event.occurred_at,
             });

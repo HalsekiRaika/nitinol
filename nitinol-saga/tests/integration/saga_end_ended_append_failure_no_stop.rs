@@ -166,12 +166,11 @@ async fn append_order(store: &Journal, agg_id: &AggregateId, sequence: u64, key:
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderEvent>(
                 sequence,
-                event_type: OrderEvent::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderEvent to upstream store must succeed");

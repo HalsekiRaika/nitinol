@@ -259,6 +259,9 @@ async fn an_aggregate_recovers_from_its_snapshot_and_replays_only_what_followed(
             sequence: SNAPSHOT_AT,
             payload: Bytes::from(SNAPSHOT_STATE.to_be_bytes().to_vec()),
             created_at: fixture::fixed_instant(),
+            snapshot_type: CounterSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: BigEndianCount::CONTENT_TYPE.as_str().to_owned(),
+            revision: CounterSnapshot::REVISION,
         })
         .await
         .expect("the one persistor the system distributes must take a save");
@@ -306,6 +309,9 @@ async fn the_store_answers_with_its_snapshot_slot_through_store_alone() {
             sequence: SNAPSHOT_AT,
             payload: Bytes::from(SNAPSHOT_STATE.to_be_bytes().to_vec()),
             created_at: fixture::fixed_instant(),
+            snapshot_type: CounterSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: BigEndianCount::CONTENT_TYPE.as_str().to_owned(),
+            revision: CounterSnapshot::REVISION,
         })
         .await
         .expect("a save through the album answered by value must be taken");

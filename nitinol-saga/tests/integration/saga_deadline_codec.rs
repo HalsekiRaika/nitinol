@@ -38,7 +38,7 @@
 use super::common;
 use common::{
     encode_consumed_fact, encode_schedule_scheduled, schedule_kind_of, ScheduleKind,
-    CONSUMED_MARKER, SCHEDULE_MARKER,
+    CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE, SCHEDULE_MARKER,
 };
 
 use std::sync::{Arc, Mutex};
@@ -224,12 +224,11 @@ async fn append_trigger(store: &Journal, stream_key: &str, after_millis: u64) {
     store
         .append(
             stream_key,
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: Trigger::EVENT_TYPE,
+            vec![AppendingEvent::of::<Trigger>(
+                1,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Trigger must succeed");
@@ -338,6 +337,8 @@ async fn seed_an_inert_boot_record(
             vec![AppendingEvent {
                 sequence: saga_sequence,
                 event_type: CONSUMED_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_consumed_fact(upstream_key, 1, &Trigger::EVENT_TYPE.to_string()),
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -407,6 +408,8 @@ async fn a_firing_is_read_back_through_the_codec_the_message_type_names() {
             vec![AppendingEvent {
                 sequence: 1,
                 event_type: SCHEDULE_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_schedule_scheduled(
                     &saga_id,
                     &TimerName::new("remind"),

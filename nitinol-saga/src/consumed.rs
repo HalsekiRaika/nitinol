@@ -55,7 +55,7 @@ use bytes::Bytes;
 use nitinol_eventsource::{SystemEvent, SystemEventDecodeError};
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::{
-    is_within_reserved_namespace, reserved_event, AggregateId, AppendingEvent, EventType,
+    is_within_reserved_namespace, reserved_event, AggregateId, AppendingEvent, EventType, MediaType,
 };
 
 use crate::id::SagaId;
@@ -135,6 +135,8 @@ pub(crate) struct ConsumedPositionEvent {
 
 impl SystemEvent for ConsumedPositionEvent {
     const EVENT_TYPE: EventType = CONSUMED_MARKER;
+    const CONTENT_TYPE: MediaType = self::CONTENT_TYPE;
+    const REVISION: u32 = self::REVISION;
 
     fn encode(&self) -> Bytes {
         let marker = ConsumedMarker {

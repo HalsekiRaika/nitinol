@@ -441,12 +441,11 @@ async fn append_trigger(store: &Journal, stream_key: &str, sequence: u64, trigge
     store
         .append(
             stream_key,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Trigger>(
                 sequence,
-                event_type: Trigger::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Trigger must succeed");
@@ -526,6 +525,8 @@ async fn seed_an_inert_boot_record(
             vec![AppendingEvent {
                 sequence: saga_sequence,
                 event_type: common::CONSUMED_MARKER,
+                content_type: common::FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_consumed_fact(
                     upstream_key,
                     BOOT_SEQUENCE,
@@ -870,6 +871,8 @@ async fn replay_rearms_an_unfired_deadline_and_fires_it() {
             vec![AppendingEvent {
                 sequence: 1,
                 event_type: common::SCHEDULE_MARKER,
+                content_type: common::FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_schedule_scheduled(
                     &saga_id,
                     &name,

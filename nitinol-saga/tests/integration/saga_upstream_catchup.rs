@@ -144,12 +144,11 @@ async fn append_order_placed(store: &Journal, agg_id: &AggregateId, sequence: u6
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");
@@ -162,12 +161,11 @@ async fn append_unrelated(store: &Journal, agg_id: &AggregateId, sequence: u64) 
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<UnrelatedEvent>(
                 sequence,
-                event_type: UnrelatedEvent::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append UnrelatedEvent must succeed");

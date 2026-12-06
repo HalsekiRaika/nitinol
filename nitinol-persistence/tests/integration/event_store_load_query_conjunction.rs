@@ -21,7 +21,8 @@ use jiff::Timestamp;
 
 use nitinol_persistence::store::{EventStore, InMemoryEventStore};
 use nitinol_persistence::{
-    AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, MaterializedPath, TypeName,
+    AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, MaterializedPath, MediaType,
+    TypeName,
 };
 
 const FAMILY: Family = Family::new("conj");
@@ -32,6 +33,8 @@ fn row(sequence: u64, event_type: EventType) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type,
+        content_type: MediaType::new("application/octet-stream"),
+        revision: 1,
         payload: Bytes::from_static(b"{}"),
         occurred_at: Timestamp::now(),
     }

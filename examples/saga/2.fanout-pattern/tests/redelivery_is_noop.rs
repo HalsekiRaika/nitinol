@@ -373,12 +373,11 @@ async fn duplicate_genesis_append_conflicts_and_preserves_the_first_write() {
     let outcome = store
         .append(
             key,
-            vec![AppendingEvent {
-                sequence: genesis.sequence,
-                event_type: PayslipIssued::EVENT_TYPE,
-                payload: genesis.payload.clone(),
-                occurred_at: genesis.occurred_at,
-            }],
+            vec![AppendingEvent::of::<PayslipIssued>(
+                genesis.sequence,
+                genesis.payload.clone(),
+                genesis.occurred_at,
+            )],
         )
         .await;
 

@@ -8,7 +8,18 @@
 //!     When that saga is loaded
 //!     Then the load fails hard
 //!     And "skip it and carry on" never happens
+//!
+//!   Scenario: a row stating another content type or revision fails fast
+//!     Given a stream holding a schedule fact, a consumed fact or a domain
+//!           event whose payload is sound but whose content type or revision
+//!           is not the one its declaration states
+//!     When that saga is loaded
+//!     Then the load fails hard
 //! ```
+//!
+//! A lifecycle fact is not among the envelope cases here: a sound one ends the
+//! saga, so a refused load and a read one both leave `handle` uncalled and the
+//! count cannot tell them apart.
 //!
 //! The classifier recognises four kinds of row and no more: a domain event
 //! (the catch-all), a schedule fact, a consumed fact, and a lifecycle fact.
@@ -43,7 +54,10 @@
 //! `cargo test -p nitinol-saga --test integration saga_unknown_reserved_record_fails_fast::`.
 
 use super::common;
-use common::{encode_consumed_fact, JsonCodec, CONSUMED_MARKER, SCHEDULE_MARKER};
+use common::{
+    encode_consumed_fact, CancelledMarkerPayload, JsonCodec, ScheduleKind, ScheduleMarkerPayload,
+    CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE, SCHEDULE_MARKER,
+};
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -55,6 +69,7 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
+use nitinol_eventsource::codec::{Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::__private::reserved_family;
 use nitinol_persistence::provider::PersistenceProvider;
@@ -150,12 +165,11 @@ async fn append_order_placed(store: &Journal, upstream: &AggregateId, sequence: 
     store
         .append(
             upstream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");
@@ -169,6 +183,8 @@ async fn seed_raw_row(
     saga_id: &SagaId,
     sequence: u64,
     event_type: EventType,
+    content_type: MediaType,
+    revision: u32,
     payload: Bytes,
 ) {
     store
@@ -177,6 +193,8 @@ async fn seed_raw_row(
             vec![AppendingEvent {
                 sequence,
                 event_type,
+                content_type,
+                revision,
                 payload,
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -304,6 +322,8 @@ async fn a_sound_stream_still_handles_the_routed_record() {
         &harness.saga_id,
         1,
         ReservationRequested::EVENT_TYPE,
+        JsonCodec::CONTENT_TYPE,
+        ReservationRequested::REVISION,
         decision,
     )
     .await;
@@ -312,6 +332,8 @@ async fn a_sound_stream_still_handles_the_routed_record() {
         &harness.saga_id,
         2,
         CONSUMED_MARKER,
+        FRAMEWORK_RECORD_CONTENT_TYPE,
+        1,
         encode_consumed_fact(
             "fail-fast-sound-orders-earlier",
             1,
@@ -362,6 +384,8 @@ async fn an_outbox_marker_from_an_earlier_version_refuses_the_load() {
         &harness.saga_id,
         1,
         saga_record("outbox"),
+        MediaType::new("application/octet-stream"),
+        1,
         decodes_as_a_domain_event(),
     )
     .await;
@@ -381,6 +405,8 @@ async fn an_unheard_of_reserved_row_refuses_the_load() {
         &harness.saga_id,
         1,
         saga_record("from_a_later_version"),
+        MediaType::new("application/octet-stream"),
+        1,
         decodes_as_a_domain_event(),
     )
     .await;
@@ -401,6 +427,8 @@ async fn a_dead_letter_from_an_earlier_version_refuses_the_load() {
         &harness.saga_id,
         1,
         saga_record("dead_letter"),
+        MediaType::new("application/octet-stream"),
+        1,
         Bytes::from_static(b"type-less bytes, which is all a dead letter ever was"),
     )
     .await;
@@ -422,6 +450,8 @@ async fn an_undecodable_schedule_fact_refuses_the_load() {
         &harness.saga_id,
         1,
         SCHEDULE_MARKER,
+        FRAMEWORK_RECORD_CONTENT_TYPE,
+        1,
         Bytes::new(),
     )
     .await;
@@ -441,6 +471,8 @@ async fn an_undecodable_consumed_fact_refuses_the_load() {
         &harness.saga_id,
         1,
         CONSUMED_MARKER,
+        FRAMEWORK_RECORD_CONTENT_TYPE,
+        1,
         Bytes::new(),
     )
     .await;
@@ -460,6 +492,8 @@ async fn an_undecodable_domain_event_refuses_the_load() {
         &harness.saga_id,
         1,
         ReservationRequested::EVENT_TYPE,
+        JsonCodec::CONTENT_TYPE,
+        ReservationRequested::REVISION,
         Bytes::from_static(b"not json"),
     )
     .await;
@@ -483,6 +517,8 @@ async fn a_poisoned_row_after_a_sound_one_still_refuses_the_load() {
         &harness.saga_id,
         1,
         ReservationRequested::EVENT_TYPE,
+        JsonCodec::CONTENT_TYPE,
+        ReservationRequested::REVISION,
         decision,
     )
     .await;
@@ -491,9 +527,180 @@ async fn a_poisoned_row_after_a_sound_one_still_refuses_the_load() {
         &harness.saga_id,
         2,
         saga_record("outbox"),
+        MediaType::new("application/octet-stream"),
+        1,
         decodes_as_a_domain_event(),
     )
     .await;
 
     assert_load_refuses(&harness, 2, "a trailing 0.4 outbox marker").await;
+}
+
+// The envelope a row states
+//
+// Every row below carries a payload its declaration reads without complaint,
+// so only a comparison of the content type and revision the row states with
+// the ones its declaration states can refuse it.
+
+/// A cancelled schedule fact for a timer this saga never set: sound to read,
+/// and folding it changes nothing the saga decides from.
+fn sound_schedule_fact(saga_id: &SagaId) -> Bytes {
+    let fact = ScheduleMarkerPayload {
+        kind: Some(ScheduleKind::Cancelled(CancelledMarkerPayload {
+            saga_id: saga_id.as_str().to_owned(),
+            name: "never-set".to_owned(),
+            cancelled_at_unix_millis: 1_700_000_000_000,
+        })),
+    };
+    Bytes::from(prost::Message::encode_to_vec(&fact))
+}
+
+fn sound_consumed_fact() -> Bytes {
+    encode_consumed_fact(
+        "fail-fast-envelope-earlier",
+        1,
+        &OrderPlaced::EVENT_TYPE.to_string(),
+    )
+}
+
+fn sound_decision() -> Bytes {
+    serde_json::to_vec(&ReservationRequested {
+        sku: "SKU-0".to_owned(),
+    })
+    .map(Bytes::from)
+    .expect("encode ReservationRequested must succeed")
+}
+
+/// Positive control for the schedule refusals below: the same fact under the
+/// envelope its declaration states is read, and the waiting record is handled.
+#[tokio::test]
+async fn a_schedule_fact_stating_its_declared_envelope_is_read() {
+    let harness = Harness::new("fail-fast-envelope-schedule-sound").await;
+    seed_raw_row(
+        &harness.journal,
+        &harness.saga_id,
+        1,
+        SCHEDULE_MARKER,
+        FRAMEWORK_RECORD_CONTENT_TYPE,
+        1,
+        sound_schedule_fact(&harness.saga_id),
+    )
+    .await;
+
+    let _proxy = harness.spawn().await;
+
+    tokio::time::timeout(SETTLE, harness.handled.notified())
+        .await
+        .expect(
+            "a stream holding a sound schedule fact must replay and deliver the waiting record",
+        );
+    assert_eq!(harness.handle_count.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_schedule_fact_of_another_content_type_refuses_the_load() {
+    let harness = Harness::new("fail-fast-envelope-schedule-format").await;
+    seed_raw_row(
+        &harness.journal,
+        &harness.saga_id,
+        1,
+        SCHEDULE_MARKER,
+        MediaType::new("application/json"),
+        1,
+        sound_schedule_fact(&harness.saga_id),
+    )
+    .await;
+
+    assert_load_refuses(&harness, 1, "a schedule fact of another content type").await;
+}
+
+#[tokio::test]
+async fn a_schedule_fact_of_a_newer_revision_refuses_the_load() {
+    let harness = Harness::new("fail-fast-envelope-schedule-revision").await;
+    seed_raw_row(
+        &harness.journal,
+        &harness.saga_id,
+        1,
+        SCHEDULE_MARKER,
+        FRAMEWORK_RECORD_CONTENT_TYPE,
+        2,
+        sound_schedule_fact(&harness.saga_id),
+    )
+    .await;
+
+    assert_load_refuses(&harness, 1, "a schedule fact of a newer revision").await;
+}
+
+/// The positive control for a consumed fact is
+/// `a_sound_stream_still_handles_the_routed_record`, whose stream holds the
+/// same fact under its declared envelope.
+#[tokio::test]
+async fn a_consumed_fact_of_another_content_type_refuses_the_load() {
+    let harness = Harness::new("fail-fast-envelope-consumed-format").await;
+    seed_raw_row(
+        &harness.journal,
+        &harness.saga_id,
+        1,
+        CONSUMED_MARKER,
+        MediaType::new("application/json"),
+        1,
+        sound_consumed_fact(),
+    )
+    .await;
+
+    assert_load_refuses(&harness, 1, "a consumed fact of another content type").await;
+}
+
+#[tokio::test]
+async fn a_consumed_fact_of_a_newer_revision_refuses_the_load() {
+    let harness = Harness::new("fail-fast-envelope-consumed-revision").await;
+    seed_raw_row(
+        &harness.journal,
+        &harness.saga_id,
+        1,
+        CONSUMED_MARKER,
+        FRAMEWORK_RECORD_CONTENT_TYPE,
+        2,
+        sound_consumed_fact(),
+    )
+    .await;
+
+    assert_load_refuses(&harness, 1, "a consumed fact of a newer revision").await;
+}
+
+/// The positive control for a domain event is
+/// `a_sound_stream_still_handles_the_routed_record`, whose stream holds the
+/// same decision under its declared envelope.
+#[tokio::test]
+async fn a_domain_event_of_another_content_type_refuses_the_load() {
+    let harness = Harness::new("fail-fast-envelope-domain-format").await;
+    seed_raw_row(
+        &harness.journal,
+        &harness.saga_id,
+        1,
+        ReservationRequested::EVENT_TYPE,
+        MediaType::new("application/cbor"),
+        ReservationRequested::REVISION,
+        sound_decision(),
+    )
+    .await;
+
+    assert_load_refuses(&harness, 1, "a domain event of another content type").await;
+}
+
+#[tokio::test]
+async fn a_domain_event_of_a_newer_revision_refuses_the_load() {
+    let harness = Harness::new("fail-fast-envelope-domain-revision").await;
+    seed_raw_row(
+        &harness.journal,
+        &harness.saga_id,
+        1,
+        ReservationRequested::EVENT_TYPE,
+        JsonCodec::CONTENT_TYPE,
+        ReservationRequested::REVISION + 1,
+        sound_decision(),
+    )
+    .await;
+
+    assert_load_refuses(&harness, 1, "a domain event of a newer revision").await;
 }

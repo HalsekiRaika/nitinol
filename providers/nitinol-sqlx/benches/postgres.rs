@@ -31,7 +31,7 @@ use bytes::Bytes;
 use criterion::{BatchSize, BenchmarkId, Criterion, SamplingMode, Throughput};
 use jiff::Timestamp;
 use nitinol_persistence::store::{EventStore, OffsetScope, OffsetStore};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType, Family, MediaType, TypeName};
 use nitinol_sqlx::{PostgresEventStore, PostgresOffsetStore};
 use postgres::BenchDatabase;
 use tokio::runtime::Runtime;
@@ -81,6 +81,8 @@ fn batch(count: u64) -> Vec<AppendingEvent> {
         .map(|sequence| AppendingEvent {
             sequence,
             event_type: RECORDED,
+            content_type: MediaType::new("application/octet-stream"),
+            revision: 1,
             payload: Bytes::from_static(PAYLOAD),
             occurred_at: fixed_instant(),
         })

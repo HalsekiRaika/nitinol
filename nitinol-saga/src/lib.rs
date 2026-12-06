@@ -323,7 +323,9 @@
 //!   [`SagaId`] from a typed input, so it belongs to the saga type and never
 //!   appears in spawn wiring.  An observed event reaches [`Saga::handle`] only
 //!   when that answer equals the instance's own id; anything else is ignored
-//!   silently.  A record whose upstream bytes do not decode has no typed input to
+//!   silently.  A record whose upstream bytes do not decode — or that states a
+//!   content type or revision other than its event type declares, which is
+//!   checked first — has no typed input to
 //!   correlate on, so there is no instance it could be attributed to: it is
 //!   reported through `tracing` and skipped, its source's offset moves past it,
 //!   and nothing is written on any saga stream for it.  A decode failure is

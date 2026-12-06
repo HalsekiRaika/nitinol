@@ -369,12 +369,7 @@ fn fixed_instant() -> Timestamp {
 /// accepts.
 fn batch(count: u64) -> Vec<AppendingEvent> {
     (1..=count)
-        .map(|sequence| AppendingEvent {
-            sequence,
-            event_type: INCREMENTED,
-            payload: Bytes::new(),
-            occurred_at: fixed_instant(),
-        })
+        .map(|sequence| AppendingEvent::of::<Incremented>(sequence, Bytes::new(), fixed_instant()))
         .collect()
 }
 
@@ -409,6 +404,9 @@ async fn seeded_with_snapshot(store: &PostgresStore, id: &AggregateId, count: u6
             payload: CountCodec::encode(&CountSnapshot(count))
                 .expect("a counter's value is eight bytes"),
             created_at: fixed_instant(),
+            snapshot_type: CountSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: CountCodec::CONTENT_TYPE.as_str().to_owned(),
+            revision: CountSnapshot::REVISION,
         })
         .await
         .expect("saving the one snapshot of a seeded stream must be taken");

@@ -13,6 +13,8 @@ mod exactly_once_projection;
 mod journal_event_type_index;
 #[path = "integration/journal_head.rs"]
 mod journal_head;
+#[path = "integration/journal_table_shape.rs"]
+mod journal_table_shape;
 #[path = "integration/load_query.rs"]
 mod load_query;
 #[path = "integration/load_query_conjunction.rs"]

@@ -240,12 +240,7 @@ fn runtime() -> Runtime {
 /// accepts.
 fn batch(count: u64) -> Vec<AppendingEvent> {
     (1..=count)
-        .map(|sequence| AppendingEvent {
-            sequence,
-            event_type: <Incremented as Event>::EVENT_TYPE,
-            payload: Bytes::new(),
-            occurred_at: Timestamp::now(),
-        })
+        .map(|sequence| AppendingEvent::of::<Incremented>(sequence, Bytes::new(), Timestamp::now()))
         .collect()
 }
 
@@ -277,6 +272,9 @@ async fn seeded_with_snapshot(id: &AggregateId, count: u64) -> InMemoryStore {
             payload: CountCodec::encode(&CounterSnapshot(count))
                 .expect("a counter's value is eight bytes"),
             created_at: Timestamp::now(),
+            snapshot_type: CounterSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: CountCodec::CONTENT_TYPE.as_str().to_owned(),
+            revision: CounterSnapshot::REVISION,
         })
         .await
         .expect("saving the one snapshot of a seeded stream must be taken");

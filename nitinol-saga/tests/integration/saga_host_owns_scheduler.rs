@@ -192,16 +192,15 @@ async fn append_start(store: &Journal, stream_key: &str, label: &str) {
     store
         .append(
             stream_key,
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: Start::EVENT_TYPE,
-                payload: serde_json::to_vec(&Start {
+            vec![AppendingEvent::of::<Start>(
+                1,
+                serde_json::to_vec(&Start {
                     label: label.to_owned(),
                 })
                 .map(Bytes::from)
                 .expect("encode Start must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Start must succeed");

@@ -51,7 +51,7 @@ use jiff::Timestamp;
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::{AppendObserver, InMemoryEventStore, Journal};
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, MediaType, TypeName,
 };
 
 // Named so that sorting the types by name would put them in another order than
@@ -72,6 +72,8 @@ fn an_event(sequence: u64, event_type: EventType, payload: &'static [u8]) -> App
     AppendingEvent {
         sequence,
         event_type,
+        content_type: MediaType::new("application/octet-stream"),
+        revision: 1,
         payload: Bytes::from_static(payload),
         occurred_at: Timestamp::now(),
     }

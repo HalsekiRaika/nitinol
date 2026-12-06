@@ -2,7 +2,8 @@ use std::borrow::Borrow;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
-use nitinol_contract::{Aggregate, Decider, Decision, Event, Query, Snapshot, Snapshotable};
+use nitinol_contract::{Aggregate, Decider, Decision, Format, Query, Snapshot, Snapshotable};
+use nitinol_persistence::envelope::decode_event;
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::{AggregateId, LoadQuery, PersistedSnapshot};
@@ -159,11 +160,12 @@ impl<A: Aggregate> Process for AggregateProcess<A> {
             // awaiting.
             let persistor = recovery.persistor().await;
             match persistor.load_latest(self.aggregate_id.clone()).await {
-                Ok(Some(snapshot)) => match recovery.recover(&snapshot.payload) {
-                    Ok(recovered) => {
+                Ok(Some(snapshot)) => match recovery.recover(&snapshot) {
+                    Ok(Some(recovered)) => {
                         self.state = recovered;
                         self.sequence = snapshot.sequence;
                     }
+                    Ok(None) => {}
                     Err(e) => {
                         tracing::error!(error = %e, "snapshot decode failed; replaying from the start of the stream");
                     }
@@ -210,13 +212,13 @@ impl<A: Aggregate> Process for AggregateProcess<A> {
                     return;
                 }
             };
-            match codec::decode::<<A::Event as Event>::Codec, A::Event>(&loaded.payload) {
+            match decode_event::<A::Event>(&loaded).map_err(CodecError::Row) {
                 Ok(event) => {
                     self.state.apply(event);
                     self.sequence = loaded.sequence;
                 }
                 Err(e) => {
-                    tracing::error!(error = %e, "event decode failed during replay");
+                    tracing::error!(error = %e, "stored event could not be read during replay");
                     if let Err(e) = ctx.stop_self().await {
                         tracing::error!(error = %e, "stop-on-replay-failure could not be signalled");
                     }
@@ -367,6 +369,11 @@ where
                 sequence: self.sequence,
                 payload,
                 created_at: jiff::Timestamp::now(),
+                snapshot_type: <A::Snapshot as Snapshot>::SNAPSHOT_TYPE.to_path(),
+                content_type: <<A::Snapshot as Snapshot>::Codec as Format>::CONTENT_TYPE
+                    .as_str()
+                    .to_owned(),
+                revision: <A::Snapshot as Snapshot>::REVISION,
             })
             .await
             .map_err(SnapshotHandlerError::Persist)?;

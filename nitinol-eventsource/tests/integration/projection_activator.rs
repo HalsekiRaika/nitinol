@@ -802,6 +802,8 @@ async fn append(
             vec![AppendingEvent {
                 sequence,
                 event_type,
+                content_type: MediaType::new("application/octet-stream"),
+                revision: 1,
                 payload: Bytes::new(),
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -2374,12 +2376,11 @@ async fn a_watcher_whose_head_could_not_be_read_passes_over_no_write() {
     journal_store
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: Watched::EVENT_TYPE,
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+            vec![AppendingEvent::of::<Watched>(
+                1,
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending to the in-memory journal must succeed");

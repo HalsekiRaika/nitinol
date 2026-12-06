@@ -3,7 +3,6 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bytes::Bytes;
 use nitinol_persistence::error::OffsetError;
 use nitinol_persistence::store::{DeliveryMode, Journal, OffsetScope, OffsetStore};
 use nitinol_persistence::{AggregateId, LoadedEvent};
@@ -33,7 +32,7 @@ pub(crate) enum CatchupOrigin {
 }
 
 /// What a record to be projected is handed to its handler as.
-type Projection<P, Tx> = (Arc<dyn EventTypeHandler<P, Tx>>, Bytes);
+type Projection<P, Tx> = (Arc<dyn EventTypeHandler<P, Tx>>, LoadedEvent);
 
 /// The running projector: it receives what each read of its journal returned
 /// as one batch, and settles that batch as one unit under its delivery mode.
@@ -182,7 +181,7 @@ where
         match self.handlers.get(&loaded.event_type) {
             Some(handler) => BatchRecord::ToProject {
                 position,
-                item: (Arc::clone(handler), loaded.payload),
+                item: (Arc::clone(handler), loaded),
             },
             None => {
                 // No handler is registered for this type, so there is no
@@ -266,10 +265,10 @@ where
             },
             self.tx_provider.as_deref(),
             &mut restored.projector,
-            |projector, (handler, payload), ctx| {
+            |projector, (handler, row), ctx| {
                 Box::pin(async move {
                     tokio::task::yield_now().await;
-                    handler.handle(projector, payload, ctx).await
+                    handler.handle(projector, row, ctx).await
                 })
             },
         )
@@ -366,6 +365,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use async_trait::async_trait;
+    use bytes::Bytes;
     use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore};
     use nitinol_persistence::{EventType, Family, TypeName};
     use nitinol_runtime::{ProcessSystem, Props};
@@ -477,6 +477,8 @@ mod tests {
             sequence: 3,
             global_sequence: 3,
             event_type: Noted::EVENT_TYPE.to_path(),
+            content_type: UnitCodec::CONTENT_TYPE.as_str().to_owned(),
+            revision: Noted::REVISION,
             payload: Bytes::new(),
             occurred_at: jiff::Timestamp::now(),
         };

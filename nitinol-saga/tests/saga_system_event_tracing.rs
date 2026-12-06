@@ -286,12 +286,11 @@ async fn append_ping(store: &Journal, stream_key: &str, sequence: u64, tag: &str
     store
         .append(
             stream_key,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Ping>(
                 sequence,
-                event_type: Ping::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Ping must succeed");

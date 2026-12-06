@@ -29,7 +29,7 @@
 use super::common;
 use common::{
     encode_consumed_fact, readable_consumed_fact_of, ConsumedFactPayload, JsonCodec,
-    CONSUMED_MARKER,
+    CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE,
 };
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -138,12 +138,11 @@ async fn append_order_placed(store: &Journal, upstream: &AggregateId, sequence: 
     store
         .append(
             upstream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");
@@ -212,6 +211,8 @@ async fn run(
                 vec![AppendingEvent {
                     sequence: 1,
                     event_type,
+                    content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                    revision: 1,
                     payload,
                     occurred_at: jiff::Timestamp::now(),
                 }],

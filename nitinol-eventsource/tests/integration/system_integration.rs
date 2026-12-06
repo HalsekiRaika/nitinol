@@ -392,14 +392,13 @@ async fn projector_props_decode_through_the_codec_each_event_names() {
     event_store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: EventType::new(Family::new(""), TypeName::new("SysIntIncremented")),
-                payload: serde_json::to_vec(&Incremented).map(Bytes::from).expect(
+            vec![AppendingEvent::of::<Incremented>(
+                1,
+                serde_json::to_vec(&Incremented).map(Bytes::from).expect(
                     "Incremented is a plain Serialize unit struct, so JSON encoding cannot fail",
                 ),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append must succeed");
@@ -461,6 +460,9 @@ async fn snapshot_roundtrip_via_event_source_system() {
             sequence: 7,
             payload: snapshot_payload,
             created_at: jiff::Timestamp::now(),
+            snapshot_type: CounterWithSnapshotSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: JsonCodec::CONTENT_TYPE.as_str().to_owned(),
+            revision: CounterWithSnapshotSnapshot::REVISION,
         })
         .await
         .expect("save snapshot must succeed");

@@ -12,12 +12,16 @@ use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::{
     AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, MaterializedPath,
-    TypeName,
+    MediaType, TypeName,
 };
 
 /// The event type a clause appends when it is not itself about event types.
 pub const RECORDED: EventType =
     EventType::new(Family::new("sqlx.contract"), TypeName::new("Recorded"));
+
+/// The content type of a fixture's bytes: no declaration states their format,
+/// so they are stated as bytes and nothing more.
+pub const RAW_BYTES: MediaType = MediaType::new("application/octet-stream");
 
 /// The instant every event carries unless a clause supplies its own.
 pub const OCCURRED_AT_MICROSECOND: i64 = 1_700_000_000_123_456;
@@ -48,6 +52,8 @@ fn event(
     AppendingEvent {
         sequence,
         event_type,
+        content_type: RAW_BYTES,
+        revision: 1,
         payload: Bytes::from_static(payload),
         occurred_at,
     }
@@ -65,6 +71,8 @@ pub struct Stored {
     sequence: u64,
     global_sequence: u64,
     event_type: MaterializedPath,
+    content_type: String,
+    revision: u32,
     payload: Bytes,
     occurred_at: Timestamp,
 }
@@ -78,6 +86,8 @@ pub async fn content(store: &Journal) -> Vec<Stored> {
             sequence: event.sequence,
             global_sequence: event.global_sequence,
             event_type: event.event_type,
+            content_type: event.content_type,
+            revision: event.revision,
             payload: event.payload,
             occurred_at: event.occurred_at,
         })

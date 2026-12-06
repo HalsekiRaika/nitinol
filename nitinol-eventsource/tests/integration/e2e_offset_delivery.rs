@@ -138,12 +138,11 @@ async fn append_evt(store: &InMemoryEventStore, agg_id: &AggregateId, sequence: 
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Evt>(
                 sequence,
-                event_type: EventType::new(Family::new("e2e.ckpt"), TypeName::new("Evt")),
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append must succeed");

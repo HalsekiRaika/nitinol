@@ -192,6 +192,11 @@ fn a_snapshot(aggregate_id: &AggregateId, sequence: u64) -> PersistedSnapshot {
         sequence,
         payload: Bytes::from_static(b"state"),
         created_at: jiff::Timestamp::now(),
+        snapshot_type: "fixture.Snapshot"
+            .parse()
+            .expect("a dotted path of identifiers is a materialized path"),
+        content_type: "application/octet-stream".to_owned(),
+        revision: 1,
     }
 }
 

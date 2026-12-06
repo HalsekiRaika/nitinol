@@ -12,13 +12,16 @@ use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use nitinol_persistence::store::{EventStore, InMemoryEventStore};
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, MaterializedPath, TypeName,
+    AggregateId, AppendingEvent, EventType, Family, LoadQuery, MaterializedPath, MediaType,
+    TypeName,
 };
 
 fn make_event(sequence: u64, event_type: EventType, payload: &'static [u8]) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type,
+        content_type: MediaType::new("application/octet-stream"),
+        revision: 1,
         payload: Bytes::from_static(payload),
         occurred_at: Timestamp::now(),
     }

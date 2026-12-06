@@ -31,7 +31,7 @@ use nitinol_conformance::{
 };
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, Event, ExecError, Query,
+    Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, ExecError, Query,
 };
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::provider::PersistenceProvider;
@@ -326,12 +326,11 @@ impl DirectInterpreter {
         let mut appending = Vec::with_capacity(events.len());
         for event in &events {
             sequence += 1;
-            appending.push(AppendingEvent {
+            appending.push(AppendingEvent::of::<LedgerEvent>(
                 sequence,
-                event_type: <LedgerEvent as Event>::EVENT_TYPE,
-                payload: event.encode(),
-                occurred_at: jiff::Timestamp::now(),
-            });
+                event.encode(),
+                jiff::Timestamp::now(),
+            ));
         }
 
         match self.store.append(self.ledger.as_str(), appending).await {

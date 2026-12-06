@@ -34,11 +34,13 @@ use jiff::Timestamp;
 
 use super::delivery;
 use delivery::{
-    append_decided_to, scope_of, spawn_hosted, Operations, Recorded, Shelf, ShelvingSaga,
-    PROBE_INTERVAL, PROBE_TIMEOUT, SHELF_SUFFIX,
+    append_decided_to, scope_of, spawn_hosted, DeliveryCodec, Operations, Recorded, Shelf,
+    ShelfSnapshot, ShelvingSaga, PROBE_INTERVAL, PROBE_TIMEOUT, SHELF_SUFFIX,
 };
 
+use nitinol_eventsource::codec::Format;
 use nitinol_eventsource::system::EventSourceSystem;
+use nitinol_eventsource::Snapshot;
 use nitinol_persistence::provider::{PersistenceProvider, SagaOffsetSlot, Store};
 use nitinol_persistence::store::{InMemoryStore, Journal, OffsetScope, OffsetStore};
 use nitinol_persistence::{AggregateId, LoadQuery, PersistedSnapshot};
@@ -113,6 +115,9 @@ async fn a_decision_for_a_latest_aggregate_lands_on_the_state_its_snapshot_recov
                     .expect("a fixture snapshot encodes"),
             ),
             created_at: Timestamp::now(),
+            snapshot_type: ShelfSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: DeliveryCodec::CONTENT_TYPE.as_str().to_owned(),
+            revision: ShelfSnapshot::REVISION,
         })
         .await
         .expect("saving through the system's snapshot persistor succeeds");

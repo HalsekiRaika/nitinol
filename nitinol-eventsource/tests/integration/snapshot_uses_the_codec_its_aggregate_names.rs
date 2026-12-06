@@ -261,6 +261,9 @@ async fn an_activation_restores_through_the_codec_the_aggregate_names() {
             sequence: 2,
             payload: encode_capture(&Counter { value: 100 }),
             created_at: jiff::Timestamp::now(),
+            snapshot_type: CounterSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: CounterSnapshotCodec::CONTENT_TYPE.as_str().to_owned(),
+            revision: CounterSnapshot::REVISION,
         })
         .await
         .expect("saving the snapshot must succeed");
@@ -302,6 +305,9 @@ async fn a_restore_and_a_delta_replay_use_their_own_codecs() {
                 sequence: 2,
                 payload: encode_capture(&Counter { value: 100 }),
                 created_at: jiff::Timestamp::now(),
+                snapshot_type: CounterSnapshot::SNAPSHOT_TYPE.to_path(),
+                content_type: CounterSnapshotCodec::CONTENT_TYPE.as_str().to_owned(),
+                revision: CounterSnapshot::REVISION,
             })
             .await
             .expect("saving the snapshot must succeed");

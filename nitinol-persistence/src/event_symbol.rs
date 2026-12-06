@@ -120,7 +120,11 @@ pub const fn is_verbatim_event_symbol(s: &str) -> bool {
 ///
 /// `content_type` is the content type that codec writes, and is required.
 /// `revision` is the revision of the record's wire shape, may follow it, and is
-/// 1 when omitted. Both are carried into the entry.
+/// 1 when omitted. Both are written once, as the constants `CONTENT_TYPE` and
+/// `REVISION` the macro places beside the identity with its visibility, and
+/// from there carried into the entry. The record's `SystemEvent`
+/// implementation names those constants for the rows it writes, so the entry
+/// and the rows cannot state two different values.
 ///
 /// # Arms
 ///
@@ -164,9 +168,11 @@ pub const fn is_verbatim_event_symbol(s: &str) -> bool {
 /// # One call per module
 ///
 /// The registry entry and the uniqueness symbol are written to the fixed
-/// identifiers `ENTRY` and `CLAIMS_THE_PATH` inside an anonymous `const`
-/// (`macro_rules!` cannot invent a fresh identifier per call), so a second
-/// invocation in the same module redeclares them. Reserve one module per call.
+/// identifiers `ENTRY` and `CLAIMS_THE_PATH` inside an anonymous `const`, and
+/// the content type and revision to the fixed identifiers `CONTENT_TYPE` and
+/// `REVISION` in the calling module itself (`macro_rules!` cannot invent a
+/// fresh identifier per call), so a second invocation in the same module
+/// redeclares them. Reserve one module per call.
 ///
 /// Reachable only through `nitinol_persistence::__private`; it is not a user
 /// surface. A user declaration reaches the same three things through
@@ -203,6 +209,12 @@ macro_rules! reserved_event {
             $crate::TypeName::new($type_name),
         );
 
+        /// The content type every row of this record is written in.
+        $vis const CONTENT_TYPE: $crate::MediaType = $crate::MediaType::new($content_type);
+
+        /// The revision of this record's wire shape every row is written at.
+        $vis const REVISION: u32 = $crate::reserved_event!(@revision $($revision)?);
+
         const _: () = {
             #[$crate::__private::linkme::distributed_slice($crate::EVENT_REGISTRY)]
             #[linkme(crate = $crate::__private::linkme)]
@@ -211,8 +223,8 @@ macro_rules! reserved_event {
                     concat!(module_path!(), "::", stringify!($declared_by)),
                     $crate::DeclarationKind::Event,
                     $ident,
-                    $crate::reserved_event!(@revision $($revision)?),
-                    $crate::MediaType::new($content_type),
+                    REVISION,
+                    CONTENT_TYPE,
                 );
 
             // `concat!` takes literals, so the prefix is spelled here as well

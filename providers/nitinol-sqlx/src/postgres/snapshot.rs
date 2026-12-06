@@ -24,10 +24,11 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use nitinol_persistence::error::SnapshotError;
 use nitinol_persistence::store::SnapshotStore;
-use nitinol_persistence::{AggregateId, PersistedSnapshot};
+use nitinol_persistence::{AggregateId, MaterializedPath, PersistedSnapshot};
 use sqlx::PgPool;
 
 use super::failure::Failure;
+use super::load::MalformedEventType;
 use super::numbering;
 use super::timestamp::Instant;
 
@@ -78,23 +79,31 @@ impl SnapshotStore for PostgresSnapshotStore {
 
 /// Make `snapshot` the row its aggregate has.
 ///
-/// The three values one save wrote are set together, so no load can read a
-/// position from this save beside a state from the one before it.
+/// The values one save wrote are set together, so no load can read a position
+/// from this save beside a state from the one before it, or a state beside the
+/// type, content type and revision another save stated for its own.
 async fn replace(pool: &PgPool, snapshot: PersistedSnapshot) -> Result<(), Failure> {
     sqlx::query(
         r#"
-        INSERT INTO nitinol_snapshot (aggregate_id, sequence, payload, created_at)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO nitinol_snapshot
+            (aggregate_id, sequence, payload, created_at, snapshot_type, content_type, revision)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT (aggregate_id) DO UPDATE
-           SET sequence   = EXCLUDED.sequence,
-               payload    = EXCLUDED.payload,
-               created_at = EXCLUDED.created_at
+           SET sequence      = EXCLUDED.sequence,
+               payload       = EXCLUDED.payload,
+               created_at    = EXCLUDED.created_at,
+               snapshot_type = EXCLUDED.snapshot_type,
+               content_type  = EXCLUDED.content_type,
+               revision      = EXCLUDED.revision
         "#,
     )
     .bind(snapshot.aggregate_id.as_str())
     .bind(numbering::to_bigint("sequence", snapshot.sequence)?)
     .bind(snapshot.payload.as_ref())
     .bind(Instant::try_from(snapshot.created_at)?)
+    .bind(snapshot.snapshot_type.to_string())
+    .bind(snapshot.content_type.as_str())
+    .bind(numbering::to_integer("revision", snapshot.revision)?)
     .execute(pool)
     .await?;
 
@@ -113,7 +122,7 @@ async fn stored(
 ) -> Result<Option<PersistedSnapshot>, Failure> {
     let row: Option<StoredSnapshot> = sqlx::query_as(
         r#"
-        SELECT sequence, payload, created_at
+        SELECT sequence, payload, created_at, snapshot_type, content_type, revision
           FROM nitinol_snapshot
          WHERE aggregate_id = $1
         "#,
@@ -135,13 +144,27 @@ struct StoredSnapshot {
     sequence: i64,
     payload: Vec<u8>,
     created_at: Instant,
+    snapshot_type: String,
+    content_type: String,
+    revision: i32,
 }
 
 fn restore(aggregate_id: &AggregateId, row: StoredSnapshot) -> Result<PersistedSnapshot, Failure> {
+    let snapshot_type = row
+        .snapshot_type
+        .parse::<MaterializedPath>()
+        .map_err(|source| MalformedEventType {
+            path: row.snapshot_type,
+            source,
+        })?;
+
     Ok(PersistedSnapshot {
         aggregate_id: aggregate_id.clone(),
         sequence: numbering::from_bigint("sequence", row.sequence)?,
         payload: Bytes::from(row.payload),
         created_at: Timestamp::try_from(row.created_at)?,
+        snapshot_type,
+        content_type: row.content_type,
+        revision: numbering::from_integer("revision", row.revision)?,
     })
 }

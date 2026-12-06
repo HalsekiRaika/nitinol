@@ -168,13 +168,12 @@ impl OvertakenStore {
         inner
             .append(
                 id.as_str(),
-                vec![AppendingEvent {
-                    sequence: 1,
-                    event_type: Incremented::EVENT_TYPE,
-                    payload: <JsonCodec as Codec<Incremented>>::encode(&Incremented)
+                vec![AppendingEvent::of::<Incremented>(
+                    1,
+                    <JsonCodec as Codec<Incremented>>::encode(&Incremented)
                         .expect("encoding the seed event must succeed"),
-                    occurred_at: jiff::Timestamp::now(),
-                }],
+                    jiff::Timestamp::now(),
+                )],
             )
             .await
             .expect("seeding the genesis event must succeed");

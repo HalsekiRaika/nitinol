@@ -3,19 +3,20 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use bytes::Bytes;
 use nitinol_contract::Event;
-use nitinol_persistence::{EventType, MaterializedPath};
+use nitinol_persistence::envelope::decode_event;
+use nitinol_persistence::{EventType, LoadedEvent, MaterializedPath};
 
-use crate::codec;
+use crate::error::CodecError;
 use crate::projection::context::ProjectionContext;
 use crate::projection::projector::Projector;
 
 /// Type-erased event dispatch entry used during catch-up.
 ///
 /// Each registered event type produces one `EventTypeHandler`.  The handler
-/// decodes raw bytes from the event store and delegates to the corresponding
-/// `Projector<E, Tx>::project` implementation.
+/// reads a row of the event store back as its event type — checking the
+/// content type and revision the row states before decoding it — and delegates
+/// to the corresponding `Projector<E, Tx>::project` implementation.
 #[async_trait]
 pub(crate) trait EventTypeHandler<P, Tx>: Send + Sync
 where
@@ -27,7 +28,7 @@ where
     async fn handle(
         &self,
         projector: &mut P,
-        payload: Bytes,
+        row: LoadedEvent,
         ctx: &mut ProjectionContext<'_, Tx>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
 }
@@ -74,11 +75,12 @@ where
     async fn handle(
         &self,
         projector: &mut P,
-        payload: Bytes,
+        row: LoadedEvent,
         ctx: &mut ProjectionContext<'_, Tx>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let event = codec::decode::<E::Codec, E>(&payload)
-            .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
+        let event = decode_event::<E>(&row).map_err(|e| {
+            Box::new(CodecError::Row(e)) as Box<dyn std::error::Error + Send + Sync>
+        })?;
         projector
             .project(event, ctx)
             .await

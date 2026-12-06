@@ -608,7 +608,7 @@ mod tests {
 
     use bytes::Bytes;
     use nitinol_persistence::store::InMemoryEventStore;
-    use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+    use nitinol_persistence::{AppendingEvent, EventType, Family, MediaType, TypeName};
     use nitinol_runtime::{ProcessSystem, Props};
 
     use crate::durable_stream::DurableSubscription;
@@ -693,6 +693,8 @@ mod tests {
                             Family::new("poller.test"),
                             TypeName::new("Appended"),
                         ),
+                        content_type: MediaType::new("application/octet-stream"),
+                        revision: 1,
                         payload: Bytes::new(),
                         occurred_at: jiff::Timestamp::now(),
                     }],

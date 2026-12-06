@@ -119,16 +119,15 @@ async fn append_requested(store: &Journal, stream: &AggregateId, sequence: u64, 
     store
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Requested>(
                 sequence,
-                event_type: Requested::EVENT_TYPE,
-                payload: serde_json::to_vec(&Requested {
+                serde_json::to_vec(&Requested {
                     order: order.to_owned(),
                 })
                 .map(Bytes::from)
                 .expect("encode Requested must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Requested must succeed");

@@ -7,6 +7,8 @@
 mod arc_handle_api_removed;
 #[path = "integration/checkpoint_api_removed.rs"]
 mod checkpoint_api_removed;
+#[path = "integration/envelope.rs"]
+mod envelope;
 #[path = "integration/event_registry.rs"]
 mod event_registry;
 #[path = "integration/event_registry_constructors_are_not_public.rs"]

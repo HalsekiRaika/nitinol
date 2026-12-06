@@ -193,12 +193,11 @@ async fn append<E: Event + Serialize>(
     store
         .append(
             upstream_key.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<E>(
                 sequence,
-                event_type: E::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending a test event must succeed");

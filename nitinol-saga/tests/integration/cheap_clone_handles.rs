@@ -226,14 +226,13 @@ async fn append_probe(store: &Journal, sequence: u64, set: Option<&str>) {
     store
         .append(
             UPSTREAM,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Probe>(
                 sequence,
-                event_type: Probe::EVENT_TYPE,
-                payload: serde_json::to_vec(&probe)
+                serde_json::to_vec(&probe)
                     .map(Bytes::from)
                     .expect("encoding a fixture probe succeeds"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending a fixture probe succeeds");

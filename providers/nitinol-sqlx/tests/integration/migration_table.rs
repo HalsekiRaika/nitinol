@@ -7,7 +7,7 @@
 //!   Scenario: the record is nitinol_migrations
 //!     Given an empty schema
 //!     When PostgresEventStore::migrate runs
-//!     Then nitinol_migrations records versions 1 to 4 with success = true
+//!     Then nitinol_migrations records versions 1 to 5 with success = true
 //!     And no table named _sqlx_migrations exists
 //!
 //!   Scenario: an application's migrations live beside the provider's

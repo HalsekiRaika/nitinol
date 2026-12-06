@@ -82,6 +82,8 @@ pub async fn append_range(
         .map(|sequence| AppendingEvent {
             sequence,
             event_type,
+            content_type: MediaType::new("application/octet-stream"),
+            revision: 1,
             payload: Bytes::new(),
             occurred_at: jiff::Timestamp::now(),
         })

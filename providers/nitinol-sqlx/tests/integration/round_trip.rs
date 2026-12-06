@@ -1,5 +1,5 @@
 //! What a column has to give back unchanged: the instant an event occurred at,
-//! and the path of the type it carries.
+//! the path of the type it carries, and the content type and revision it states.
 //!
 //! ```gherkin
 //!   Scenario: occurred_at survives the column
@@ -20,6 +20,11 @@
 //!     When the stream is loaded
 //!     Then the row is served with the path it carried
 //!     And a typed read of another type leaves it out
+//!
+//!   Scenario: the envelope survives the columns
+//!     Given rows appended with different content types and revisions
+//!     When they are read back
+//!     Then each one carries the content type and revision it was appended with
 //!
 //!   Scenario: a row whose type column is not a path
 //!     Given rows carrying `a..b` and the empty string, between rows that are
@@ -51,8 +56,8 @@ use nitinol_eventsource::Event;
 use nitinol_persistence::error::LoadError;
 use nitinol_persistence::store::{Journal, TypedLoad};
 use nitinol_persistence::{
-    EventType, Family, LoadQuery, LoadedEvent, MaterializedPath, MaterializedPathParseError,
-    TypeName,
+    AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, MaterializedPath,
+    MaterializedPathParseError, TypeName,
 };
 use nitinol_sqlx::{MalformedEventType, PostgresEventStore};
 use sqlx::PgPool;
@@ -101,6 +106,10 @@ impl Codec<Known> for Utf8 {
 /// Writes one row into the journal past the store, with the type column
 /// holding exactly `event_type`.
 ///
+/// Every row states the content type and revision `Known` declares, whatever
+/// its path: a typed read that kept a row of another path would then read it
+/// as one more `Known` value rather than refuse it.
+///
 /// The schema is fresh, so a clause numbers the global positions itself from
 /// one; nothing appends through the store afterwards.
 async fn written_by_hand(
@@ -113,14 +122,17 @@ async fn written_by_hand(
     sqlx::query(
         r#"
         INSERT INTO nitinol_journal
-            (persistence_id, sequence_number, global_sequence, event_type, payload, occurred_at)
-        VALUES ($1, $2, $2, $3, $4, '2023-11-14 22:13:20+00'::timestamptz)
+            (persistence_id, sequence_number, global_sequence, event_type, payload, occurred_at,
+             content_type, revision)
+        VALUES ($1, $2, $2, $3, $4, '2023-11-14 22:13:20+00'::timestamptz, $5, $6)
         "#,
     )
     .bind(stream)
     .bind(sequence)
     .bind(event_type)
     .bind(payload)
+    .bind(Utf8::CONTENT_TYPE.as_str())
+    .bind(i32::try_from(Known::REVISION).expect("a fixture revision fits in INTEGER"))
     .execute(pool)
     .await
     .expect("the schema this clause was handed must take a row written by hand");
@@ -393,4 +405,50 @@ fn microseconds(count: i64) -> Timestamp {
 fn nanoseconds(count: i128) -> Timestamp {
     Timestamp::from_nanosecond(count)
         .expect("a nanosecond count inside the supported range is a timestamp")
+}
+
+#[tokio::test]
+async fn the_content_type_and_revision_each_row_was_appended_with_come_back() {
+    const STREAM: &str = "sqlx.round-trip.envelope";
+
+    let Some(backend) = harness::postgres_backend().await else {
+        return;
+    };
+    let store = backend.bring_up_store().await;
+    committed(
+        &store,
+        STREAM,
+        vec![
+            AppendingEvent::of::<Known>(1, Bytes::from_static(b"known"), Timestamp::UNIX_EPOCH),
+            AppendingEvent {
+                sequence: 2,
+                event_type: BARE,
+                content_type: MediaType::new("application/vnd.round-trip.bare+json; charset=utf-8"),
+                revision: 7,
+                payload: Bytes::from_static(b"bare"),
+                occurred_at: Timestamp::UNIX_EPOCH,
+            },
+        ],
+    )
+    .await;
+
+    let served: Vec<(u64, String, u32)> = observe(&store, LoadQuery::by_stream(STREAM))
+        .await
+        .into_iter()
+        .map(|event| (event.sequence, event.content_type, event.revision))
+        .collect();
+
+    assert_eq!(
+        served,
+        vec![
+            (1, "text/plain".to_owned(), 1),
+            (
+                2,
+                "application/vnd.round-trip.bare+json; charset=utf-8".to_owned(),
+                7
+            ),
+        ],
+        "each row comes back with the content type it was appended with, as the same string, \
+         and the revision it was appended with"
+    );
 }

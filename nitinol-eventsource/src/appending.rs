@@ -3,8 +3,9 @@
 //! The counterpart of [`SystemEvent::appending`](crate::SystemEvent::appending)
 //! for the user-facing side: everything a row of a domain event carries beyond
 //! its position and instant is settled by the declaration alone — the identity
-//! is [`Event::EVENT_TYPE`] and the bytes are whatever the codec it names
-//! writes — so the event builds its own row.
+//! is [`Event::EVENT_TYPE`], the bytes are whatever the codec it names writes,
+//! and the content type and revision the row states are that codec's and
+//! [`Event::REVISION`] — so the event builds its own row.
 //!
 //! It is stated here rather than on [`Event`] itself for two reasons. A user
 //! codec can refuse, and *what a refusal means* — its classification into
@@ -44,11 +45,10 @@ impl<E: Event> EventAppending for E {
         sequence: u64,
         occurred_at: Timestamp,
     ) -> Result<AppendingEvent, CodecError> {
-        Ok(AppendingEvent {
+        Ok(AppendingEvent::of::<E>(
             sequence,
-            event_type: <E as Event>::EVENT_TYPE,
-            payload: codec::encode::<E::Codec, E>(self)?,
+            codec::encode::<E::Codec, E>(self)?,
             occurred_at,
-        })
+        ))
     }
 }

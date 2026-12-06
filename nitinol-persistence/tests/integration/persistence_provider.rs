@@ -93,7 +93,8 @@ use nitinol_persistence::store::{
     InMemoryStore, Journal, OffsetScope, OffsetStore, SnapshotStore,
 };
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, PersistedSnapshot, TypeName,
+    AggregateId, AppendingEvent, EventType, Family, LoadQuery, MediaType, PersistedSnapshot,
+    TypeName,
 };
 
 /// The one event type these clauses append.
@@ -103,6 +104,8 @@ fn a_fact(sequence: u64, payload: &'static [u8]) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type: A_FACT,
+        content_type: MediaType::new("application/octet-stream"),
+        revision: 1,
         payload: Bytes::from_static(payload),
         occurred_at: Timestamp::now(),
     }
@@ -118,6 +121,11 @@ fn a_snapshot(
         sequence,
         payload: Bytes::from_static(payload),
         created_at: Timestamp::now(),
+        snapshot_type: "fixture.Snapshot"
+            .parse()
+            .expect("a dotted path of identifiers is a materialized path"),
+        content_type: "application/octet-stream".to_owned(),
+        revision: 1,
     }
 }
 

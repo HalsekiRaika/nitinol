@@ -37,7 +37,7 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType, Family, MediaType, TypeName};
 
 const A_FACT: EventType = EventType::new(Family::new("event_store.head"), TypeName::new("Fact"));
 
@@ -48,6 +48,8 @@ fn a_fact(sequence: u64) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type: A_FACT,
+        content_type: MediaType::new("application/octet-stream"),
+        revision: 1,
         payload: Bytes::from_static(b"payload"),
         occurred_at: Timestamp::now(),
     }

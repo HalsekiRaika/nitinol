@@ -171,12 +171,11 @@ impl AppendFailsWithBackendError {
         inner
             .append(
                 id.as_str(),
-                vec![AppendingEvent {
-                    sequence: 1,
-                    event_type: Incremented::EVENT_TYPE,
+                vec![AppendingEvent::of::<Incremented>(
+                    1,
                     payload,
-                    occurred_at: jiff::Timestamp::now(),
-                }],
+                    jiff::Timestamp::now(),
+                )],
             )
             .await
             .expect("seeding the genesis event must succeed");

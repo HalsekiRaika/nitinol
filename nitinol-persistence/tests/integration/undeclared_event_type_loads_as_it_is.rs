@@ -94,12 +94,11 @@ fn instant(nth: u64) -> Timestamp {
 }
 
 fn row<E: Event>(sequence: u64, payload: &'static str) -> AppendingEvent {
-    AppendingEvent {
+    AppendingEvent::of::<E>(
         sequence,
-        event_type: E::EVENT_TYPE,
-        payload: Bytes::from_static(payload.as_bytes()),
-        occurred_at: instant(sequence),
-    }
+        Bytes::from_static(payload.as_bytes()),
+        instant(sequence),
+    )
 }
 
 /// `Declared`, then `Stranger`, then `Declared`, in one stream.

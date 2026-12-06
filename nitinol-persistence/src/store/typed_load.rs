@@ -7,8 +7,9 @@ use std::task::{ready, Context, Poll};
 
 use futures_core::Stream;
 use jiff::Timestamp;
-use nitinol_contract::{Codec, Event};
+use nitinol_contract::Event;
 
+use crate::envelope::decode_event;
 use crate::error::LoadError;
 use crate::event::LoadedEvent;
 use crate::query::{LoadQuery, Typed};
@@ -124,6 +125,11 @@ pub trait TypedLoad: sealed::Sealed {
     ///   row's place, and the rows after it are still read. Skipping it would
     ///   let a consumer that moves its progress past the rows it was served
     ///   lose the row without ever being told.
+    /// - A row stating a content type or revision other than the ones `E`
+    ///   declares is a [`LoadError::ContentTypeMismatch`] or a
+    ///   [`LoadError::UnsupportedRevision`] in that row's place, raised before
+    ///   its payload is decoded, and the rows after it are still read, for the
+    ///   same reason.
     ///
     /// Fixed by `nitinol-persistence/tests/integration/typed_load.rs` against
     /// the reference implementation.
@@ -175,21 +181,14 @@ impl<E: Event> Stream for TypedRows<'_, E> {
 }
 
 fn decoded<E: Event>(row: LoadedEvent) -> Result<TypedEvent<E>, LoadError> {
-    match <E::Codec as Codec<E>>::decode(&row.payload) {
-        Ok(event) => Ok(TypedEvent {
-            stream_key: row.stream_key,
-            sequence: row.sequence,
-            global_sequence: row.global_sequence,
-            occurred_at: row.occurred_at,
-            event,
-        }),
-        Err(source) => Err(LoadError::Decode {
-            event_type: row.event_type,
-            stream_key: row.stream_key,
-            global_sequence: row.global_sequence,
-            source: Box::new(source),
-        }),
-    }
+    let event = decode_event::<E>(&row)?;
+    Ok(TypedEvent {
+        stream_key: row.stream_key,
+        sequence: row.sequence,
+        global_sequence: row.global_sequence,
+        occurred_at: row.occurred_at,
+        event,
+    })
 }
 
 mod sealed {

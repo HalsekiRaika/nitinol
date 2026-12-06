@@ -30,6 +30,26 @@
 //! binary linked. `#[derive(Event)]` writes that declaration for a domain type,
 //! and the framework writes it for the records it journals itself.
 //!
+//! # What a row states
+//!
+//! Every journal row carries `content_type` — the media type its payload is
+//! written in — and `revision` — the revision of the declaration's wire shape
+//! it is written at — beside its `event_type`. A reader in any language can
+//! therefore choose a decoder from those two columns alone, without the Rust
+//! declaration in hand. A snapshot row carries the same two and the
+//! `snapshot_type` path of the value it holds.
+//!
+//! Migration 5 adds those columns as required, with no default, so it fails on
+//! a table that already holds rows. Before upgrading such a database, move the
+//! journal's rows aside and empty the journal and snapshot tables, run
+//! `migrate`, and put the journal's rows back with `content_type` and
+//! `revision` filled `event_type` by `event_type` — the content type that
+//! event's codec writes in and the revision its declaration is at. A row whose
+//! format nobody can state gets `application/octet-stream` and revision 1;
+//! reading it then stops with a content type mismatch instead of decoding
+//! bytes under a guess. Snapshots need no backfill: they are a cache, and the
+//! aggregates replay from their events.
+//!
 //! The pool is the caller's. The concurrency the store is judged on is the
 //! concurrency the pool allows, so how many connections a deployment gives it —
 //! and how it authenticates — stays a decision this crate does not make. `sqlx`

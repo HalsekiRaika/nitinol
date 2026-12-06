@@ -150,7 +150,7 @@ impl<A> UpstreamSource<A> {
         if !loaded.event_type.matches_type(self.event_type) {
             return None;
         }
-        match (self.decode)(&loaded.payload) {
+        match (self.decode)(loaded) {
             Ok(input) => Some(input),
             Err(e) => {
                 // Reported and skipped, which is the whole of the handling:
@@ -163,7 +163,7 @@ impl<A> UpstreamSource<A> {
                     event_type = %self.event_type,
                     upstream_key = loaded.stream_key.as_str(),
                     upstream_sequence = loaded.sequence,
-                    "saga could not decode an observed record; skipping it",
+                    "saga could not read an observed record; skipping it",
                 );
                 None
             }

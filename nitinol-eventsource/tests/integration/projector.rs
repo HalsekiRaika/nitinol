@@ -142,12 +142,11 @@ async fn append_counted(store: &InMemoryEventStore, agg_id: &AggregateId, sequen
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Counted>(
                 sequence,
-                event_type: EventType::new(Family::new(""), TypeName::new("Counted")),
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append must succeed");
@@ -157,12 +156,11 @@ async fn append_labeled(store: &InMemoryEventStore, agg_id: &AggregateId, sequen
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Labeled>(
                 sequence,
-                event_type: EventType::new(Family::new(""), TypeName::new("Labeled")),
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append must succeed");
@@ -452,6 +450,8 @@ async fn projector_dispatches_on_the_declaration_a_row_carries_and_not_its_desce
             vec![AppendingEvent {
                 sequence: 1,
                 event_type: EventType::new(Family::new("Counted"), TypeName::new("Created")),
+                content_type: MediaType::new("application/octet-stream"),
+                revision: 1,
                 payload: Bytes::new(),
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -543,6 +543,8 @@ async fn append_undeclared(store: &InMemoryEventStore, agg_id: &AggregateId, seq
             vec![AppendingEvent {
                 sequence,
                 event_type: UNDECLARED,
+                content_type: MediaType::new("application/octet-stream"),
+                revision: 1,
                 payload: Bytes::from_static(b"no handler reads this"),
                 occurred_at: jiff::Timestamp::now(),
             }],

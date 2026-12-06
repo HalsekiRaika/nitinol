@@ -41,14 +41,13 @@
 use bytes::Bytes;
 use futures_core::future::BoxFuture;
 use futures_util::TryStreamExt;
-use jiff::Timestamp;
 use nitinol_persistence::provider::{
     PersistenceProvider, ProjectionOffsetSlot, SagaOffsetSlot, SnapshotSlot, Store,
 };
 use nitinol_persistence::store::{Album, Journal, OffsetScope, OffsetStore};
 use nitinol_persistence::{AggregateId, LoadQuery, PersistedSnapshot};
 
-use crate::fixture::fact;
+use crate::fixture::{self, fact};
 use crate::offset::fixture::framework_owned;
 use crate::offset::OffsetStoreUnderTest;
 use crate::snapshot::SnapshotStoreUnderTest;
@@ -395,12 +394,7 @@ async fn saved_snapshot(
     payload: &'static [u8],
 ) {
     store
-        .save(PersistedSnapshot {
-            aggregate_id: aggregate.clone(),
-            sequence,
-            payload: Bytes::from_static(payload),
-            created_at: Timestamp::now(),
-        })
+        .save(fixture::snapshot(aggregate, sequence, payload))
         .await
         .unwrap_or_else(|failure| {
             panic!(

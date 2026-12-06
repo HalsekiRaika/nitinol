@@ -18,6 +18,8 @@ use crate::scheduler::TimerName;
 /// - [`TYPE_NAME`](Self::TYPE_NAME) and [`CODEC_NAME`](Self::CODEC_NAME) are
 ///   written beside the payload, so the fact says what it holds. A firing whose
 ///   names do not match the current declaration is refused, not guessed at.
+/// - The content type and revision a stored row states belong to the outer
+///   schedule fact the message is persisted inside, not to the message.
 pub trait DeadlineMessage: Sized + Send + Sync + 'static {
     /// The name this message type claims on the wire.
     ///

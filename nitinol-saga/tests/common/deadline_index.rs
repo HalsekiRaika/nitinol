@@ -48,7 +48,7 @@ use nitinol_saga::{
 use crate::common::{
     encode_lifecycle_ended, encode_schedule_scheduled, schedule_kind_of, schedule_transition,
     CancelledMarkerPayload, FiredMarkerPayload, JsonCodec, ScheduleKind, ScheduleMarkerPayload,
-    LIFECYCLE_MARKER, SCHEDULE_MARKER,
+    FRAMEWORK_RECORD_CONTENT_TYPE, LIFECYCLE_MARKER, SCHEDULE_MARKER,
 };
 
 /// Poll interval every host here is wired with. It is the delivery host's
@@ -284,6 +284,8 @@ pub async fn seed_scheduled_as(
         AppendingEvent {
             sequence,
             event_type: SCHEDULE_MARKER,
+            content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+            revision: 1,
             payload: encode_schedule_scheduled(
                 saga_id,
                 &TimerName::new(name),
@@ -336,6 +338,8 @@ pub async fn seed_cancelled(journal: &Journal, saga_id: &SagaId, sequence: u64, 
         AppendingEvent {
             sequence,
             event_type: SCHEDULE_MARKER,
+            content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+            revision: 1,
             payload: encode_schedule_kind(ScheduleKind::Cancelled(CancelledMarkerPayload {
                 saga_id: saga_id.as_str().to_owned(),
                 name: name.to_owned(),
@@ -355,6 +359,8 @@ pub async fn seed_fired(journal: &Journal, saga_id: &SagaId, sequence: u64, name
         AppendingEvent {
             sequence,
             event_type: SCHEDULE_MARKER,
+            content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+            revision: 1,
             payload: encode_schedule_kind(ScheduleKind::Fired(FiredMarkerPayload {
                 saga_id: saga_id.as_str().to_owned(),
                 name: name.to_owned(),
@@ -374,6 +380,8 @@ pub async fn seed_ended(journal: &Journal, saga_id: &SagaId, sequence: u64) -> u
         AppendingEvent {
             sequence,
             event_type: LIFECYCLE_MARKER,
+            content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+            revision: 1,
             payload: encode_lifecycle_ended(),
             occurred_at: jiff::Timestamp::now(),
         },
@@ -389,12 +397,11 @@ pub async fn append_trigger(journal: &Journal, stream: &str, sequence: u64, trig
     journal
         .append(
             stream,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Trigger>(
                 sequence,
-                event_type: Trigger::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Trigger must succeed");

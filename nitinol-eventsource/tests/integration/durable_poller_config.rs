@@ -72,12 +72,11 @@ async fn append_evt(store: &InMemoryEventStore, key: &str, sequence: u64) {
     store
         .append(
             key,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Evt>(
                 sequence,
-                event_type: Evt::EVENT_TYPE,
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append must succeed");

@@ -78,6 +78,39 @@ impl Event for Unwritable {
     type Codec = RefusingCodec;
 }
 
+#[derive(Clone)]
+struct Repriced;
+
+/// A format other than the one every other fixture here names, so a row that
+/// carried a fixed content type rather than the codec's own is seen.
+struct VendorJson;
+
+impl Format for VendorJson {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/vnd.shop.order+json");
+}
+
+impl Codec<Repriced> for VendorJson {
+    type Error = std::convert::Infallible;
+
+    fn encode(_: &Repriced) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from_static(b"{}"))
+    }
+
+    fn decode(_: &[u8]) -> Result<Repriced, Self::Error> {
+        Ok(Repriced)
+    }
+}
+
+/// Declared at a raised revision, so a row that only ever carried the default
+/// is seen.
+impl Event for Repriced {
+    const EVENT_TYPE: EventType =
+        EventType::new(Family::new("shop.order"), TypeName::new("Repriced"));
+    const REVISION: u32 = 3;
+
+    type Codec = VendorJson;
+}
+
 /// Given an event and the position and instant it is being written at, When it
 /// builds its row, Then the row carries those two verbatim, the identity its
 /// declaration states, and exactly the bytes its own codec wrote.
@@ -106,6 +139,33 @@ fn the_row_a_user_event_builds_carries_its_declaration_and_its_codecs_bytes() {
         appending.payload,
         <TextCodec as Codec<Noted>>::encode(&Noted).expect("direct encode must succeed"),
         "the row must carry the codec's bytes verbatim — nothing wraps or re-encodes them"
+    );
+}
+
+/// Given an event whose codec names a content type and whose declaration
+/// states a revision, When it builds its row, Then the row carries both — the
+/// user writes neither, and there is no default to fall back on.
+#[test]
+fn the_row_a_user_event_builds_carries_its_codecs_content_type_and_its_revision() {
+    let occurred_at = jiff::Timestamp::from_second(0).expect("epoch must be a valid timestamp");
+
+    let revised = Repriced
+        .appending(1, occurred_at)
+        .expect("an event whose codec succeeds must build its row");
+    let unrevised = Noted
+        .appending(1, occurred_at)
+        .expect("an event whose codec succeeds must build its row");
+
+    assert_eq!(
+        (revised.content_type, revised.revision),
+        (MediaType::new("application/vnd.shop.order+json"), 3),
+        "the row must carry the content type its codec names and the revision its \
+         declaration states"
+    );
+    assert_eq!(
+        (unrevised.content_type, unrevised.revision),
+        (MediaType::new("application/octet-stream"), 1),
+        "an event stating no revision is written at revision 1"
     );
 }
 

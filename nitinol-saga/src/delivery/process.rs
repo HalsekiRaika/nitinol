@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 
-use nitinol_eventsource::codec;
 use nitinol_eventsource::system::ContingentSystem;
 use nitinol_eventsource::Event;
+use nitinol_persistence::envelope::decode_event;
 use nitinol_persistence::store::{Journal, OffsetScope, OffsetStore};
 use nitinol_persistence::{LoadQuery, LoadedEvent};
 use nitinol_runtime::process::{Driver, Process, ProcessContext, Receive};
@@ -259,7 +259,7 @@ where
             return RecordOutcome::Finished { position };
         }
 
-        let event = match codec::decode::<<S::Event as Event>::Codec, S::Event>(&loaded.payload) {
+        let event = match decode_event::<S::Event>(&loaded) {
             Ok(event) => event,
             Err(failure) => {
                 return RecordOutcome::Held(Hold::permanent(

@@ -185,12 +185,11 @@ async fn append_raw(store: &Journal, stream: &AggregateId, sequence: u64, payloa
     store
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending an upstream record must succeed");

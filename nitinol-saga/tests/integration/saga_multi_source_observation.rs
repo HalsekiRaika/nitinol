@@ -219,11 +219,10 @@ impl EventStore for QueryRecordingStore {
 // Helpers
 
 async fn append_order_placed(store: &Journal, stream: &AggregateId, sequence: u64, order: &str) {
-    append_raw(
+    append_raw::<OrderPlaced>(
         store,
         stream,
         sequence,
-        OrderPlaced::EVENT_TYPE,
         serde_json::to_vec(&OrderPlaced {
             order: order.to_owned(),
         })
@@ -234,11 +233,10 @@ async fn append_order_placed(store: &Journal, stream: &AggregateId, sequence: u6
 }
 
 async fn append_stock_reserved(store: &Journal, stream: &AggregateId, sequence: u64, order: &str) {
-    append_raw(
+    append_raw::<StockReserved>(
         store,
         stream,
         sequence,
-        StockReserved::EVENT_TYPE,
         serde_json::to_vec(&StockReserved {
             for_order: order.to_owned(),
         })
@@ -248,22 +246,20 @@ async fn append_stock_reserved(store: &Journal, stream: &AggregateId, sequence: 
     .await;
 }
 
-async fn append_raw(
+async fn append_raw<E: Event>(
     store: &Journal,
     stream: &AggregateId,
     sequence: u64,
-    event_type: EventType,
     payload: Bytes,
 ) {
     store
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<E>(
                 sequence,
-                event_type,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending an upstream record must succeed");

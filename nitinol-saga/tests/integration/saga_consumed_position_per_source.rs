@@ -42,7 +42,7 @@
 //! `cargo test -p nitinol-saga --test integration saga_consumed_position_per_source::`.
 
 use super::common;
-use common::{JsonCodec, CONSUMED_MARKER};
+use common::{JsonCodec, CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE};
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -53,6 +53,7 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
+use nitinol_eventsource::codec::{Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
@@ -216,6 +217,8 @@ async fn append_raw(
     stream_key: &str,
     sequence: u64,
     event_type: EventType,
+    content_type: MediaType,
+    revision: u32,
     payload: Bytes,
 ) {
     store
@@ -224,6 +227,8 @@ async fn append_raw(
             vec![AppendingEvent {
                 sequence,
                 event_type,
+                content_type,
+                revision,
                 payload,
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -238,6 +243,8 @@ async fn append_alpha(store: &Journal, stream: &AggregateId, sequence: u64, note
         stream.as_str(),
         sequence,
         Alpha::EVENT_TYPE,
+        JsonCodec::CONTENT_TYPE,
+        Alpha::REVISION,
         serde_json::to_vec(&Alpha {
             note: note.to_owned(),
         })
@@ -253,6 +260,8 @@ async fn append_beta(store: &Journal, stream: &AggregateId, sequence: u64, note:
         stream.as_str(),
         sequence,
         Beta::EVENT_TYPE,
+        JsonCodec::CONTENT_TYPE,
+        Beta::REVISION,
         serde_json::to_vec(&Beta {
             note: note.to_owned(),
         })
@@ -276,6 +285,8 @@ async fn seed_position(
         saga_id.as_str(),
         row_sequence,
         CONSUMED_MARKER,
+        FRAMEWORK_RECORD_CONTENT_TYPE,
+        1,
         encode_consumed_position(source.as_str(), upstream_sequence, source_event_type),
     )
     .await;

@@ -496,12 +496,11 @@ async fn append(journal: &Journal, stream: &AggregateId, sequence: u64) {
     journal
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Incremented>(
                 sequence,
-                event_type: Incremented::EVENT_TYPE,
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending the next sequence of a stream must succeed");

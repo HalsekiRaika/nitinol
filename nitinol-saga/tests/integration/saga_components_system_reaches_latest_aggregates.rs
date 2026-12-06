@@ -33,7 +33,7 @@ use delivery::{
 };
 
 use nitinol_eventsource::system::{ContingentSystem, EventSourceSystem};
-use nitinol_eventsource::{AskError, Event, Retryability};
+use nitinol_eventsource::{AskError, Retryability};
 use nitinol_persistence::provider::{PersistenceProvider, SagaOffsetSlot};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryStore, Journal};
 use nitinol_persistence::{AggregateId, AppendingEvent};
@@ -115,14 +115,11 @@ async fn append_trigger(journal: &Journal) {
     journal
         .append(
             TRIGGER_KEY,
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: Triggered::EVENT_TYPE,
-                payload: Bytes::from(
-                    serde_json::to_vec(&Triggered).expect("a fixture event encodes"),
-                ),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+            vec![AppendingEvent::of::<Triggered>(
+                1,
+                Bytes::from(serde_json::to_vec(&Triggered).expect("a fixture event encodes")),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending a fixture trigger succeeds");

@@ -811,12 +811,11 @@ mod tests {
             .event_store()
             .append(
                 stream.as_str(),
-                vec![AppendingEvent {
+                vec![AppendingEvent::of::<Noted>(
                     sequence,
-                    event_type: Noted::EVENT_TYPE,
-                    payload: Bytes::new(),
-                    occurred_at: jiff::Timestamp::now(),
-                }],
+                    Bytes::new(),
+                    jiff::Timestamp::now(),
+                )],
             )
             .await
             .expect("appending to the stream must succeed");

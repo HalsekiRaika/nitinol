@@ -478,6 +478,9 @@ async fn a_latest_aggregate_recovers_through_the_systems_snapshot_persistor() {
             sequence: 5,
             payload: Bytes::from(1000u64.to_be_bytes().to_vec()),
             created_at: jiff::Timestamp::now(),
+            snapshot_type: CounterSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: SnapshotCodec::CONTENT_TYPE.as_str().to_owned(),
+            revision: CounterSnapshot::REVISION,
         })
         .await
         .expect("saving a snapshot through the system's persistor succeeds");

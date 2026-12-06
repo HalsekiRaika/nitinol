@@ -217,11 +217,8 @@ async fn system_over(journal: &RecordingJournal) -> EventSourceSystem<RecordedSt
 /// Append the records numbered `from..=through` to `stream`.
 async fn append(journal: &RecordingJournal, stream: &AggregateId, from: u64, through: u64) {
     let events = (from..=through)
-        .map(|sequence| AppendingEvent {
-            sequence,
-            event_type: Incremented::EVENT_TYPE,
-            payload: Bytes::new(),
-            occurred_at: jiff::Timestamp::now(),
+        .map(|sequence| {
+            AppendingEvent::of::<Incremented>(sequence, Bytes::new(), jiff::Timestamp::now())
         })
         .collect();
     journal

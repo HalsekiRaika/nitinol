@@ -329,6 +329,9 @@ async fn replay_with_snapshot_only_restores_snapshot_state() {
             sequence: 5,
             payload: Bytes::from(5u64.to_be_bytes().to_vec()),
             created_at: jiff::Timestamp::now(),
+            snapshot_type: SnapshotableCounterSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: BigEndianU64Codec::CONTENT_TYPE.as_str().to_owned(),
+            revision: SnapshotableCounterSnapshot::REVISION,
         })
         .await
         .expect("save snapshot must succeed");

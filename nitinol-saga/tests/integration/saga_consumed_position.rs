@@ -83,7 +83,8 @@ use super::common;
 use super::manager_offsets;
 use common::{
     decode_consumed_fact, encode_consumed_fact, lifecycle_kind_of, readable_consumed_fact_of,
-    ConsumedFactPayload, JsonCodec, LifecycleKind, CONSUMED_MARKER, SCHEDULE_MARKER,
+    ConsumedFactPayload, JsonCodec, LifecycleKind, CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE,
+    SCHEDULE_MARKER,
 };
 use manager_offsets::manager_scope;
 
@@ -726,12 +727,11 @@ async fn append_order_placed(store: &Journal, source: &AggregateId, sequence: u6
     store
         .append(
             source.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");
@@ -752,6 +752,8 @@ async fn seed_saga_row(
             vec![AppendingEvent {
                 sequence,
                 event_type,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload,
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -804,12 +806,11 @@ async fn append_corrupt_order_placed(store: &Journal, source: &AggregateId, sequ
     store
         .append(
             source.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
-                payload: Bytes::from_static(b"NOT-VALID-JSON"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                Bytes::from_static(b"NOT-VALID-JSON"),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append corrupt OrderPlaced must succeed");

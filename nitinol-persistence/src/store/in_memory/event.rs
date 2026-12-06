@@ -8,7 +8,7 @@ use futures_core::Stream;
 
 use bytes::Bytes;
 use jiff::Timestamp;
-use nitinol_contract::EventType;
+use nitinol_contract::{EventType, MediaType};
 
 use crate::error::{AppendError, LoadError};
 use crate::event::{AppendingEvent, LoadedEvent};
@@ -20,14 +20,17 @@ struct EventStoreState {
     next_global_sequence: u64,
 }
 
-/// A row as it was appended: the type it was given, not yet written down as a
-/// path. A load writes each row it serves down as one.
+/// A row as it was appended: the type and content type it was given, not yet
+/// written down as a path and a string. A load writes each row it serves down
+/// as them.
 #[derive(Clone)]
 struct StoredEvent {
     stream_key: String,
     sequence: u64,
     global_sequence: u64,
     event_type: EventType,
+    content_type: MediaType,
+    revision: u32,
     payload: Bytes,
     occurred_at: Timestamp,
 }
@@ -39,6 +42,8 @@ impl From<StoredEvent> for LoadedEvent {
             sequence: stored.sequence,
             global_sequence: stored.global_sequence,
             event_type: stored.event_type.to_path(),
+            content_type: stored.content_type.as_str().to_owned(),
+            revision: stored.revision,
             payload: stored.payload,
             occurred_at: stored.occurred_at,
         }
@@ -145,6 +150,8 @@ impl EventStore for InMemoryEventStore {
                     sequence: event.sequence,
                     global_sequence,
                     event_type: event.event_type,
+                    content_type: event.content_type,
+                    revision: event.revision,
                     payload: event.payload,
                     occurred_at: event.occurred_at,
                 });

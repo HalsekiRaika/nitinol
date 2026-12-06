@@ -283,9 +283,11 @@ mod tests {
                 cause.downcast_ref::<InstantOutOfRange>().is_some(),
                 "a load's backend failure names the instant that was out of range"
             ),
-            LoadError::Decode { event_type, .. } => panic!(
-                "an out-of-range instant is a backend fault, not a payload of {event_type} \
-                 that could not be decoded"
+            LoadError::Decode { event_type, .. }
+            | LoadError::ContentTypeMismatch { event_type, .. }
+            | LoadError::UnsupportedRevision { event_type, .. } => panic!(
+                "an out-of-range instant is a backend fault, not a row of {event_type} \
+                 that could not be read"
             ),
         }
     }

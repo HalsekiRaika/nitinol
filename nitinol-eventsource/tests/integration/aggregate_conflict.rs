@@ -579,12 +579,11 @@ async fn replay_decode_failure_does_not_masquerade_as_a_genesis_conflict() {
     store
         .append(
             id.as_str(),
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: Incremented::EVENT_TYPE,
-                payload: Bytes::from_static(b"not valid json"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+            vec![AppendingEvent::of::<Incremented>(
+                1,
+                Bytes::from_static(b"not valid json"),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("seeding the undecodable event must succeed");

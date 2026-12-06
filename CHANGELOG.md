@@ -47,6 +47,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - (`nitinol-sqlx`): `MalformedEventType { path, source }`, the backend cause
   of a row whose event type column is not a materialized path. Only that row's
   load fails; the rows around it are still served.
+- (`nitinol-persistence`): `LoadError::ContentTypeMismatch { event_type,
+  stream_key, global_sequence, stored, expected }` and
+  `LoadError::UnsupportedRevision { event_type, stream_key, global_sequence,
+  stored, supported }`, raised before a row's payload is decoded when the row
+  states a content type or a revision other than the declaration's. Each
+  message names both values. A typed read reports either in the row's place
+  and goes on with the rows after it.
+- (`nitinol-persistence`): the `envelope` module: `verify(row, expected,
+  revision)` (the content type compared as the exact string, then the
+  revision), `decode_event::<E>(row)` (verify, then decode through
+  `E::Codec`) and `snapshot_is_current::<S>(snapshot)` (snapshot type, content
+  type and revision all as `S` declares). Reachable as
+  `nitinol::persistence::envelope`.
+- (`nitinol-persistence`): `AppendingEvent::of::<E>(sequence, payload,
+  occurred_at)`, a row whose path, content type and revision are the ones `E`
+  declares.
+- (`nitinol-eventsource`): `CodecError::Row(LoadError)`, which an aggregate's
+  replay and a projection report a stored row they could not read as, keeping
+  a content type mismatch and an unsupported revision apart from a payload its
+  codec could not decode.
+- (`nitinol-sqlx`): migration 5 adds `content_type TEXT NOT NULL` and
+  `revision INTEGER NOT NULL CHECK (revision >= 1)` to `nitinol_journal`, the
+  index `nitinol_journal_event_type_revision` on
+  `((event_type COLLATE "C"), revision)`, and `snapshot_type`, `content_type`
+  and `revision` (with the same check) to `nitinol_snapshot`. Appends, loads,
+  snapshot saves and snapshot loads read and write them.
+- (`nitinol-store-conformance`): `ENV-1`, run by `verify_deterministic` — the
+  content type and revision a row was appended with come back unchanged — and
+  `ENV-2`, run by `snapshot::verify` — the snapshot type, content type and
+  revision a snapshot was saved with come back unchanged from `load_latest`.
 
 ### Changed
 
@@ -81,6 +111,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the event type column into a path at its boundary and no longer restores
   rows through the registry; `PostgresEventStore::new` still consults it to
   refuse colliding declarations.
+- **BREAKING** (`nitinol-persistence`): every stored row states what its
+  payload is. `AppendingEvent` has `content_type: MediaType` and
+  `revision: u32`; `LoadedEvent` has `content_type: String` and
+  `revision: u32`; `PersistedSnapshot` has `snapshot_type: MaterializedPath`,
+  `content_type: String` and `revision: u32`. A literal of any of them needs
+  the new fields. The framework fills them from the declaration
+  (`E::Codec`'s `CONTENT_TYPE` and `E::REVISION`; `S::SNAPSHOT_TYPE`,
+  `S::Codec`'s `CONTENT_TYPE` and `S::REVISION` for a snapshot), so a user
+  writes nothing.
+- **BREAKING** (`nitinol-persistence`): an `EventStore` implementor stores the
+  `content_type` and `revision` of every row it is appended and serves them
+  back unchanged (`ENV-1`), and a `SnapshotStore` implementor does the same
+  for a snapshot's `snapshot_type`, `content_type` and `revision` (`ENV-2`).
+  `LoadError` has two new variants, so an exhaustive `match` on it needs arms
+  for them.
+- **BREAKING** (`nitinol-persistence`): `reserved_event!` also places the
+  constants `CONTENT_TYPE` and `REVISION` in the module it is called in, from
+  the values the invocation states; a module that already declares either
+  name cannot hold an invocation.
+- **BREAKING** (`nitinol-eventsource`): `SystemEvent` has
+  `const CONTENT_TYPE: MediaType` (required) and `const REVISION: u32`
+  (1 unless stated), which `appending()` writes on every row of the record.
+- **BREAKING** (`nitinol-eventsource`): `CodecError` has a new variant, `Row`,
+  so an exhaustive `match` on it needs an arm for it.
+- **BREAKING** (`nitinol-eventsource`, `nitinol-saga`): an aggregate's replay,
+  a projection, a saga's replay, its delivery and its deadline index compare a
+  row's content type and revision with the declaration that reads it before
+  decoding. A row of another content type or revision stops the replay, is
+  not handed to a projector, and refuses the saga's load, instead of being
+  decoded. A snapshot whose type, content type or revision is not the one the
+  aggregate's snapshot value declares is treated as absent, with one warning,
+  and the aggregate replays from its events.
+- **BREAKING** (`nitinol-sqlx`): migration 5 adds its columns `NOT NULL` with
+  no default, so it fails on a table that already holds rows. Before
+  upgrading, move the journal's rows aside and empty the journal and snapshot
+  tables, run `migrate`, and put the rows back with `content_type` and
+  `revision` filled per `event_type`; `application/octet-stream` at revision 1
+  is the value for a row whose format nobody can state, and reading such a row
+  stops with `ContentTypeMismatch`.
 
 ## [0.10.0] - 2026-12-03
 

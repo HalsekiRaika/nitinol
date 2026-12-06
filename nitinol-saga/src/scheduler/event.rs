@@ -12,7 +12,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use nitinol_eventsource::{SystemEvent, SystemEventDecodeError};
 use nitinol_persistence::store::Journal;
-use nitinol_persistence::{reserved_event, EventType};
+use nitinol_persistence::{reserved_event, EventType, MediaType};
 
 use crate::consumed::{
     append_consumed_position, finalize_consumed_position, ConsumedPositionEvent, ConsumedPositions,
@@ -91,6 +91,8 @@ impl ScheduleEvent {
 
 impl SystemEvent for ScheduleEvent {
     const EVENT_TYPE: EventType = SCHEDULE_MARKER;
+    const CONTENT_TYPE: MediaType = self::CONTENT_TYPE;
+    const REVISION: u32 = self::REVISION;
 
     fn encode(&self) -> Bytes {
         let kind = match self {

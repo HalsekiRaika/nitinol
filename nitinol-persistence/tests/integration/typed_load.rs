@@ -39,6 +39,10 @@
 //!   Scenario: a payload the codec cannot read
 //!     Then that row is a decode error naming the row, and the rows after it
 //!          are still read
+//!
+//!   Scenario: a row stating another content type or revision
+//!     Then that row is a verification error naming the row, raised before
+//!          its payload is decoded, and the rows after it are still read
 //! ```
 //!
 //! Four handles reach a store, and the read is reachable from each: the
@@ -123,9 +127,10 @@ fn instant(nth: usize) -> Timestamp {
 /// Appends each row to its stream on its own, numbering every stream from one,
 /// and returns the global position each row was assigned, in fixture order.
 ///
-/// Every payload carries the tag, the rows of the other declarations included:
-/// a read that kept a row of another declaration then shows it as one more
-/// `Wanted` value rather than as a decode error.
+/// Every payload carries the tag and every row the envelope `Wanted` declares,
+/// the rows of the other declarations included: a read that kept a row of
+/// another declaration then shows it as one more `Wanted` value rather than as
+/// a decode or verification error.
 async fn seeded(rows: &[(&str, EventType, &'static [u8])]) -> (InMemoryEventStore, Vec<u64>) {
     let store = InMemoryEventStore::default();
     let mut next_sequence: HashMap<&str, u64> = HashMap::new();
@@ -139,6 +144,8 @@ async fn seeded(rows: &[(&str, EventType, &'static [u8])]) -> (InMemoryEventStor
                 vec![AppendingEvent {
                     sequence: *sequence,
                     event_type,
+                    content_type: Tagged::CONTENT_TYPE,
+                    revision: Wanted::REVISION,
                     payload: Bytes::from_static(payload),
                     occurred_at: instant(nth),
                 }],
@@ -507,6 +514,110 @@ async fn load_2_a_payload_its_codec_cannot_read_is_an_error_in_place_and_the_rea
     }
 }
 
+/// The row in the middle carries a payload `Wanted`'s codec reads without
+/// complaint, so a read that decoded it without first comparing the envelope
+/// would yield a value here instead of an error.
+#[tokio::test]
+async fn load_2_a_row_stating_another_envelope_is_an_error_in_place_and_the_read_goes_on() {
+    let store = InMemoryEventStore::default();
+    let rows = [
+        (
+            Tagged::CONTENT_TYPE,
+            Wanted::REVISION,
+            &b"wanted:before"[..],
+        ),
+        (
+            MediaType::new("application/json"),
+            Wanted::REVISION,
+            &b"wanted:other-format"[..],
+        ),
+        (
+            Tagged::CONTENT_TYPE,
+            Wanted::REVISION + 1,
+            &b"wanted:newer"[..],
+        ),
+        (Tagged::CONTENT_TYPE, Wanted::REVISION, &b"wanted:after"[..]),
+    ];
+    let mut positions = Vec::new();
+    for (nth, (content_type, revision, payload)) in rows.into_iter().enumerate() {
+        let sequence = u64::try_from(nth + 1).expect("a fixture index fits in u64");
+        let outcome = store
+            .append(
+                "stream-a",
+                vec![AppendingEvent {
+                    sequence,
+                    event_type: WANTED,
+                    content_type,
+                    revision,
+                    payload: Bytes::copy_from_slice(payload),
+                    occurred_at: instant(nth),
+                }],
+            )
+            .await
+            .expect("appending a fixture row succeeds");
+        positions.push(
+            *outcome
+                .assigned_sequences
+                .first()
+                .expect("a one-event append is assigned one global position"),
+        );
+    }
+
+    let read = items(&store, LoadQuery::of::<Wanted>()).await;
+
+    assert_eq!(
+        read.len(),
+        4,
+        "a row whose envelope differs neither ends the stream nor is skipped: every \
+         row yields one item, got {read:?}"
+    );
+    match &read[0] {
+        Ok(typed) => assert_eq!(typed.event, Wanted("before".to_owned())),
+        Err(failure) => panic!("the row before the mismatching ones is read, got {failure}"),
+    }
+    match &read[1] {
+        Err(LoadError::ContentTypeMismatch {
+            stream_key,
+            global_sequence,
+            stored,
+            expected,
+            ..
+        }) => assert_eq!(
+            (
+                stream_key.as_str(),
+                *global_sequence,
+                stored.as_str(),
+                *expected
+            ),
+            (
+                "stream-a",
+                positions[1],
+                "application/json",
+                Tagged::CONTENT_TYPE
+            ),
+            "the mismatch names the row and both content types"
+        ),
+        other => panic!("a row of another format is `ContentTypeMismatch`, got {other:?}"),
+    }
+    match &read[2] {
+        Err(LoadError::UnsupportedRevision {
+            global_sequence,
+            stored,
+            supported,
+            ..
+        }) => assert_eq!(
+            (*global_sequence, *stored, *supported),
+            (positions[2], Wanted::REVISION + 1, Wanted::REVISION),
+            "the refusal names the row and both revisions"
+        ),
+        other => panic!("a row of a newer revision is `UnsupportedRevision`, got {other:?}"),
+    }
+    match &read[3] {
+        Ok(typed) => assert_eq!(typed.event, Wanted("after".to_owned())),
+        Err(failure) => panic!("the row after the mismatching ones is still read, got {failure}"),
+    }
+}
+
 #[tokio::test]
 async fn load_2_is_read_through_every_handle_onto_a_store() {
     let (store, _) = mixed().await;
@@ -531,6 +642,8 @@ async fn load_2_is_read_through_every_handle_onto_a_store() {
                 vec![AppendingEvent {
                     sequence: 1,
                     event_type,
+                    content_type: Tagged::CONTENT_TYPE,
+                    revision: Wanted::REVISION,
                     payload: Bytes::from([TAG, payload.as_bytes()].concat()),
                     occurred_at: instant(nth),
                 }],

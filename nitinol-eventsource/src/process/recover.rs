@@ -16,19 +16,21 @@
 
 use std::sync::Arc;
 
-use nitinol_contract::{Aggregate, Latest, Never, Recovery, Snapshot, Snapshotable};
+use nitinol_contract::{Aggregate, Codec, Format, Latest, Never, Recovery, Snapshot, Snapshotable};
+use nitinol_persistence::envelope::snapshot_is_current;
 use nitinol_persistence::provider::{SnapshotSlot, Store};
+use nitinol_persistence::PersistedSnapshot;
 
-use crate::codec;
 use crate::error::{CodecError, MissingSnapshotSlot};
 use crate::system::{ContingentSystem, EventSourceSystem, SnapshotSource};
 
-/// How a snapshot payload becomes the aggregate it was captured from.
+/// How a stored snapshot becomes the aggregate it was captured from, or
+/// nothing when it is not a snapshot of what the aggregate declares now.
 ///
 /// Shared because a reference re-resolves its aggregate long after the entry
 /// point that produced it returned, and every activation it starts needs the
 /// same one.
-type RecoverFn<A> = Arc<dyn Fn(&[u8]) -> Result<A, CodecError> + Send + Sync>;
+type RecoverFn<A> = Arc<dyn Fn(&PersistedSnapshot) -> Result<Option<A>, CodecError> + Send + Sync>;
 
 /// What an activation that recovers needs: where this system's one persistor is
 /// resolved, and how to read a payload back as the aggregate.
@@ -57,9 +59,15 @@ impl<A> SnapshotRecovery<A> {
         self.source.resolve().await
     }
 
-    /// Read `payload` back as the aggregate it was captured from.
-    pub(crate) fn recover(&self, payload: &[u8]) -> Result<A, CodecError> {
-        (self.recover)(payload)
+    /// Read `snapshot` back as the aggregate it was captured from.
+    ///
+    /// `Ok(None)` when the snapshot states a type, content type or revision
+    /// other than the ones the aggregate's snapshot value declares: a snapshot
+    /// is a cache of the events, so one written by another declaration is
+    /// treated as absent, with one warning, and the activation replays the
+    /// stream from its start instead.
+    pub(crate) fn recover(&self, snapshot: &PersistedSnapshot) -> Result<Option<A>, CodecError> {
+        (self.recover)(snapshot)
     }
 }
 
@@ -70,9 +78,23 @@ impl<A: Snapshotable> SnapshotRecovery<A> {
             source,
             // No codec argument anywhere: the snapshot value the aggregate
             // names states the format it is written in.
-            recover: Arc::new(|payload: &[u8]| {
-                codec::decode::<<A::Snapshot as Snapshot>::Codec, A::Snapshot>(payload)
-                    .map(A::recover)
+            recover: Arc::new(|snapshot: &PersistedSnapshot| {
+                if !snapshot_is_current::<A::Snapshot>(snapshot) {
+                    tracing::warn!(
+                        aggregate_id = snapshot.aggregate_id.as_str(),
+                        stored_type = %snapshot.snapshot_type,
+                        stored_content_type = %snapshot.content_type,
+                        stored_revision = snapshot.revision,
+                        declared_type = %<A::Snapshot as Snapshot>::SNAPSHOT_TYPE,
+                        declared_content_type = %<<A::Snapshot as Snapshot>::Codec as Format>::CONTENT_TYPE,
+                        declared_revision = <A::Snapshot as Snapshot>::REVISION,
+                        "the stored snapshot is not of the declared snapshot value; replaying from the start of the stream"
+                    );
+                    return Ok(None);
+                }
+                <<A::Snapshot as Snapshot>::Codec as Codec<A::Snapshot>>::decode(&snapshot.payload)
+                    .map(|value| Some(A::recover(value)))
+                    .map_err(|e| CodecError::Decode(Box::new(e)))
             }),
         }
     }

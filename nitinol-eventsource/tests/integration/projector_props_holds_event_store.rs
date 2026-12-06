@@ -119,12 +119,11 @@ async fn projector_catches_up_via_the_journal_it_was_wired_over() {
         store
             .append(
                 agg_id.as_str(),
-                vec![AppendingEvent {
-                    sequence: seq,
-                    event_type: EventType::new(Family::new(""), TypeName::new("PingEvent")),
-                    payload: Bytes::new(),
-                    occurred_at: jiff::Timestamp::now(),
-                }],
+                vec![AppendingEvent::of::<PingEvent>(
+                    seq,
+                    Bytes::new(),
+                    jiff::Timestamp::now(),
+                )],
             )
             .await
             .expect("pre-populate append must succeed");

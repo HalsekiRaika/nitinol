@@ -162,12 +162,11 @@ async fn append_trigger(store: &Journal, sequence: u64, trigger: Trigger) {
     store
         .append(
             UPSTREAM_KEY,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Trigger>(
                 sequence,
-                event_type: Trigger::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Trigger must succeed");

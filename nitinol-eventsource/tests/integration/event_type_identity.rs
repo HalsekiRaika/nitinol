@@ -133,6 +133,7 @@ struct Marker;
 impl SystemEvent for Marker {
     const EVENT_TYPE: EventType =
         EventType::new(Family::new("test.outbox"), TypeName::new("Marker"));
+    const CONTENT_TYPE: MediaType = MediaType::new("application/vnd.test.marker");
 
     fn encode(&self) -> Bytes {
         Bytes::new()
@@ -157,9 +158,13 @@ const RETIRED: u8 = 2;
 #[error("a marker payload carries no case tag")]
 struct UntaggedMarker;
 
+/// Declared at a raised revision, so a row that only ever carried the default
+/// is seen.
 impl SystemEvent for MarkerEnum {
     const EVENT_TYPE: EventType =
         EventType::new(Family::new("test.outbox"), TypeName::new("MarkerEnum"));
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    const REVISION: u32 = 2;
 
     fn encode(&self) -> Bytes {
         Bytes::from_static(match self {
@@ -197,6 +202,31 @@ fn appending_a_system_event_stores_the_declared_identity() {
         appending.payload,
         Marker.encode(),
         "the row must carry the marker's own bytes verbatim"
+    );
+}
+
+/// Given a `SystemEvent` declaring a content type and, or not, a revision,
+/// When it builds the row it is written down as, Then the row carries that
+/// content type and that revision — 1 where the record states none.
+///
+/// The framework's records ride the same columns as a domain event's, with the
+/// same meaning, so a reader can verify them before decoding.
+#[test]
+fn a_system_events_row_carries_the_content_type_and_revision_it_declares() {
+    let occurred_at = jiff::Timestamp::from_second(0).expect("epoch must be valid");
+
+    let unrevised = Marker.appending(1, occurred_at);
+    let revised = MarkerEnum::Created.appending(1, occurred_at);
+
+    assert_eq!(
+        (unrevised.content_type, unrevised.revision),
+        (MediaType::new("application/vnd.test.marker"), 1),
+        "a record stating no revision is written at revision 1, in the content type it declares"
+    );
+    assert_eq!(
+        (revised.content_type, revised.revision),
+        (MediaType::new("application/octet-stream"), 2),
+        "a record at a raised revision is written at that revision"
     );
 }
 

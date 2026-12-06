@@ -7,7 +7,7 @@
 //! directions.
 
 use super::common;
-use common::{encode_lifecycle_ended, JsonCodec, LIFECYCLE_MARKER};
+use common::{encode_lifecycle_ended, JsonCodec, FRAMEWORK_RECORD_CONTENT_TYPE, LIFECYCLE_MARKER};
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -273,12 +273,11 @@ async fn append_order_placed(
     store
         .append(
             upstream_key.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");
@@ -292,6 +291,8 @@ async fn seed_ended_fact(store: &Journal, saga_id: &SagaId, sequence: u64) {
             vec![AppendingEvent {
                 sequence,
                 event_type: LIFECYCLE_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_lifecycle_ended(),
                 occurred_at: jiff::Timestamp::now(),
             }],

@@ -11,6 +11,11 @@
 //!   Scenario: a record at a raised revision
 //!     Given a `reserved_event!` naming a content type and `revision = 2`
 //!     Then its entry carries revision 2 and that content type
+//!
+//!   Scenario: the record's rows name the same values
+//!     Given a `reserved_event!` invocation
+//!     Then the `CONTENT_TYPE` and `REVISION` constants it places in its module
+//!          are the content type and revision its entry carries
 //! ```
 //!
 //! Each invocation sits in a module of its own, as the macro requires.
@@ -79,6 +84,40 @@ fn a_reserved_record_carries_the_revision_and_content_type_it_states() {
     assert_eq!(
         entry.content_type(),
         MediaType::new("application/octet-stream")
+    );
+}
+
+/// The content type and revision an invocation states are written once and
+/// reach two places: the registry entry, and the constants the record's
+/// `SystemEvent` implementation names for the rows it writes. Both are read
+/// here, so the two cannot drift apart.
+#[test]
+fn the_constants_a_reserved_record_names_its_rows_with_are_the_ones_its_entry_carries() {
+    for (path, content_type, revision) in [
+        (
+            unrevised::UNREVISED,
+            unrevised::CONTENT_TYPE,
+            unrevised::REVISION,
+        ),
+        (revised::REVISED, revised::CONTENT_TYPE, revised::REVISION),
+    ] {
+        let entry = entry_for(path);
+
+        assert_eq!(
+            (content_type, revision),
+            (entry.content_type(), entry.revision()),
+            "`{path}`'s constants state the content type and revision its entry carries"
+        );
+    }
+    assert_eq!(
+        (revised::CONTENT_TYPE, revised::REVISION),
+        (MediaType::new("application/octet-stream"), 2),
+        "the constants are the values the invocation states"
+    );
+    assert_eq!(
+        (unrevised::CONTENT_TYPE, unrevised::REVISION),
+        (MediaType::new("application/protobuf"), 1),
+        "an invocation that states no revision names revision 1"
     );
 }
 

@@ -281,6 +281,9 @@ fn a_snapshot(aggregate_id: &AggregateId, sequence: u64, value: u64) -> Persiste
         payload: <CounterSnapshotCodec as Codec<CounterSnapshot>>::encode(&CounterSnapshot(value))
             .expect("the fixture snapshot codec writes every value"),
         created_at: Timestamp::now(),
+        snapshot_type: CounterSnapshot::SNAPSHOT_TYPE.to_path(),
+        content_type: CounterSnapshotCodec::CONTENT_TYPE.as_str().to_owned(),
+        revision: CounterSnapshot::REVISION,
     }
 }
 
@@ -306,12 +309,11 @@ async fn append_through(journal: &Journal, key: &AggregateId, sequence: u64) {
     journal
         .append(
             key.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Incremented>(
                 sequence,
-                event_type: Incremented::EVENT_TYPE,
-                payload: Bytes::from_static(IncrementedCodec::TAG),
-                occurred_at: Timestamp::now(),
-            }],
+                Bytes::from_static(IncrementedCodec::TAG),
+                Timestamp::now(),
+            )],
         )
         .await
         .expect("appending through a journal succeeds");
@@ -320,11 +322,12 @@ async fn append_through(journal: &Journal, key: &AggregateId, sequence: u64) {
 /// Append `count` increments to `id`'s stream through the backend handle.
 async fn seed_increments(events: &InMemoryEventStore, id: &AggregateId, count: u64) {
     let facts = (1..=count)
-        .map(|sequence| AppendingEvent {
-            sequence,
-            event_type: Incremented::EVENT_TYPE,
-            payload: Bytes::from_static(IncrementedCodec::TAG),
-            occurred_at: Timestamp::now(),
+        .map(|sequence| {
+            AppendingEvent::of::<Incremented>(
+                sequence,
+                Bytes::from_static(IncrementedCodec::TAG),
+                Timestamp::now(),
+            )
         })
         .collect();
     events

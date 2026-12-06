@@ -27,6 +27,9 @@ use super::timestamp::Instant;
 /// that does not was not written by an append of this store. Skipping it would
 /// hide it from every reader, so that row's load fails, naming the string it
 /// carried; the rows around it are still served.
+///
+/// A snapshot row's `snapshot_type` column is held to the same rule, and a
+/// snapshot load fails with this error when it is not a path.
 #[derive(Debug, thiserror::Error)]
 #[error("the stored event type {path:?} is not a materialized path")]
 pub struct MalformedEventType {
@@ -95,8 +98,8 @@ impl Conditions {
     /// every row of the journal read to return none.
     fn into_statement(self) -> QueryBuilder<Postgres> {
         let mut statement = QueryBuilder::new(
-            "SELECT persistence_id, sequence_number, global_sequence, event_type, payload, \
-             occurred_at FROM nitinol_journal",
+            "SELECT persistence_id, sequence_number, global_sequence, event_type, content_type, \
+             revision, payload, occurred_at FROM nitinol_journal",
         );
         let mut joint = " WHERE ";
 
@@ -188,6 +191,9 @@ struct StoredEvent {
     #[sqlx(try_from = "i64")]
     global_sequence: u64,
     event_type: String,
+    content_type: String,
+    #[sqlx(try_from = "i32")]
+    revision: u32,
     payload: Vec<u8>,
     occurred_at: Instant,
 }
@@ -206,6 +212,8 @@ fn restore(row: StoredEvent) -> Result<LoadedEvent, Failure> {
         sequence: row.sequence_number,
         global_sequence: row.global_sequence,
         event_type,
+        content_type: row.content_type,
+        revision: row.revision,
         payload: Bytes::from(row.payload),
         occurred_at: Timestamp::try_from(row.occurred_at)?,
     })

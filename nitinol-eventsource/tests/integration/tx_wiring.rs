@@ -244,12 +244,11 @@ async fn append_tick(store: &InMemoryEventStore, agg_id: &AggregateId, seq: u64)
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
-                sequence: seq,
-                event_type: EventType::new(Family::new(""), TypeName::new("TickEvent")),
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+            vec![AppendingEvent::of::<TickEvent>(
+                seq,
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append must succeed");

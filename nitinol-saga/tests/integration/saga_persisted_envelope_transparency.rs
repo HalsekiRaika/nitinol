@@ -26,7 +26,10 @@
 //! Run with: `cargo test -p nitinol-saga --test integration saga_persisted_envelope_transparency::`.
 
 use super::common;
-use common::{encode_consumed_fact, JsonCodec, CONSUMED_MARKER, LIFECYCLE_MARKER, SCHEDULE_MARKER};
+use common::{
+    encode_consumed_fact, JsonCodec, CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE,
+    LIFECYCLE_MARKER, SCHEDULE_MARKER,
+};
 
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -289,18 +292,16 @@ async fn replay_applies_domain_event_and_never_applies_a_framework_record() {
         note: "seeded-domain".to_owned(),
     })
     .expect("encode");
-    let domain_event = AppendingEvent {
-        sequence: 1,
-        event_type: DomainEvt::EVENT_TYPE,
-        payload: domain_payload.into(),
-        occurred_at: jiff::Timestamp::now(),
-    };
+    let domain_event =
+        AppendingEvent::of::<DomainEvt>(1, domain_payload.into(), jiff::Timestamp::now());
 
     // The framework record is seeded the way the framework writes it: under the
     // consumed identity, with the fact carried by the payload's `oneof`.
     let framework_record = AppendingEvent {
         sequence: 2,
         event_type: CONSUMED_MARKER,
+        content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+        revision: 1,
         payload: encode_consumed_fact(
             UNUSED_UPSTREAM,
             BOOT_SEQUENCE,
@@ -325,14 +326,13 @@ async fn replay_applies_domain_event_and_never_applies_a_framework_record() {
     store
         .append(
             UNUSED_UPSTREAM,
-            vec![AppendingEvent {
-                sequence: BOOT_SEQUENCE,
-                event_type: Triggered::EVENT_TYPE,
-                payload: serde_json::to_vec(&Triggered)
+            vec![AppendingEvent::of::<Triggered>(
+                BOOT_SEQUENCE,
+                serde_json::to_vec(&Triggered)
                     .map(Into::into)
                     .expect("encode Triggered must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending the boot record must succeed");

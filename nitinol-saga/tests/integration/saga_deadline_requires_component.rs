@@ -185,16 +185,15 @@ async fn append_nudge(store: &Journal, sequence: u64, note: &str) {
     store
         .append(
             UPSTREAM,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Nudge>(
                 sequence,
-                event_type: Nudge::EVENT_TYPE,
-                payload: serde_json::to_vec(&Nudge {
+                serde_json::to_vec(&Nudge {
                     note: note.to_owned(),
                 })
                 .map(Bytes::from)
                 .expect("encode Nudge must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Nudge must succeed");

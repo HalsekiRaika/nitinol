@@ -40,6 +40,11 @@ fn make_snapshot(
         sequence,
         payload: Bytes::from_static(payload),
         created_at: Timestamp::now(),
+        snapshot_type: "fixture.Snapshot"
+            .parse()
+            .expect("a dotted path of identifiers is a materialized path"),
+        content_type: "application/octet-stream".to_owned(),
+        revision: 1,
     }
 }
 

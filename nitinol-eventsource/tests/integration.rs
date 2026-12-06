@@ -109,6 +109,8 @@ mod shutdown;
 mod snapshot_persistor;
 #[path = "integration/snapshot_uses_the_codec_its_aggregate_names.rs"]
 mod snapshot_uses_the_codec_its_aggregate_names;
+#[path = "integration/stored_envelope_is_verified.rs"]
+mod stored_envelope_is_verified;
 #[path = "integration/system_handle_clone.rs"]
 mod system_handle_clone;
 #[path = "integration/system_integration.rs"]
