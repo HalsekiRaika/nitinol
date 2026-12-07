@@ -35,13 +35,13 @@
 
 use linkme::distributed_slice;
 use nitinol_persistence::{
-    linked_registry, EventRegistryEntry, EventType, Family, MediaType, TypeName, EVENT_REGISTRY,
+    linked_registry, EventRegistryEntry, EventType, MediaType, EVENT_REGISTRY,
 };
 
 /// The format these hand-placed entries name; nothing here encodes a payload.
 const OCTETS: MediaType = MediaType::new("application/octet-stream");
 
-const CONTESTED: EventType = EventType::new(Family::new("collision.link"), TypeName::new("C"));
+const CONTESTED: &EventType = EventType::new("collision.link.C");
 
 const FIRST_DECLARER: &str = "event_registry_link_collision::FirstC";
 const SECOND_DECLARER: &str = "event_registry_link_collision::SecondC";

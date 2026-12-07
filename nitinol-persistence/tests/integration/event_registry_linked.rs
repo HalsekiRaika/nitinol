@@ -29,16 +29,15 @@
 
 use linkme::distributed_slice;
 use nitinol_persistence::{
-    linked_registry, DeclarationKind, EventRegistryEntry, EventType, Family, MaterializedPath,
-    MediaType, TypeName, EVENT_REGISTRY,
+    linked_registry, DeclarationKind, EventRegistryEntry, EventType, MaterializedPath, MediaType,
+    EVENT_REGISTRY,
 };
 
 /// The format these hand-placed entries name; nothing here encodes a payload.
 const OCTETS: MediaType = MediaType::new("application/octet-stream");
 
-const MARKER: EventType =
-    EventType::new(Family::new("persistence.linked"), TypeName::new("Marker"));
-const SOLO: EventType = EventType::new(Family::new(""), TypeName::new("Solo"));
+const MARKER: &EventType = EventType::new("persistence.linked.Marker");
+const SOLO: &EventType = EventType::new("Solo");
 
 #[distributed_slice(EVENT_REGISTRY)]
 static MARKER_ENTRY: EventRegistryEntry =

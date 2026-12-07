@@ -28,8 +28,7 @@ use std::fmt;
 
 use bytes::Bytes;
 use nitinol_contract::{
-    Aggregate, Codec, Event, EventType, Family, Format, Latest, MediaType, Snapshot, Snapshotable,
-    TypeName,
+    Aggregate, Codec, Event, EventType, Format, Latest, MediaType, Snapshot, Snapshotable,
 };
 
 // Fixture: an event and the codec it names.
@@ -85,8 +84,7 @@ impl Codec<Credited> for CreditedCodec {
 // Written by hand rather than derived: `nitinol-contract` does not depend on
 // `nitinol-macros`, and the derive is pinned in that crate's own suite.
 impl Event for Credited {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shop.wallet"), TypeName::new("Credited"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.wallet.Credited");
 
     type Codec = CreditedCodec;
 }
@@ -139,10 +137,7 @@ impl Codec<WalletSnapshot> for WalletSnapshotCodec {
 
 // Written by hand for the same reason the event's impl is.
 impl Snapshot for WalletSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("shop.wallet.snapshot"),
-        TypeName::new("WalletSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("shop.wallet.snapshot.WalletSnapshot");
 
     type Codec = WalletSnapshotCodec;
 }

@@ -15,8 +15,8 @@
 
 use bytes::Bytes;
 use nitinol::contract::{
-    Accepting, Aggregate, Codec, Decider, Decision, Event, EventType, Family, Format, Latest,
-    MediaType, Query, Snapshot, Snapshotable, TypeName,
+    Accepting, Aggregate, Codec, Decider, Decision, Event, EventType, Format, Latest, MediaType,
+    Query, Snapshot, Snapshotable,
 };
 
 #[derive(Clone, Event)]
@@ -154,10 +154,7 @@ impl Query<CurrentValue> for Counter {
 /// contract path and wrote the identity the attribute named.
 #[test]
 fn derived_struct_event_is_usable_through_the_contract_facade() {
-    assert_eq!(
-        Placed::EVENT_TYPE,
-        EventType::new(Family::new("shop.orders"), TypeName::new("Placed")),
-    );
+    assert_eq!(Placed::EVENT_TYPE, EventType::new("shop.orders.Placed"),);
 }
 
 /// Given an enum deriving `Event` in a `contract`-only build, When its
@@ -168,7 +165,7 @@ fn derived_struct_event_is_usable_through_the_contract_facade() {
 fn derived_enum_event_is_usable_through_the_contract_facade() {
     assert_eq!(
         CounterEvent::EVENT_TYPE,
-        EventType::new(Family::new("shop.counter"), TypeName::new("CounterEvent")),
+        EventType::new("shop.counter.CounterEvent"),
     );
     assert_eq!(
         CounterEvent::EVENT_TYPE.to_path().to_string(),
@@ -227,28 +224,34 @@ fn decider_and_query_are_usable_through_the_contract_facade() {
 }
 
 /// Given a `contract`-only build, When the rest of the identity contract is
-/// named through the facade, Then it is there: the owned path and its
-/// decomposition, the parse refusal, the entry a declaration tells the
-/// machinery its path with, and the reserved-namespace rule.
+/// named through the facade, Then it is there: the owned path and the family
+/// and type name its view divides into, the parse refusal, the entry a
+/// declaration tells the machinery its path with, and the reserved-namespace
+/// rule.
 #[test]
 fn the_identity_contract_is_reachable_through_the_contract_facade() {
     use nitinol::contract::{
-        is_within_reserved_namespace, EventRegistryEntry, MaterializedPath,
-        MaterializedPathParseError, ParsedEventType, RESERVED_NAMESPACE,
+        is_within_reserved_namespace, EventRegistryEntry, EventTypeParseError, Family,
+        MaterializedPath, TypeName, RESERVED_NAMESPACE,
     };
 
-    const DECLARED: EventType = EventType::new(Family::new("shop.orders"), TypeName::new("Placed"));
+    const DECLARED: &EventType = EventType::new("shop.orders.Placed");
     const OCTETS: MediaType = MediaType::new("application/octet-stream");
     let entry = EventRegistryEntry::event("contract_feature::Placed", DECLARED, 1, OCTETS);
     assert_eq!(entry.path(), DECLARED);
 
-    let path: MaterializedPath = Placed::EVENT_TYPE.to_path();
-    let parsed = ParsedEventType::from_path(path);
-    assert_eq!(parsed, ParsedEventType::from(Placed::EVENT_TYPE));
+    let path: MaterializedPath = Placed::EVENT_TYPE.to_owned();
+    assert_eq!(path, Placed::EVENT_TYPE);
+    let family: &Family = path.family();
+    let type_name: &TypeName = path.type_name();
+    assert_eq!(
+        (family.as_str(), type_name.as_str()),
+        ("shop.orders", "Placed")
+    );
 
     assert!(matches!(
         "".parse::<MaterializedPath>(),
-        Err(MaterializedPathParseError::Empty)
+        Err(EventTypeParseError::Empty)
     ));
 
     assert!(is_within_reserved_namespace(RESERVED_NAMESPACE));

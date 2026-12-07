@@ -21,15 +21,13 @@ use jiff::Timestamp;
 
 use nitinol_persistence::store::{EventStore, InMemoryEventStore};
 use nitinol_persistence::{
-    AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, MaterializedPath, MediaType,
-    TypeName,
+    AppendingEvent, EventType, LoadQuery, LoadedEvent, MaterializedPath, MediaType,
 };
 
-const FAMILY: Family = Family::new("conj");
-const SELECTED: EventType = EventType::new(FAMILY, TypeName::new("Selected"));
-const OTHER: EventType = EventType::new(FAMILY, TypeName::new("Other"));
+const SELECTED: &EventType = EventType::new("conj.Selected");
+const OTHER: &EventType = EventType::new("conj.Other");
 
-fn row(sequence: u64, event_type: EventType) -> AppendingEvent {
+fn row(sequence: u64, event_type: &'static EventType) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type,

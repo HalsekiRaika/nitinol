@@ -16,15 +16,14 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{
     DeliveryMode, InMemoryEventStore, InMemoryOffsetStore, OffsetScope, OffsetStore,
 };
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("e2e.proj"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.proj.Incremented");
 
     type Codec = JsonCodec;
 }

@@ -62,22 +62,20 @@ use nitinol_persistence::store::{
     EventStore, InMemoryEventStore, InMemoryStore, Journal, TypedEvent, TypedLoad,
 };
 use nitinol_persistence::{
-    AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, MaterializedPath, TypeName, Typed,
-    Untyped,
+    AppendingEvent, EventType, LoadQuery, LoadedEvent, MaterializedPath, Typed, Untyped,
 };
 
-const FAMILY: Family = Family::new("typed.load");
-const WANTED: EventType = EventType::new(FAMILY, TypeName::new("Wanted"));
-const SIBLING: EventType = EventType::new(FAMILY, TypeName::new("Sibling"));
+const WANTED: &EventType = EventType::new("typed.load.Wanted");
+const SIBLING: &EventType = EventType::new("typed.load.Sibling");
 /// A declaration whose family is `WANTED`'s whole path, so a prefix naming
 /// `WANTED` reaches its rows too.
-const DEEPER: EventType = EventType::new(Family::new("typed.load.Wanted"), TypeName::new("Deeper"));
+const DEEPER: &EventType = EventType::new("typed.load.Wanted.Deeper");
 
 #[derive(Debug, Clone, PartialEq)]
 struct Wanted(String);
 
 impl Event for Wanted {
-    const EVENT_TYPE: EventType = WANTED;
+    const EVENT_TYPE: &'static EventType = WANTED;
 
     type Codec = Tagged;
 }
@@ -131,7 +129,9 @@ fn instant(nth: usize) -> Timestamp {
 /// the rows of the other declarations included: a read that kept a row of
 /// another declaration then shows it as one more `Wanted` value rather than as
 /// a decode or verification error.
-async fn seeded(rows: &[(&str, EventType, &'static [u8])]) -> (InMemoryEventStore, Vec<u64>) {
+async fn seeded(
+    rows: &[(&str, &'static EventType, &'static [u8])],
+) -> (InMemoryEventStore, Vec<u64>) {
     let store = InMemoryEventStore::default();
     let mut next_sequence: HashMap<&str, u64> = HashMap::new();
     let mut positions = Vec::new();
@@ -337,7 +337,7 @@ async fn load_2_leaves_out_the_rows_of_a_deeper_declaration_its_path_reaches() {
         .await
         .expect("collecting a loaded stream succeeds");
     assert!(
-        loaded.iter().any(|row| row.event_type.matches_type(DEEPER)),
+        loaded.iter().any(|row| row.event_type == DEEPER),
         "the load of the erased query serves the deeper declaration's row, or \
          the read is not what leaves it out"
     );
@@ -382,7 +382,7 @@ async fn load_2_keeps_the_order_and_positions_load_serves_its_rows_at() {
         .expect("collecting a loaded stream succeeds");
     let expected: Vec<(String, u64, u64, Timestamp)> = loaded
         .into_iter()
-        .filter(|row| row.event_type.matches_type(WANTED))
+        .filter(|row| row.event_type == WANTED)
         .map(|row| {
             (
                 row.stream_key,

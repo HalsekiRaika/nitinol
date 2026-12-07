@@ -71,12 +71,10 @@ use tokio::sync::Notify;
 
 use nitinol_eventsource::codec::{Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
-use nitinol_persistence::__private::reserved_family;
+use nitinol_persistence::__private::reserved_event_type;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -90,8 +88,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("fail_fast"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("fail_fast.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -101,10 +98,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("fail_fast"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("fail_fast.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -149,13 +143,6 @@ impl Saga for RecordingSaga {
 
 // Helpers
 
-/// The framework's own family. `Family::new` refuses the reserved namespace, so
-/// a test that has to name a framework record goes through the same constructor
-/// the framework itself does.
-fn saga_record(type_name: &'static str) -> EventType {
-    EventType::new(reserved_family("nitinol.saga"), TypeName::new(type_name))
-}
-
 async fn append_order_placed(store: &Journal, upstream: &AggregateId, sequence: u64) {
     let payload = serde_json::to_vec(&OrderPlaced {
         sku: "SKU-1".to_owned(),
@@ -182,7 +169,7 @@ async fn seed_raw_row(
     store: &Journal,
     saga_id: &SagaId,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
     content_type: MediaType,
     revision: u32,
     payload: Bytes,
@@ -383,7 +370,7 @@ async fn an_outbox_marker_from_an_earlier_version_refuses_the_load() {
         &harness.journal,
         &harness.saga_id,
         1,
-        saga_record("outbox"),
+        reserved_event_type("nitinol.saga.outbox"),
         MediaType::new("application/octet-stream"),
         1,
         decodes_as_a_domain_event(),
@@ -404,7 +391,7 @@ async fn an_unheard_of_reserved_row_refuses_the_load() {
         &harness.journal,
         &harness.saga_id,
         1,
-        saga_record("from_a_later_version"),
+        reserved_event_type("nitinol.saga.from_a_later_version"),
         MediaType::new("application/octet-stream"),
         1,
         decodes_as_a_domain_event(),
@@ -426,7 +413,7 @@ async fn a_dead_letter_from_an_earlier_version_refuses_the_load() {
         &harness.journal,
         &harness.saga_id,
         1,
-        saga_record("dead_letter"),
+        reserved_event_type("nitinol.saga.dead_letter"),
         MediaType::new("application/octet-stream"),
         1,
         Bytes::from_static(b"type-less bytes, which is all a dead letter ever was"),
@@ -526,7 +513,7 @@ async fn a_poisoned_row_after_a_sound_one_still_refuses_the_load() {
         &harness.journal,
         &harness.saga_id,
         2,
-        saga_record("outbox"),
+        reserved_event_type("nitinol.saga.outbox"),
         MediaType::new("application/octet-stream"),
         1,
         decodes_as_a_domain_event(),

@@ -33,19 +33,19 @@ use futures_util::TryStreamExt;
 use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::Event;
 use nitinol_persistence::store::{Journal, TypedLoad};
-use nitinol_persistence::{EventType, Family, LoadQuery, TypeName, Typed};
+use nitinol_persistence::{EventType, LoadQuery, Typed};
 
-const READ: EventType = EventType::new(Family::new("sqlx.typed"), TypeName::new("Read"));
-const SIBLING: EventType = EventType::new(Family::new("sqlx.typed"), TypeName::new("Sibling"));
+const READ: &EventType = EventType::new("sqlx.typed.Read");
+const SIBLING: &EventType = EventType::new("sqlx.typed.Sibling");
 /// A declaration whose family is `READ`'s whole path, so a prefix naming `READ`
 /// reaches its rows too.
-const DEEPER: EventType = EventType::new(Family::new("sqlx.typed.Read"), TypeName::new("Deeper"));
+const DEEPER: &EventType = EventType::new("sqlx.typed.Read.Deeper");
 
 #[derive(Debug, Clone, PartialEq)]
 struct Read(String);
 
 impl Event for Read {
-    const EVENT_TYPE: EventType = READ;
+    const EVENT_TYPE: &'static EventType = READ;
 
     type Codec = Tagged;
 }
@@ -127,14 +127,14 @@ async fn a_typed_read_is_the_load_of_its_path_with_its_own_rows_alone() {
 
     let loaded = observe(&store, LoadQuery::by_event_type(READ)).await;
     assert!(
-        loaded.iter().any(|row| row.event_type.matches_type(DEEPER)),
+        loaded.iter().any(|row| row.event_type == DEEPER),
         "a load of a declaration's path serves the rows of a declaration whose \
          family is that path, which is what leaves the exact comparison to the \
          reader"
     );
     let expected: Vec<(String, u64, u64, String)> = loaded
         .into_iter()
-        .filter(|row| row.event_type.matches::<Read>())
+        .filter(|row| row.event_type == Read::EVENT_TYPE)
         .map(|row| {
             let value = <Tagged as Codec<Read>>::decode(&row.payload)
                 .expect("every `READ` row of the fixture carries the tag");

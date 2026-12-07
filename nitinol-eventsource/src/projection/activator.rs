@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use nitinol_persistence::MaterializedPath;
+use nitinol_persistence::{EventType, MaterializedPath};
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{
     FailedAt, Process, ProcessContext, ProcessProxy, Receive, Terminated, TerminatedReason,
@@ -272,11 +272,11 @@ impl ProjectionActivator {
 
     /// Every registered projection that an append of `types` to the stream
     /// `key` is something to project for, each once.
-    fn interested_in(&self, key: &str, types: &[MaterializedPath]) -> Vec<ProjectionId> {
+    fn interested_in(&self, key: &str, types: &[&EventType]) -> Vec<ProjectionId> {
         let by_stream = self.by_stream.get(key).into_iter().flatten();
         let by_type = types
             .iter()
-            .filter_map(|event_type| self.by_type.get(event_type))
+            .filter_map(|&event_type| self.by_type.get(event_type))
             .flatten();
         let mut ids: Vec<ProjectionId> = Vec::new();
         for id in by_stream.chain(by_type) {
@@ -374,7 +374,7 @@ impl ProjectionActivator {
         ctx: &mut ProcessContext<Self>,
         key: &str,
         at: Position,
-        types: &[MaterializedPath],
+        types: &[&EventType],
     ) {
         for id in self.interested_in(key, types) {
             let entry = self.entry(&id);
@@ -594,13 +594,8 @@ impl Receive<Seen> for ProjectionActivator {
             global: seen.global_sequence,
             in_stream: seen.sequence,
         };
-        self.on_appended(
-            ctx,
-            &seen.stream_key,
-            at,
-            std::slice::from_ref(&seen.event_type),
-        )
-        .await;
+        self.on_appended(ctx, &seen.stream_key, at, &[&*seen.event_type])
+            .await;
         Ok(())
     }
 }
@@ -686,9 +681,7 @@ mod tests {
     use bytes::Bytes;
     use nitinol_persistence::provider::PersistenceProvider;
     use nitinol_persistence::store::{InMemoryOffsetStore, InMemoryStore, OffsetStore};
-    use nitinol_persistence::{
-        AggregateId, AppendingEvent, EventType, Family, LoadedEvent, TypeName,
-    };
+    use nitinol_persistence::{AggregateId, AppendingEvent, LoadedEvent};
     use nitinol_runtime::process::{AnyProxy, ProcessState};
 
     use crate::codec::{Codec, Format, MediaType};
@@ -720,10 +713,7 @@ mod tests {
     }
 
     impl Event for Noted {
-        const EVENT_TYPE: EventType = EventType::new(
-            Family::new("projection.activator.test"),
-            TypeName::new("Noted"),
-        );
+        const EVENT_TYPE: &'static EventType = EventType::new("projection.activator.test.Noted");
 
         type Codec = UnitCodec;
     }

@@ -77,9 +77,7 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Store};
 use nitinol_persistence::store::{Album, EventStore, InMemoryEventStore, InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, PersistedSnapshot, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, PersistedSnapshot};
 use nitinol_runtime::ProcessSystem;
 
 // Fixture: the event and its codec.
@@ -118,10 +116,7 @@ impl Codec<Incremented> for IncrementedCodec {
 }
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("contingent.system"),
-        TypeName::new("Incremented"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("contingent.system.Incremented");
 
     type Codec = IncrementedCodec;
 }
@@ -180,10 +175,7 @@ impl Aggregate for Counter {
 struct CounterSnapshot(u64);
 
 impl Snapshot for CounterSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("contingent.system"),
-        TypeName::new("CounterSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("contingent.system.CounterSnapshot");
     type Codec = CounterSnapshotCodec;
 }
 

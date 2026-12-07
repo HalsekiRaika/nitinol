@@ -63,7 +63,7 @@ use nitinol_eventsource::{
 use nitinol_persistence::error::OffsetError;
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Unprovided};
 use nitinol_persistence::store::{Journal, OffsetScope, OffsetStore};
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_sqlx::{OffsetConflict, PostgresEventStore, PostgresOffsetStore};
 use sqlx::{PgPool, PgTransaction};
@@ -84,14 +84,13 @@ const RENDEZVOUS_DEADLINE: Duration = Duration::from_secs(30);
 
 // The event a projection counts.
 
-const INCREMENTED: EventType =
-    EventType::new(Family::new("sqlx.offset"), TypeName::new("Incremented"));
+const INCREMENTED: &EventType = EventType::new("sqlx.offset.Incremented");
 
 #[derive(Clone)]
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = INCREMENTED;
+    const EVENT_TYPE: &'static EventType = INCREMENTED;
 
     type Codec = NoPayload;
 }

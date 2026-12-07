@@ -71,9 +71,7 @@ use nitinol_persistence::store::{
     Album, EventStore, InMemoryEventStore, InMemoryOffsetStore, InMemorySnapshotStore,
     InMemoryStore, Journal, OffsetScope, OffsetStore, SnapshotStore,
 };
-use nitinol_persistence::{
-    AggregateId, EventType, Family, LoadQuery, MaterializedPath, PersistedSnapshot, TypeName,
-};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery, MaterializedPath, PersistedSnapshot};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures
@@ -100,10 +98,7 @@ impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("system.persistence"),
-        TypeName::new("Incremented"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("system.persistence.Incremented");
 
     type Codec = JsonCodec;
 }

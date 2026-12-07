@@ -30,7 +30,7 @@ use tokio::sync::Notify;
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -56,8 +56,7 @@ struct Ping {
 }
 
 impl Event for Ping {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.passivation"), TypeName::new("Ping"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.passivation.Ping");
     type Codec = JsonCodec;
 }
 
@@ -65,8 +64,7 @@ impl Event for Ping {
 struct Counted;
 
 impl Event for Counted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.passivation"), TypeName::new("Counted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.passivation.Counted");
     type Codec = JsonCodec;
 }
 

@@ -65,7 +65,7 @@ use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, InMemoryStore, Journal,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription};
@@ -79,8 +79,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("multi_source"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("multi_source.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -93,8 +92,7 @@ struct StockReserved {
 }
 
 impl Event for StockReserved {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("multi_source"), TypeName::new("StockReserved"));
+    const EVENT_TYPE: &'static EventType = EventType::new("multi_source.StockReserved");
     type Codec = JsonCodec;
 }
 
@@ -105,8 +103,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("multi_source"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("multi_source.Noted");
     type Codec = JsonCodec;
 }
 
@@ -362,7 +359,7 @@ async fn both_declared_sources_reach_the_same_instance_as_their_own_variant() {
     let events = load_saga_events(&journal, &saga_id).await;
     let decisions: Vec<String> = events
         .iter()
-        .filter(|event| event.event_type.matches::<Noted>())
+        .filter(|event| event.event_type == Noted::EVENT_TYPE)
         .map(|event| {
             serde_json::from_slice::<Noted>(&event.payload)
                 .expect("the saga's own event must decode")

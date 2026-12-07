@@ -29,9 +29,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider, SnapshotSl
 use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemorySnapshotStore, Journal,
 };
-use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: event
@@ -40,8 +38,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("e2e.replay"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.replay.Incremented");
 
     type Codec = TestCodec;
 }
@@ -82,10 +79,8 @@ impl Aggregate for SnapshotableCounter {
 struct SnapshotableCounterSnapshot(u64);
 
 impl Snapshot for SnapshotableCounterSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("e2e.replay"),
-        TypeName::new("SnapshotableCounterSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType =
+        EventType::new("e2e.replay.SnapshotableCounterSnapshot");
 
     type Codec = BigEndianU64Codec;
 }

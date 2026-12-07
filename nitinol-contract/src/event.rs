@@ -11,7 +11,7 @@ pub trait Event: Clone + Send + Sync + 'static {
     /// An enum event is written down under this one path too: which arm a value
     /// holds is carried by the payload [`Self::Codec`] writes, so the column
     /// names the declaration and the payload names the case.
-    const EVENT_TYPE: EventType;
+    const EVENT_TYPE: &'static EventType;
 
     /// The number of this declaration's wire shape.
     ///
@@ -36,8 +36,8 @@ pub trait Event: Clone + Send + Sync + 'static {
 /// [`Event`] states it for a domain event and `SystemEvent` states it for a
 /// record the framework keeps of its own; both reach the same `event_type`
 /// column, so the question "is this stored identity the one this type declares?"
-/// is one question and is answered here once, through
-/// [`MatchesEventType::matches`].
+/// is one question, answered by comparing the stored path with this
+/// declaration's `EVENT_TYPE`.
 ///
 /// # Why the two families do not collide
 ///
@@ -54,35 +54,9 @@ pub trait Event: Clone + Send + Sync + 'static {
 #[doc(hidden)]
 pub trait DeclaresEventType {
     /// The identity this type's rows are written down under.
-    const EVENT_TYPE: EventType;
+    const EVENT_TYPE: &'static EventType;
 }
 
 impl<E: Event> DeclaresEventType for E {
-    const EVENT_TYPE: EventType = <E as Event>::EVENT_TYPE;
-}
-
-/// Asking a stored identity whether it is the one a given type declared.
-///
-/// Stated as an extension of [`EventType`] rather than as an inherent method
-/// so that the identity grammar knows nothing of the traits that declare it:
-/// an `EventType` is a family and a type name, and asking which declaration
-/// it belongs to is a question about [`DeclaresEventType`].
-///
-/// A consumer imports this trait and not [`DeclaresEventType`]: the latter
-/// carries an `EVENT_TYPE` of its own, and bringing that name into a module
-/// that already spells `SomeEvent::EVENT_TYPE` would make those references
-/// ambiguous.
-#[doc(hidden)]
-pub trait MatchesEventType {
-    /// Is this the identity `T` declares?
-    ///
-    /// An identity is a family and a type name together, so both have to agree:
-    /// a sibling declaration in the same family answers for its own path alone.
-    fn matches<T: DeclaresEventType>(self) -> bool;
-}
-
-impl MatchesEventType for EventType {
-    fn matches<T: DeclaresEventType>(self) -> bool {
-        self == <T as DeclaresEventType>::EVENT_TYPE
-    }
+    const EVENT_TYPE: &'static EventType = <E as Event>::EVENT_TYPE;
 }

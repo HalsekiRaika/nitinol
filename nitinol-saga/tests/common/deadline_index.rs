@@ -36,9 +36,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider, SagaOffset
 use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryOffsetStore, InMemoryStore, Journal,
 };
-use nitinol_persistence::{
-    AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaHostProxy, SagaId,
@@ -81,8 +79,7 @@ pub struct Trigger {
 }
 
 impl Event for Trigger {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_index_it"), TypeName::new("Trigger"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_index_it.Trigger");
     type Codec = JsonCodec;
 }
 
@@ -93,8 +90,7 @@ pub struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_index_it"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_index_it.Recorded");
     type Codec = JsonCodec;
 }
 

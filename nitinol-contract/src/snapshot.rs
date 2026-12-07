@@ -12,7 +12,7 @@ pub trait Snapshot: Sized + Send + Sync + 'static {
     ///
     /// The same grammar as an event's path, and the `nitinol` reserved
     /// namespace is refused the same way.
-    const SNAPSHOT_TYPE: EventType;
+    const SNAPSHOT_TYPE: &'static EventType;
 
     /// The number of this declaration's wire shape.
     ///

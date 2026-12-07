@@ -16,15 +16,10 @@
 //! The reserved-namespace refusal is pinned with the rest of that law in
 //! `reserved_namespace.rs`.
 
-use nitinol_contract::{
-    DeclarationKind, EventRegistryEntry, EventType, Family, MediaType, TypeName,
-};
+use nitinol_contract::{DeclarationKind, EventRegistryEntry, EventType, MediaType};
 
-const OPENED: EventType = EventType::new(Family::new("shop.order"), TypeName::new("Opened"));
-const ORDER_STATE: EventType = EventType::new(
-    Family::new("shop.order.snapshot"),
-    TypeName::new("OrderState"),
-);
+const OPENED: &EventType = EventType::new("shop.order.Opened");
+const ORDER_STATE: &EventType = EventType::new("shop.order.snapshot.OrderState");
 const JSON: MediaType = MediaType::new("application/json");
 const OCTETS: MediaType = MediaType::new("application/octet-stream");
 

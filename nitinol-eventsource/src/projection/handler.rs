@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nitinol_contract::Event;
 use nitinol_persistence::envelope::decode_event;
-use nitinol_persistence::{EventType, LoadedEvent, MaterializedPath};
+use nitinol_persistence::{EventType, LoadedEvent};
 
 use crate::error::CodecError;
 use crate::projection::context::ProjectionContext;
@@ -23,7 +23,7 @@ where
     P: Send + Sync,
     Tx: Send,
 {
-    fn event_type(&self) -> EventType;
+    fn event_type(&self) -> &'static EventType;
 
     async fn handle(
         &self,
@@ -33,9 +33,10 @@ where
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
 }
 
-/// A projection's handlers, keyed by the path each one's event type is
-/// written down as: a loaded row is dispatched by looking its path up here.
-pub(crate) type HandlerTable<P, Tx> = HashMap<MaterializedPath, Arc<dyn EventTypeHandler<P, Tx>>>;
+/// A projection's handlers, keyed by the event type each one declares: a
+/// loaded row is dispatched by looking its path up here, borrowed as
+/// `&*row.event_type`.
+pub(crate) type HandlerTable<P, Tx> = HashMap<&'static EventType, Arc<dyn EventTypeHandler<P, Tx>>>;
 
 /// The table of `handlers`, built once for a projection.
 ///
@@ -50,9 +51,7 @@ where
 {
     let mut table = HandlerTable::with_capacity(handlers.len());
     for handler in handlers {
-        table
-            .entry(handler.event_type().to_path())
-            .or_insert(handler);
+        table.entry(handler.event_type()).or_insert(handler);
     }
     table
 }
@@ -68,7 +67,7 @@ where
     E: Event,
     Tx: Send + 'static,
 {
-    fn event_type(&self) -> EventType {
+    fn event_type(&self) -> &'static EventType {
         E::EVENT_TYPE
     }
 

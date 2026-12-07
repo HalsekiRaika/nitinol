@@ -358,7 +358,7 @@ async fn a_prefix_and_a_position_select_the_events_satisfying_both<S: StoreUnder
 
     // The declaration's own path, then a family above it: a prefix is matched
     // on path boundaries, and the position condition holds under either.
-    for prefix in [fixture::FACT.to_path(), path("occ.conformance")] {
+    for prefix in [fixture::FACT.to_owned(), path("occ.conformance")] {
         let served = fixture::observe(
             &backend,
             LoadQuery::by_event_type_prefix(prefix.clone()).with_from_global(floor),

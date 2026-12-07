@@ -44,8 +44,7 @@ use nitinol_eventsource::{system::EventSourceSystem, Aggregate, Decider, Decisio
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
 use nitinol_persistence::{
-    is_within_reserved_namespace, AggregateId, AppendingEvent, EventType, Family, LoadQuery,
-    LoadedEvent, TypeName,
+    is_within_reserved_namespace, AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
@@ -56,10 +55,7 @@ use nitinol_saga::{
 struct Triggered;
 
 impl Event for Triggered {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("e2e.envelope.upstream"),
-        TypeName::new("Triggered"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.envelope.upstream.Triggered");
     type Codec = JsonCodec;
 }
 
@@ -89,8 +85,7 @@ struct DomainEvt {
 }
 
 impl Event for DomainEvt {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("e2e.envelope"), TypeName::new("DomainEvt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.envelope.DomainEvt");
     type Codec = JsonCodec;
 }
 
@@ -194,7 +189,7 @@ async fn domain_event_is_persisted_as_raw_codec_payload_not_wrapped_by_envelope(
         let events = load_saga_events(&store, &saga_id).await;
         if let Some(ev) = events
             .into_iter()
-            .find(|e| e.event_type.matches::<DomainEvt>())
+            .find(|e| e.event_type == DomainEvt::EVENT_TYPE)
         {
             break ev;
         }

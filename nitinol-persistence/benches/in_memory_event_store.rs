@@ -34,11 +34,10 @@ use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criteri
 use futures_util::StreamExt;
 use jiff::Timestamp;
 use nitinol_persistence::store::{EventStore, InMemoryEventStore};
-use nitinol_persistence::{AppendingEvent, EventType, Family, LoadQuery, MediaType, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType, LoadQuery, MediaType};
 use tokio::runtime::Runtime;
 
-const RECORDED: EventType =
-    EventType::new(Family::new("bench.persistence"), TypeName::new("Recorded"));
+const RECORDED: &EventType = EventType::new("bench.persistence.Recorded");
 
 /// Fixed and small: what is under measurement is the store's bookkeeping, and a
 /// payload the store only moves around would put the allocator in the numbers

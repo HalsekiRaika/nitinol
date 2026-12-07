@@ -76,7 +76,7 @@ pub struct TypedEvent<E> {
 /// A read is handed a query from [`LoadQuery::of`]:
 ///
 /// ```
-/// # use nitinol_contract::{Event, EventType, Family, TypeName};
+/// # use nitinol_contract::{Event, EventType};
 /// # use nitinol_persistence::store::{InMemoryEventStore, TypedLoad};
 /// # use nitinol_persistence::LoadQuery;
 /// # #[derive(Clone)]
@@ -93,8 +93,8 @@ pub struct TypedEvent<E> {
 /// #     fn decode(_: &[u8]) -> Result<Opened, Self::Error> { Ok(Opened) }
 /// # }
 /// # impl Event for Opened {
-/// #     const EVENT_TYPE: EventType =
-/// #         EventType::new(Family::new("shop.order"), TypeName::new("Opened"));
+/// #     const EVENT_TYPE: &'static EventType =
+/// #         EventType::new("shop.order.Opened");
 /// #     type Codec = Nothing;
 /// # }
 /// # async fn reads(store: &InMemoryEventStore) {
@@ -109,9 +109,8 @@ pub trait TypedLoad: sealed::Sealed {
     ///
     /// `read(q)` is what [`EventStore::load`] serves for
     /// [`q.into_untyped()`](LoadQuery::into_untyped), keeping the rows whose
-    /// `event_type` [`matches`](crate::MaterializedPath::matches) `E` and reading
-    /// each through `E::Codec`, in the order and at the positions `load` serves
-    /// them.
+    /// `event_type` equals `E::EVENT_TYPE` and reading each through `E::Codec`,
+    /// in the order and at the positions `load` serves them.
     ///
     /// It follows from `LOAD-1` and is not something a backend implements:
     ///
@@ -173,7 +172,7 @@ impl<E: Event> Stream for TypedRows<'_, E> {
             match ready!(rows.as_mut().poll_next(cx)) {
                 None => return Poll::Ready(None),
                 Some(Err(failure)) => return Poll::Ready(Some(Err(failure))),
-                Some(Ok(row)) if !row.event_type.matches::<E>() => {}
+                Some(Ok(row)) if row.event_type != E::EVENT_TYPE => {}
                 Some(Ok(row)) => return Poll::Ready(Some(decoded(row))),
             }
         }
@@ -208,7 +207,7 @@ mod sealed {
 #[cfg(doctest)]
 mod compile_fail_fixtures {
     /// ```compile_fail
-    /// # use nitinol_contract::{Event, EventType, Family, TypeName};
+    /// # use nitinol_contract::{Event, EventType};
     /// # use nitinol_persistence::store::{InMemoryEventStore, TypedLoad};
     /// # use nitinol_persistence::LoadQuery;
     /// # #[derive(Clone)]
@@ -225,8 +224,8 @@ mod compile_fail_fixtures {
     /// #     fn decode(_: &[u8]) -> Result<Opened, Self::Error> { Ok(Opened) }
     /// # }
     /// # impl Event for Opened {
-    /// #     const EVENT_TYPE: EventType =
-    /// #         EventType::new(Family::new("shop.order"), TypeName::new("Opened"));
+    /// #     const EVENT_TYPE: &'static EventType =
+    /// #         EventType::new("shop.order.Opened");
     /// #     type Codec = Nothing;
     /// # }
     /// # async fn reads(store: &InMemoryEventStore) {

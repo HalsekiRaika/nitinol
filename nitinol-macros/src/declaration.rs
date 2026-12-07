@@ -67,12 +67,14 @@ pub(crate) fn expand(declaration: &Declaration, input: DeriveInput) -> syn::Resu
     let entry_constructor = Ident::new(declaration.attribute, proc_macro2::Span::call_site());
     let static_kind = declaration.attribute.to_uppercase();
 
-    let path = quote! {
-        ::nitinol::contract::EventType::new(
-            ::nitinol::contract::Family::new(#family),
-            ::nitinol::contract::TypeName::new(stringify!(#ident)),
-        )
+    // The canonical path is one literal: the family's segments followed by the
+    // type name, or the type name alone under an empty family.
+    let path_literal = if family.value().is_empty() {
+        quote! { stringify!(#ident) }
+    } else {
+        quote! { concat!(#family, ".", stringify!(#ident)) }
     };
+    let path = quote! { ::nitinol::contract::EventType::new(#path_literal) };
 
     // Stated only when the attribute names it, so an omitted revision is the
     // trait's default rather than a second statement of it.
@@ -111,8 +113,7 @@ pub(crate) fn expand(declaration: &Declaration, input: DeriveInput) -> syn::Resu
     let claim = format_ident!("_NITINOL_{}_CLAIM_{}", static_kind, ident);
     let symbol = uniqueness_symbol(
         declaration.symbol_prefix,
-        &family.value(),
-        &ident.to_string(),
+        &canonical_path(&family.value(), &ident.to_string()),
     );
     let path_claim = quote! {
         #[doc(hidden)]
@@ -124,7 +125,7 @@ pub(crate) fn expand(declaration: &Declaration, input: DeriveInput) -> syn::Resu
 
     Ok(quote! {
         impl #impl_generics ::nitinol::contract::#trait_ident for #ident #ty_generics #where_clause {
-            const #path_const: ::nitinol::contract::EventType = #path;
+            const #path_const: &'static ::nitinol::contract::EventType = #path;
 
             #revision_item
 
@@ -137,21 +138,25 @@ pub(crate) fn expand(declaration: &Declaration, input: DeriveInput) -> syn::Resu
     })
 }
 
+/// The canonical path the expansion's literal spells: the family's segments
+/// followed by the type name, or the type name alone under an empty family.
+fn canonical_path(family: &str, type_name: &str) -> String {
+    if family.is_empty() {
+        type_name.to_owned()
+    } else {
+        format!("{family}.{type_name}")
+    }
+}
+
 /// The symbol a declaration claims its canonical path with.
 ///
 /// The prefixes and the verbatim byte set belong to `nitinol-persistence`,
 /// which is also where the encoding and its injectivity are written down; what
 /// is here is the escape that rule leaves to the caller. A byte outside the set
 /// is written as `..` and two hex digits, which no path produces on its own: a
-/// family rejects consecutive dots and a type name rejects dots outright.
-fn uniqueness_symbol(prefix: &str, family: &str, type_name: &str) -> String {
+/// canonical path has no consecutive dots.
+fn uniqueness_symbol(prefix: &str, path: &str) -> String {
     let mut symbol = String::from(prefix);
-    let path = if family.is_empty() {
-        type_name.to_owned()
-    } else {
-        format!("{family}.{type_name}")
-    };
-
     for byte in path.bytes() {
         if is_verbatim_event_symbol_byte(byte) {
             symbol.push(byte as char);
@@ -277,13 +282,16 @@ fn parse_revision(attribute: &str, lit: Lit) -> syn::Result<Literal> {
 
 #[cfg(test)]
 mod uniqueness_symbol_tests {
-    use super::{is_verbatim_event_symbol_byte, uniqueness_symbol};
+    use super::{canonical_path, is_verbatim_event_symbol_byte, uniqueness_symbol};
     use nitinol_persistence::__private::{
         EVENT_UNIQUENESS_SYMBOL_PREFIX, SNAPSHOT_UNIQUENESS_SYMBOL_PREFIX,
     };
 
     fn event_symbol(family: &str, type_name: &str) -> String {
-        uniqueness_symbol(EVENT_UNIQUENESS_SYMBOL_PREFIX, family, type_name)
+        uniqueness_symbol(
+            EVENT_UNIQUENESS_SYMBOL_PREFIX,
+            &canonical_path(family, type_name),
+        )
     }
 
     /// The whole point of the symbol: two declarations get one name only when
@@ -339,7 +347,10 @@ mod uniqueness_symbol_tests {
     /// is two symbols.
     #[test]
     fn a_snapshot_path_is_claimed_apart_from_the_same_event_path() {
-        let snapshot = uniqueness_symbol(SNAPSHOT_UNIQUENESS_SYMBOL_PREFIX, "shop-1", "State");
+        let snapshot = uniqueness_symbol(
+            SNAPSHOT_UNIQUENESS_SYMBOL_PREFIX,
+            &canonical_path("shop-1", "State"),
+        );
 
         assert_eq!(snapshot, "_nitinol_snapshot_shop..2D1.State");
         assert_ne!(snapshot, event_symbol("shop-1", "State"));

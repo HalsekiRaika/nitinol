@@ -15,8 +15,7 @@ use std::rc::Rc;
 
 use bytes::Bytes;
 use nitinol_contract::{
-    Aggregate, Codec, Decider, Decision, Event, EventType, Family, Format, MediaType, Never, Query,
-    TypeName,
+    Aggregate, Codec, Decider, Decision, Event, EventType, Format, MediaType, Never, Query,
 };
 
 // Fixture: a wallet that holds a balance and an optional label.
@@ -99,8 +98,7 @@ impl Codec<WalletEvent> for WalletEventCodec {
 // `nitinol-macros`, and depending on it here would widen the dependency set the
 // scenario is about.
 impl Event for WalletEvent {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shop.wallet"), TypeName::new("WalletEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.wallet.WalletEvent");
 
     type Codec = WalletEventCodec;
 }

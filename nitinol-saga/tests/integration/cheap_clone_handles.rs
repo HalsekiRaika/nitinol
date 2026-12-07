@@ -60,7 +60,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
@@ -79,8 +79,7 @@ struct Probe {
 }
 
 impl Event for Probe {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("cheap_clone.saga"), TypeName::new("Probe"));
+    const EVENT_TYPE: &'static EventType = EventType::new("cheap_clone.saga.Probe");
 
     type Codec = JsonCodec;
 }
@@ -89,8 +88,7 @@ impl Event for Probe {
 struct Noted;
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("cheap_clone.saga"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("cheap_clone.saga.Noted");
 
     type Codec = JsonCodec;
 }

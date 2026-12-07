@@ -13,14 +13,14 @@
 //! | [`Decider`] | Decides what a command means for the current state |
 //! | [`Decision`] | A decider's conclusion: facts and an answer, or a refusal |
 //! | [`Query`] | Asks the current state a question |
-//! | [`EventType`], [`Family`], [`TypeName`] | The identity an event declares: its family and its type name |
-//! | [`MaterializedPath`], [`ParsedEventType`], [`MaterializedPathParseError`] | The canonical path an identity is written down as, and how it is read back |
+//! | [`EventType`], [`Family`], [`TypeName`] | The identity an event declares: a view of its canonical path, and the family and type name it divides into |
+//! | [`MaterializedPath`], [`EventTypeParseError`] | The owned form of a canonical path, as a row carries it, and why a string is not one |
 //! | [`EventRegistryEntry`], [`DeclarationKind`] | How a declaration tells the machinery what it is |
 //! | [`RESERVED_NAMESPACE`], [`is_within_reserved_namespace`] | The names the framework keeps for its own records |
 //!
 //! Every one of them is pure: no I/O, no `async`, and therefore no async
-//! runtime. The identity types are plain values — `&'static str` and owned
-//! strings — so naming an event depends on nothing a store or a runtime brings.
+//! runtime. The identity types are views of strings and owned strings, so
+//! naming an event depends on nothing a store or a runtime brings.
 //! They live here rather than in `nitinol-eventsource` or
 //! `nitinol-persistence` so that a domain-layer crate can define and
 //! property-test its events, aggregates, decisions and queries against the
@@ -52,7 +52,7 @@
 //!
 //! ```
 //! use std::convert::Infallible;
-//! use nitinol_contract::{Aggregate, Decider, Decision, Event, EventType, Family, Never, TypeName};
+//! use nitinol_contract::{Aggregate, Decider, Decision, Event, EventType, Never};
 //! # use bytes::Bytes;
 //! # use nitinol_contract::{Codec, Format, MediaType};
 //! # struct IncrementedCodec;
@@ -68,8 +68,7 @@
 //! #[derive(Clone)]
 //! struct Incremented;
 //! impl Event for Incremented {
-//!     const EVENT_TYPE: EventType =
-//!         EventType::new(Family::new("counter"), TypeName::new("incremented"));
+//!     const EVENT_TYPE: &'static EventType = EventType::new("counter.incremented");
 //!     type Codec = IncrementedCodec;
 //! }
 //!
@@ -165,17 +164,16 @@
 //! interpreter and no store is involved: a broken promise is refused while the
 //! constant naming it is evaluated.
 //!
-//! - **ID-1** — one declaration is written down under one canonical path. The
-//!   path is the family's segments followed by the type name, and a type name
-//!   is a single segment, so the last segment reads as the type name and every
-//!   segment before it as the family, with no other reading
-//!   ([`EventType`], [`Family::new`], [`TypeName::new`],
-//!   [`ParsedEventType::from_path`]). Which arm of an enum a row holds is the
-//!   payload's to say; the column names the declaration.
-//! - **ID-2** — an [`EventType`]'s `Display` and `to_path().to_string()` are the
-//!   same string, and it round-trips through `parse::<MaterializedPath>()` and
-//!   [`ParsedEventType::from_path`]. That string is the only encoding both
-//!   sides of the column agree on.
+//! - **ID-1** — one declaration is written down under one canonical path,
+//!   given as one literal to [`EventType::new`]. Its last segment reads as the
+//!   type name and every segment before it as the family, with no other
+//!   reading ([`EventType::family`], [`EventType::type_name`]). Which arm of an
+//!   enum a row holds is the payload's to say; the column names the
+//!   declaration.
+//! - **ID-2** — an [`EventType`]'s `Display` and [`EventType::as_str`] are the
+//!   same string, and it round-trips through `parse::<MaterializedPath>()`,
+//!   which compares equal to the declaration it was written from. That string
+//!   is the only encoding both sides of the column agree on.
 //! - **ID-3** — one canonical path is claimed by one declaration of each kind.
 //!   A declaration tells the machinery its path as an [`EventRegistryEntry`],
 //!   and the machinery gathers the entries to enumerate the declarations a
@@ -187,7 +185,7 @@
 //!   domain names neither an event family nor a stream key there
 //!   ([`RESERVED_NAMESPACE`], [`is_within_reserved_namespace`]). The one law
 //!   has two enforcement points, each placed with the side that knows the name:
-//!   a family is refused by [`Family::new`], [`EventRegistryEntry::event`]
+//!   a path is refused by [`EventType::new`], [`EventRegistryEntry::event`]
 //!   and [`EventRegistryEntry::snapshot`] while the constant holding it is
 //!   evaluated, here, and a stream key is refused by `reject_reserved_id` when
 //!   the identifier is constructed, in `nitinol-persistence`.
@@ -208,8 +206,9 @@ mod snapshot;
 /// The way the framework's own records carry the names the framework reserved,
 /// and nothing a user writes.
 ///
-/// [`Family::new`], [`EventRegistryEntry::event`] and
-/// [`EventRegistryEntry::snapshot`] refuse the `nitinol` namespace, which is the point of reserving it. The framework persists
+/// [`EventType::new`], [`EventRegistryEntry::event`] and
+/// [`EventRegistryEntry::snapshot`] refuse the `nitinol` namespace, which is
+/// the point of reserving it. The framework persists
 /// records under exactly those names, so it needs constructors that waive the
 /// namespace rule — and only that rule. They are here because they build the
 /// identity types with access no other crate has; `nitinol-persistence`
@@ -220,7 +219,7 @@ mod snapshot;
 #[doc(hidden)]
 pub mod __private {
     pub use crate::event_registry_entry::reserved_event_registry_entry;
-    pub use crate::event_type::reserved_family;
+    pub use crate::event_type::reserved_event_type;
 }
 
 pub use self::aggregate::{Aggregate, Snapshotable};
@@ -230,15 +229,16 @@ pub use self::decision::{Accepting, Decision};
 pub use self::event::Event;
 pub use self::event_registry_entry::{DeclarationKind, EventRegistryEntry};
 pub use self::event_type::{
-    is_within_reserved_namespace, EventType, Family, ParsedEventType, TypeName, RESERVED_NAMESPACE,
+    is_within_reserved_namespace, EventType, EventTypeParseError, Family, TypeName,
+    RESERVED_NAMESPACE,
 };
-pub use self::materialized_path::{MaterializedPath, MaterializedPathParseError};
+pub use self::materialized_path::MaterializedPath;
 pub use self::media_type::MediaType;
 // The declaration a stored `event_type` is matched against.  Hidden and not
 // re-exported through the umbrella crate: a domain type is covered by
 // declaring `Event`, and the framework's own records declare it by hand.
 #[doc(hidden)]
-pub use self::event::{DeclaresEventType, MatchesEventType};
+pub use self::event::DeclaresEventType;
 pub use self::query::Query;
 pub use self::recover::{Latest, Never, RecoverPolicy, Recovery};
 pub use self::snapshot::Snapshot;

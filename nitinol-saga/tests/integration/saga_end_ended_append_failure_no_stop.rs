@@ -40,9 +40,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, Journal,
 };
-use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -56,8 +54,7 @@ struct OrderEvent {
 }
 
 impl Event for OrderEvent {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("ended_fail"), TypeName::new("OrderEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("ended_fail.OrderEvent");
     type Codec = JsonCodec;
 }
 
@@ -65,8 +62,7 @@ impl Event for OrderEvent {
 struct SagaEvent;
 
 impl Event for SagaEvent {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("ended_fail"), TypeName::new("SagaEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("ended_fail.SagaEvent");
     type Codec = JsonCodec;
 }
 

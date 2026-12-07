@@ -51,7 +51,7 @@ use serde::{Deserialize, Serialize};
 use nitinol_eventsource::{system::EventSourceSystem, Aggregate, Decider, Decision, Event, Never};
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, LoadedEvent, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe, SagaSystemExt, Subscription,
@@ -69,8 +69,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.degenerate"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.degenerate.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -80,10 +79,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("mgr.degenerate"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.degenerate.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -231,10 +227,7 @@ async fn wait_until_settled(store: &Journal, saga_id: &SagaId) -> Vec<LoadedEven
     let deadline = std::time::Instant::now() + PROBE_TIMEOUT;
     loop {
         let events = load_saga_events(store, saga_id).await;
-        if events
-            .iter()
-            .any(|e| e.event_type.matches_type(CONSUMED_MARKER))
-        {
+        if events.iter().any(|e| e.event_type == CONSUMED_MARKER) {
             return events;
         }
         assert!(

@@ -89,7 +89,7 @@ impl<S: Saga> SagaComponents<S> {
     /// # use bytes::Bytes;
     /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::Event;
-    /// # use nitinol_persistence::{EventType, Family, TypeName};
+    /// # use nitinol_persistence::EventType;
     /// # use nitinol_saga::{
     /// #     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
     /// # };
@@ -110,11 +110,11 @@ impl<S: Saga> SagaComponents<S> {
     /// #     fn decode(_: &[u8]) -> Result<Noted, Self::Error> { Ok(Noted) }
     /// # }
     /// # impl Event for Nudge {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("Nudge"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.Nudge");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for Noted {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("Noted"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.Noted");
     /// #     type Codec = DocCodec;
     /// # }
     /// # use nitinol::saga::SagaSubscribe;

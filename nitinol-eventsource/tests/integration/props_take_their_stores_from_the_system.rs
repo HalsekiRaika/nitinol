@@ -73,9 +73,7 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Store};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, EventType, Family, LoadQuery, LoadedEvent, PersistedSnapshot, TypeName,
-};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery, LoadedEvent, PersistedSnapshot};
 use nitinol_runtime::ident::ProcessName;
 use nitinol_runtime::process::{Process, ProcessContext, Props, Receive};
 use nitinol_runtime::ProcessSystem;
@@ -106,10 +104,7 @@ impl Codec<Incremented> for EventCodec {
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("props.from.system"),
-        TypeName::new("Incremented"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("props.from.system.Incremented");
 
     type Codec = EventCodec;
 }
@@ -130,8 +125,7 @@ impl Codec<Placed> for EventCodec {
 }
 
 impl Event for Placed {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("props.from.system"), TypeName::new("Placed"));
+    const EVENT_TYPE: &'static EventType = EventType::new("props.from.system.Placed");
 
     type Codec = EventCodec;
 }
@@ -183,10 +177,7 @@ impl Aggregate for Counter {
 struct CounterSnapshot(u64);
 
 impl Snapshot for CounterSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("props.from.system"),
-        TypeName::new("CounterSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("props.from.system.CounterSnapshot");
     type Codec = SnapshotCodec;
 }
 
@@ -259,7 +250,7 @@ struct Seen {
 /// Carry every `Incremented` row and skip the rest, advancing the cursor past
 /// what it skipped.
 fn to_seen(loaded: LoadedEvent) -> Option<Seen> {
-    loaded.event_type.matches::<Incremented>().then_some(Seen {
+    (loaded.event_type == Incremented::EVENT_TYPE).then_some(Seen {
         sequence: loaded.sequence,
     })
 }

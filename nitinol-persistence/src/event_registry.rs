@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use linkme::distributed_slice;
-use nitinol_contract::{DeclarationKind, EventRegistryEntry, MaterializedPath};
+use nitinol_contract::{DeclarationKind, EventRegistryEntry, EventType, MaterializedPath};
 
 /// Where every declaration in a binary places its entry.
 ///
@@ -12,9 +12,9 @@ use nitinol_contract::{DeclarationKind, EventRegistryEntry, MaterializedPath};
 ///
 /// ```
 /// use linkme::distributed_slice;
-/// use nitinol_persistence::{EventRegistryEntry, EventType, Family, MediaType, TypeName, EVENT_REGISTRY};
+/// use nitinol_persistence::{EventRegistryEntry, EventType, MediaType, EVENT_REGISTRY};
 ///
-/// const OPENED: EventType = EventType::new(Family::new("shop"), TypeName::new("Opened"));
+/// const OPENED: &EventType = EventType::new("shop.Opened");
 ///
 /// #[distributed_slice(EVENT_REGISTRY)]
 /// static OPENED_ENTRY: EventRegistryEntry = EventRegistryEntry::event(
@@ -51,34 +51,39 @@ pub static EVENT_REGISTRY: [EventRegistryEntry];
 /// from entries that do.
 #[derive(Debug)]
 pub struct EventRegistry {
-    declarations: HashMap<(DeclarationKind, String), &'static EventRegistryEntry>,
+    declarations: HashMap<DeclarationKind, HashMap<MaterializedPath, &'static EventRegistryEntry>>,
 }
 
 impl EventRegistry {
     /// The declaration of `kind` written down as `path`, or `None` if no entry
     /// of that kind claims it.
+    ///
+    /// `path` is a declaration's `&'static EventType` or a row's path borrowed
+    /// as `&*row.event_type`; neither allocates.
     pub fn lookup(
         &self,
         kind: DeclarationKind,
-        path: &MaterializedPath,
+        path: &EventType,
     ) -> Option<&'static EventRegistryEntry> {
-        self.declarations.get(&(kind, path.to_string())).copied()
+        self.declarations.get(&kind)?.get(path).copied()
     }
 
     /// Every declaration the registry was built from, of both kinds, in no
     /// particular order.
     pub fn declarations(&self) -> impl Iterator<Item = &'static EventRegistryEntry> + '_ {
-        self.declarations.values().copied()
+        self.declarations
+            .values()
+            .flat_map(|by_path| by_path.values().copied())
     }
 
     /// How many declarations the registry was built from.
     pub fn len(&self) -> usize {
-        self.declarations.len()
+        self.declarations.values().map(HashMap::len).sum()
     }
 
     /// Whether the registry was built from no declarations at all.
     pub fn is_empty(&self) -> bool {
-        self.declarations.is_empty()
+        self.len() == 0
     }
 }
 
@@ -125,10 +130,10 @@ where
     // Ordered by kind and path so that a refusal reads the same from one build
     // to the next: the order entries reach here in is the linker's, which
     // nothing in the source fixes.
-    let mut claims: BTreeMap<(&'static str, String), Claim> = BTreeMap::new();
+    let mut claims: BTreeMap<(&'static str, &'static str), Claim> = BTreeMap::new();
     for entry in entries {
         let kind = entry.kind();
-        let path = entry.path().to_path().to_string();
+        let path = entry.path().as_str();
         claims
             .entry((kind_label(kind), path))
             .or_insert_with(|| Claim {
@@ -139,12 +144,15 @@ where
             .push(entry);
     }
 
-    let mut declarations = HashMap::with_capacity(claims.len());
+    let mut declarations: HashMap<DeclarationKind, HashMap<MaterializedPath, _>> = HashMap::new();
     let mut collisions = Vec::new();
     for ((_, path), claim) in claims {
         match claim.entries.as_slice() {
             [entry] => {
-                declarations.insert((claim.kind, path), *entry);
+                declarations
+                    .entry(claim.kind)
+                    .or_default()
+                    .insert(entry.path().to_owned(), *entry);
             }
             // Every contested path is reported, not only the first, so a
             // caller fixes them in one pass rather than one build per
@@ -155,7 +163,7 @@ where
                 declared_by.sort_unstable();
                 collisions.push(Collision {
                     kind: claim.kind,
-                    path,
+                    path: path.to_owned(),
                     declared_by,
                 });
             }

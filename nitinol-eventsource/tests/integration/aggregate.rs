@@ -3,7 +3,7 @@ use nitinol_eventsource::{
     codec::{Codec, Format, MediaType},
     Aggregate, Event, Latest, Snapshot, Snapshotable,
 };
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 
 // Fixtures
 
@@ -31,7 +31,7 @@ impl Codec<Incremented> for IncrementedCodec {
 }
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Incremented");
 
     type Codec = IncrementedCodec;
 }
@@ -76,8 +76,7 @@ impl Codec<CounterSnapshot> for CounterSnapshotCodec {
 struct CounterSnapshot(u64);
 
 impl Snapshot for CounterSnapshot {
-    const SNAPSHOT_TYPE: EventType =
-        EventType::new(Family::new(""), TypeName::new("CounterSnapshot"));
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("CounterSnapshot");
 
     type Codec = CounterSnapshotCodec;
 }

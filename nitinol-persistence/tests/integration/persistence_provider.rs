@@ -93,12 +93,11 @@ use nitinol_persistence::store::{
     InMemoryStore, Journal, OffsetScope, OffsetStore, SnapshotStore,
 };
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, MediaType, PersistedSnapshot,
-    TypeName,
+    AggregateId, AppendingEvent, EventType, LoadQuery, MediaType, PersistedSnapshot,
 };
 
 /// The one event type these clauses append.
-const A_FACT: EventType = EventType::new(Family::new("provider.clauses"), TypeName::new("Fact"));
+const A_FACT: &EventType = EventType::new("provider.clauses.Fact");
 
 fn a_fact(sequence: u64, payload: &'static [u8]) -> AppendingEvent {
     AppendingEvent {

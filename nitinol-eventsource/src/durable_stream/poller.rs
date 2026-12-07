@@ -608,7 +608,7 @@ mod tests {
 
     use bytes::Bytes;
     use nitinol_persistence::store::InMemoryEventStore;
-    use nitinol_persistence::{AppendingEvent, EventType, Family, MediaType, TypeName};
+    use nitinol_persistence::{AppendingEvent, EventType, MediaType};
     use nitinol_runtime::{ProcessSystem, Props};
 
     use crate::durable_stream::DurableSubscription;
@@ -689,10 +689,7 @@ mod tests {
                     "poller-reads",
                     vec![AppendingEvent {
                         sequence,
-                        event_type: EventType::new(
-                            Family::new("poller.test"),
-                            TypeName::new("Appended"),
-                        ),
+                        event_type: EventType::new("poller.test.Appended"),
                         content_type: MediaType::new("application/octet-stream"),
                         revision: 1,
                         payload: Bytes::new(),

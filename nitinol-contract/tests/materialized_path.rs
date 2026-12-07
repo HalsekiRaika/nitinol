@@ -1,183 +1,324 @@
 //! Contract tests for the owned [`MaterializedPath`].
 //!
-//! `EventType` stays a `Copy`, `const`-usable identity built from
-//! `&'static str` components. `MaterializedPath` is the owned, parseable
-//! projection of that identity: a `.`-delimited segment list that round-trips
-//! through its `Display`/`FromStr` (canonical string form) and answers
-//! hierarchical, segment-boundary prefix questions via `is_within`.
+//! `MaterializedPath` is to [`EventType`] what `PathBuf` is to `Path`: the
+//! owned form of the same validated canonical path. A row read back from a
+//! store carries one; a declaration is a `&'static EventType`. The two are
+//! related the std way — `Deref`, `Borrow`, `AsRef`, `From<&EventType>`,
+//! `ToOwned` — and compare and hash on the canonical bytes, so a map keyed by
+//! one is looked up with the other without building a key.
 //!
-//! The canonical string of a path must equal the one-way `EventType::Display`
-//! rendering (`family.TypeName`, family prefix omitted when empty), so a single
-//! wire column can be produced from either side.
-//!
-//! `is_within` is the descendant rule every `event_type_prefix` search rests on,
-//! and it is unchanged: a prefix selects itself and everything beneath it, on
-//! segment boundaries. What changed is the projection — a path holds the
-//! family's segments and the type name, and nothing after it.
+//! `FromStr` is the store boundary's entrance. It applies the shape rule every
+//! entrance shares and nothing more: a row may carry a framework record's
+//! reserved path, so the namespace is not refused here.
 
+use std::borrow::Borrow;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::error::Error;
+use std::hash::{Hash, Hasher};
 
-use nitinol_contract::{EventType, Family, MaterializedPath, MaterializedPathParseError, TypeName};
+use nitinol_contract::{EventType, EventTypeParseError, MaterializedPath};
+
+fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
 
 fn path(s: &str) -> MaterializedPath {
     s.parse::<MaterializedPath>()
-        .unwrap_or_else(|_| panic!("`{s}` must parse as a MaterializedPath"))
+        .unwrap_or_else(|refused| panic!("`{s}` must parse as a MaterializedPath: {refused}"))
 }
 
-// Projection from EventType — to_path() / From<&EventType>
+const PLACED: &EventType = EventType::new("shop.order.Placed");
 
-/// Given an EventType with a non-empty family, When projected to a path, Then
-/// the canonical string is `family.TypeName` — the projection appends the type
-/// name and stops.
+// The owned form of a view: From<&EventType> / ToOwned / Deref
+
+/// Given a declared path, When it is made owned through `ToOwned` and through
+/// `From<&EventType>`, Then both are the same path and read back the
+/// declaration's text.
 #[test]
-fn to_path_renders_family_then_type_name_and_nothing_further() {
-    let et = EventType::new(
-        Family::new("shop.order.outbox"),
-        TypeName::new("TellRequested"),
-    );
-    assert_eq!(et.to_path().to_string(), "shop.order.outbox.TellRequested");
+fn to_owned_and_from_agree_and_keep_the_text() {
+    let owned: MaterializedPath = PLACED.to_owned();
+    let from = MaterializedPath::from(PLACED);
+
+    assert_eq!(owned, from);
+    assert_eq!(owned.as_str(), "shop.order.Placed");
+    assert_eq!(owned.to_string(), PLACED.to_string());
 }
 
-/// Given an EventType with an empty family, When projected to a path, Then the
-/// family prefix (and its dot) is omitted, matching `EventType::Display`.
+/// Given an owned path, When it is dereferenced, borrowed or viewed through
+/// `AsRef`, Then each yields a view equal to the declaration it came from.
 #[test]
-fn to_path_omits_prefix_for_empty_family() {
-    let et = EventType::new(Family::new(""), TypeName::new("Incremented"));
-    assert_eq!(et.to_path().to_string(), "Incremented");
+fn deref_borrow_and_as_ref_yield_the_same_view() {
+    let owned = PLACED.to_owned();
+
+    let deref: &EventType = &owned;
+    let borrowed: &EventType = owned.borrow();
+    let as_ref: &EventType = owned.as_ref();
+
+    assert_eq!(deref, PLACED);
+    assert_eq!(borrowed, PLACED);
+    assert_eq!(as_ref, PLACED);
 }
 
-/// Given the canonical string of any EventType, When compared to that
-/// EventType's `Display`, Then the two renderings are identical (the path's
-/// canonical form is the single-column projection of the identity).
+/// Given an owned path, When the view's accessors are read through `Deref`,
+/// Then they answer as the view does — the owned form adds no second reading.
 #[test]
-fn path_canonical_string_equals_event_type_display() {
-    let cases = [
-        EventType::new(Family::new("shop.order.outbox"), TypeName::new("Scheduled")),
-        EventType::new(Family::new("saga.upstream"), TypeName::new("OrderEvent")),
-        EventType::new(Family::new(""), TypeName::new("Bare")),
-    ];
-    for et in cases {
-        assert_eq!(et.to_path().to_string(), et.to_string());
+fn the_views_accessors_are_reached_through_deref() {
+    let owned = path("shop.order.outbox.TellRequested");
+
+    assert_eq!(owned.family().as_str(), "shop.order.outbox");
+    assert_eq!(owned.type_name().as_str(), "TellRequested");
+    let segments: Vec<&str> = owned.segments().collect();
+    assert_eq!(segments, ["shop", "order", "outbox", "TellRequested"]);
+}
+
+/// Given an owned path and its clone, When compared, Then they are equal.
+#[test]
+fn a_clone_is_the_same_path() {
+    let owned = path("saga.upstream.OrderEvent");
+    assert_eq!(owned.clone(), owned);
+}
+
+// Equality between the owned form and the view
+
+/// Given a row read back as an owned path and the declaration it was written
+/// for, When compared in either direction, by value or against the declaration
+/// reference, Then they are equal — a row is matched to a declaration by
+/// equality.
+#[test]
+fn an_owned_path_equals_the_view_it_spells_in_both_directions() {
+    let row = path("shop.order.Placed");
+
+    assert!(row == *PLACED, "MaterializedPath == EventType");
+    assert!(*PLACED == row, "EventType == MaterializedPath");
+    assert!(row == PLACED, "MaterializedPath == &EventType");
+    assert_eq!(*row, *PLACED, "the dereferenced row is the declared view");
+}
+
+/// Given rows that differ from the declaration by a family only sharing a
+/// string prefix, by a further segment, by a missing segment, or by the type
+/// name, When compared, Then none equals it — a declaration is one exact path.
+#[test]
+fn an_owned_path_differing_in_any_segment_is_not_equal() {
+    for other in [
+        "shop.orders.Placed",
+        "shop.order.Placed.Extra",
+        "shop.order",
+        "order.Placed",
+        "shop.order.Cancelled",
+    ] {
+        let row = path(other);
+        assert!(row != *PLACED, "{other:?} is not `shop.order.Placed`");
+        assert!(*PLACED != row, "`shop.order.Placed` is not {other:?}");
+        assert!(row != PLACED, "{other:?} is not the declaration");
     }
 }
 
-/// Given `From<&EventType>`, When a path is built from an EventType reference,
-/// Then it equals the path produced by `to_path` (the two entry points agree).
+/// Given a declaration with an empty family, When its bare type name is read
+/// back, Then the two are equal, and a path with a family is not — an empty
+/// family contributes no segment.
 #[test]
-fn from_event_type_reference_matches_to_path() {
-    let et = EventType::new(Family::new("saga.upstream"), TypeName::new("OrderEvent"));
-    assert_eq!(MaterializedPath::from(&et), et.to_path());
+fn an_empty_family_contributes_no_segment() {
+    let bare = EventType::new("Opened");
+
+    assert!(path("Opened") == bare);
+    assert!(path("shop.Opened") != bare);
+    assert!(path("Opened") != EventType::new("shop.Opened"));
+}
+
+// The Borrow contract — a map keyed by one form is looked up with the other
+
+/// Given an owned path and the view of the same text, When hashed, Then the
+/// hashes are equal — what `Borrow<EventType>` requires of the owned form.
+#[test]
+fn the_owned_form_and_the_view_hash_equally() {
+    for text in ["shop.order.Placed", "Opened", "nitinol.saga.Outbox"] {
+        let owned = path(text);
+        let view = EventType::try_from_str(text).expect("a canonical path");
+
+        assert_eq!(hash_of(&owned), hash_of(view), "{text:?}");
+    }
+}
+
+/// Given a map keyed by owned paths, When it is looked up with a declaration
+/// and with the view of a row, Then both hit the entry, and a different path
+/// misses.
+#[test]
+fn a_map_keyed_by_owned_paths_is_looked_up_with_a_view() {
+    let mut by_path: HashMap<MaterializedPath, &str> = HashMap::new();
+    by_path.insert(PLACED.to_owned(), "placed");
+
+    let row = path("shop.order.Placed");
+
+    assert_eq!(
+        by_path.get(PLACED),
+        Some(&"placed"),
+        "looked up with a declaration"
+    );
+    assert_eq!(
+        by_path.get(&*row),
+        Some(&"placed"),
+        "looked up with a row's view"
+    );
+    assert_eq!(
+        by_path.get(EventType::new("shop.orders.Placed")),
+        None,
+        "a different path finds nothing"
+    );
+}
+
+/// Given a map keyed by `&'static EventType` declarations, When it is looked up
+/// with the view of an owned row, Then it hits, and a different row misses.
+#[test]
+fn a_map_keyed_by_declarations_is_looked_up_with_a_rows_view() {
+    let mut by_declaration: HashMap<&'static EventType, &str> = HashMap::new();
+    by_declaration.insert(PLACED, "placed");
+
+    let row = path("shop.order.Placed");
+    let other = path("shop.order.Cancelled");
+
+    assert_eq!(by_declaration.get(&*row), Some(&"placed"));
+    assert_eq!(by_declaration.get(&*other), None);
+}
+
+/// Given owned paths and their views, When sorted, Then the order is the order
+/// of the canonical text on both forms.
+#[test]
+fn ordering_is_the_ordering_of_the_canonical_text() {
+    let texts = [
+        "shop.order.b",
+        "shop.Order.a",
+        "shop.order",
+        "a.Z",
+        "a.a",
+        "Z",
+    ];
+
+    let mut owned: Vec<MaterializedPath> = texts.iter().copied().map(path).collect();
+    owned.sort();
+    let mut as_text = texts.to_vec();
+    as_text.sort();
+
+    let sorted: Vec<&str> = owned.iter().map(|p| p.as_str()).collect();
+    assert_eq!(sorted, as_text);
 }
 
 // String round-trip — Display / FromStr
 
-/// Given a canonical multi-segment string, When parsed and re-rendered, Then
-/// the original string is reproduced exactly (round-trip is loss-free).
+/// Given canonical strings of every shape, When parsed and re-rendered, Then
+/// the original string is reproduced exactly.
 #[test]
-fn parse_then_display_round_trips_multi_segment_path() {
-    let s = "shop.order.outbox.TellRequested";
-    assert_eq!(path(s).to_string(), s);
+fn parse_then_display_round_trips() {
+    for s in [
+        "shop.order.outbox.TellRequested",
+        "shop.Opened",
+        "Incremented",
+    ] {
+        assert_eq!(path(s).to_string(), s);
+    }
 }
 
-/// Given a single-segment string (empty-family event), When parsed and
-/// re-rendered, Then the original string is reproduced.
+/// Given a declaration made owned, When its text is parsed back, Then the
+/// parsed path equals the owned one.
 #[test]
-fn parse_then_display_round_trips_single_segment_path() {
-    let s = "Incremented";
-    assert_eq!(path(s).to_string(), s);
+fn an_owned_declaration_round_trips_through_parse() {
+    let owned = PLACED.to_owned();
+    assert_eq!(path(&owned.to_string()), owned);
 }
 
-/// Given a path projected from an EventType, When re-parsed from its canonical
-/// string, Then the re-parsed path equals the projected one (Eq round-trip).
-#[test]
-fn projected_path_round_trips_through_parse() {
-    let et = EventType::new(Family::new("saga.upstream"), TypeName::new("OrderEvent"));
-    let projected = et.to_path();
-    let reparsed = projected
-        .to_string()
-        .parse::<MaterializedPath>()
-        .expect("must re-parse");
-    assert_eq!(reparsed, projected);
-}
+// is_within — reached through Deref
 
-// is_within — hierarchical prefix match on segment boundaries
-
-/// Given a descendant path, When compared against an ancestor prefix, Then it
-/// is reported as within that ancestor (deeper segments are allowed).
+/// Given owned paths, When asked about an ancestor, Then the answer is decided
+/// on segment boundaries, whether the ancestor is owned or a view.
 #[test]
-fn is_within_true_for_descendant_on_segment_boundary() {
+fn is_within_is_decided_on_segment_boundaries() {
     let child = path("shop.order.outbox.TellRequested");
-    let ancestor = path("shop.order");
-    assert!(child.is_within(&ancestor));
-}
 
-/// Given a path equal to the prefix, When compared, Then it is reported as
-/// within (a path contains itself — exact match is the degenerate prefix).
-#[test]
-fn is_within_true_for_exact_match() {
-    let p = path("saga.upstream.OrderEvent");
-    assert!(p.is_within(&p));
-}
-
-/// Given a path sharing a raw string prefix but crossing no segment boundary,
-/// When compared, Then it is NOT within (`shop.orderx` is not under
-/// `shop.order`).
-#[test]
-fn is_within_false_for_raw_prefix_without_segment_boundary() {
-    let sibling = path("shop.orderx.outbox");
-    let ancestor = path("shop.order");
-    assert!(!sibling.is_within(&ancestor));
-}
-
-/// Given two paths that diverge on their final segment, When compared, Then
-/// neither is within the other — sibling type names under one family stay
-/// distinct.
-#[test]
-fn is_within_false_when_final_segment_diverges() {
-    let cancelled = path("saga.upstream.OrderCancelled");
-    let placed = path("saga.upstream.OrderPlaced");
-    assert!(!cancelled.is_within(&placed));
-}
-
-/// Given an ancestor deeper than the path, When compared, Then the shallower
-/// path is NOT within the deeper one (direction matters).
-#[test]
-fn is_within_false_when_ancestor_is_deeper() {
-    let shallow = path("shop.order");
-    let deeper = path("shop.order.outbox.TellRequested");
-    assert!(!shallow.is_within(&deeper));
-}
-
-/// Given two unrelated paths, When compared, Then neither is within the other.
-#[test]
-fn is_within_false_for_unrelated_paths() {
-    let a = path("shop.order.outbox");
-    let b = path("shop.projection.checkpoint");
-    assert!(!a.is_within(&b));
+    assert!(child.is_within(&path("shop.order")));
+    assert!(child.is_within(EventType::new("shop.order")));
+    assert!(child.is_within(&child));
+    assert!(!path("shop.orderx.outbox").is_within(&path("shop.order")));
+    assert!(!path("shop.order").is_within(&child));
+    assert!(!path("saga.upstream.OrderCancelled").is_within(&path("saga.upstream.OrderPlaced")));
 }
 
 /// Given a family-level prefix, When every event type declared beneath it is
 /// tested, Then each is within it — which is what a family-prefix search
-/// selects, and the reason `is_within` is not narrowed to exact equality.
+/// selects, and the reason `is_within` is not narrowed to equality.
 #[test]
-fn is_within_true_for_a_family_prefix_matching_every_type_declared_under_it() {
+fn is_within_selects_every_type_declared_under_a_family_prefix() {
     let family_prefix = path("saga.upstream");
     for declared in [
-        EventType::new(Family::new("saga.upstream"), TypeName::new("OrderPlaced")),
-        EventType::new(
-            Family::new("saga.upstream"),
-            TypeName::new("OrderCancelled"),
-        ),
-        EventType::new(
-            Family::new("saga.upstream.detail"),
-            TypeName::new("LineAdded"),
-        ),
+        EventType::new("saga.upstream.OrderPlaced"),
+        EventType::new("saga.upstream.OrderCancelled"),
+        EventType::new("saga.upstream.detail.LineAdded"),
     ] {
         assert!(
-            declared.to_path().is_within(&family_prefix),
+            declared.is_within(&family_prefix),
             "{declared} is declared under `saga.upstream` and must be selected by that prefix"
         );
     }
+}
+
+// The shape rule at the store boundary — the same answers as the view entrance
+
+/// Inputs covering every rule, accepted and refused, including a reserved path.
+const INPUTS: &[&str] = &[
+    "a",
+    "a.b",
+    "shop.order.Placed",
+    "nitinol",
+    "nitinol.saga.Outbox",
+    "",
+    ".",
+    "..",
+    ".a",
+    "a.",
+    "a..b",
+    "a.b..c",
+];
+
+fn reason(refused: &EventTypeParseError) -> Option<(String, usize)> {
+    match refused {
+        EventTypeParseError::Empty => None,
+        EventTypeParseError::EmptySegment { input, index } => Some((input.clone(), *index)),
+    }
+}
+
+/// Given every input, When it goes through `MaterializedPath::from_str` and
+/// through `EventType::try_from_str`, Then both accept the same inputs with the
+/// same text, and refuse the same inputs for the same reason and message.
+#[test]
+fn from_str_and_try_from_str_agree_on_every_input() {
+    for input in INPUTS {
+        match (
+            input.parse::<MaterializedPath>(),
+            EventType::try_from_str(input),
+        ) {
+            (Ok(owned), Ok(view)) => {
+                assert_eq!(owned.as_str(), *input);
+                assert_eq!(*owned, *view, "{input:?}");
+            }
+            (Err(owned), Err(view)) => {
+                assert_eq!(reason(&owned), reason(&view), "{input:?}");
+                assert_eq!(owned.to_string(), view.to_string(), "{input:?}");
+            }
+            (owned, view) => panic!(
+                "the two runtime entrances disagree on {input:?}: from_str gave {owned:?}, \
+                 try_from_str gave {view:?}"
+            ),
+        }
+    }
+}
+
+/// Given a reserved path, When parsed at the store boundary, Then it is
+/// accepted: a row may legitimately carry a framework record's path.
+#[test]
+fn from_str_accepts_a_reserved_path() {
+    let row = path("nitinol.saga.Outbox");
+    assert_eq!(row.as_str(), "nitinol.saga.Outbox");
 }
 
 // Parse errors — what a column value that is not a path is refused with
@@ -194,7 +335,7 @@ fn an_empty_string_is_refused_as_a_path_without_segments() {
         .expect_err("an empty string has no segment to read a type name from");
 
     assert!(
-        matches!(refused, MaterializedPathParseError::Empty),
+        matches!(refused, EventTypeParseError::Empty),
         "an empty string is the `Empty` refusal, not an empty segment: {refused:?}"
     );
     assert_eq!(
@@ -215,14 +356,14 @@ fn an_empty_segment_is_refused_with_the_input_and_its_position() {
             .expect_err("a path with an empty segment is not a canonical path");
 
         match &refused {
-            MaterializedPathParseError::EmptySegment {
+            EventTypeParseError::EmptySegment {
                 input: carried,
                 index,
             } => {
                 assert_eq!(carried, input, "the refusal carries the input it refused");
                 assert_eq!(*index, position, "{input:?} is empty at segment {position}");
             }
-            MaterializedPathParseError::Empty => {
+            EventTypeParseError::Empty => {
                 panic!("{input:?} has segments, so it is not the `Empty` refusal")
             }
         }
@@ -249,77 +390,11 @@ fn a_parse_refusal_is_a_std_error_without_a_source() {
     assert!(as_error.source().is_none());
 }
 
-// matches_type / matches — a stored path against one declared identity
-
-/// The identity the `matches` cases below are asked about.
-const OPENED: EventType = EventType::new(Family::new("shop.order"), TypeName::new("Opened"));
-
-/// Given a stored path whose segments are the declared family's segments
-/// followed by its type name, When asked whether it is that declaration, Then
-/// it is.
-#[test]
-fn a_path_matches_the_identity_it_is_the_canonical_form_of() {
-    assert!(path("shop.order.Opened").matches_type(OPENED));
-    assert!(OPENED.to_path().matches_type(OPENED));
-}
-
-/// Given a family one character longer than the declared one, When the paths
-/// are matched in both directions, Then neither matches — the comparison is on
-/// segment boundaries, not on a string prefix.
-#[test]
-fn a_family_that_only_shares_a_prefix_does_not_match() {
-    let orders = EventType::new(Family::new("shop.orders"), TypeName::new("Opened"));
-
-    assert!(!path("shop.orders.Opened").matches_type(OPENED));
-    assert!(!path("shop.order.Opened").matches_type(orders));
-}
-
-/// Given a path that begins with the declared identity but goes on, or stops
-/// before its type name, When matched, Then it does not match — an identity is
-/// one exact path, not an ancestor of what lies beneath it.
-#[test]
-fn a_longer_or_shorter_path_does_not_match() {
-    assert!(!path("shop.order.Opened.Extra").matches_type(OPENED));
-    assert!(!path("shop.order").matches_type(OPENED));
-    assert!(!path("order.Opened").matches_type(OPENED));
-}
-
-/// Given a declaration with an empty family, When its bare type name is matched
-/// against it, Then it matches — an empty family contributes no segment, not
-/// one empty segment.
-#[test]
-fn an_empty_family_contributes_no_segment() {
-    let bare = EventType::new(Family::new(""), TypeName::new("Opened"));
-
-    assert!(path("Opened").matches_type(bare));
-    assert!(bare.to_path().matches_type(bare));
-    assert!(!path("shop.Opened").matches_type(bare));
-    assert!(!path("Opened").matches_type(OPENED));
-}
-
-/// Given two declarations in one family that differ only in their type name,
-/// When one's path is matched against the other, Then it does not match.
-#[test]
-fn a_different_type_name_in_the_same_family_does_not_match() {
-    let closed = EventType::new(Family::new("shop.order"), TypeName::new("Closed"));
-
-    assert!(!path("shop.order.Opened").matches_type(closed));
-    assert!(!path("shop.order.Closed").matches_type(OPENED));
-}
-
-/// Given a path split differently from the declaration but spelling the same
-/// segments, When matched, Then it matches — a path is its segments, and the
-/// last one is the type name.
-#[test]
-fn the_same_segments_match_however_the_declaration_splits_them() {
-    let b_of_a = EventType::new(Family::new("a"), TypeName::new("b"));
-
-    assert!(path("a.b").matches_type(b_of_a));
-}
+// A row matched to what a type declares, by equality
 
 mod declared {
     use bytes::Bytes;
-    use nitinol_contract::{Codec, Event, EventType, Family, Format, MediaType, TypeName};
+    use nitinol_contract::{Codec, Event, EventType, Format, MediaType};
 
     #[derive(Clone)]
     pub struct Opened;
@@ -358,27 +433,27 @@ mod declared {
     }
 
     impl Event for Opened {
-        const EVENT_TYPE: EventType =
-            EventType::new(Family::new("shop.order"), TypeName::new("Opened"));
+        const EVENT_TYPE: &'static EventType = EventType::new("shop.order.Opened");
 
         type Codec = EmptyCodec;
     }
 
     impl Event for Closed {
-        const EVENT_TYPE: EventType =
-            EventType::new(Family::new("shop.order"), TypeName::new("Closed"));
+        const EVENT_TYPE: &'static EventType = EventType::new("shop.order.Closed");
 
         type Codec = EmptyCodec;
     }
 }
 
-/// Given an event type, When a path is asked whether it is the one that type
-/// declares, Then the answer is the one `matches_type` gives for the type's
-/// `EVENT_TYPE`.
+/// Given a row and two event types, When the row is compared with each type's
+/// `EVENT_TYPE`, Then it equals the one it was written for and not the other.
 #[test]
-fn matches_asks_about_the_identity_a_type_declares() {
-    let stored = path("shop.order.Opened");
+fn a_row_is_matched_to_the_type_that_declares_it_by_equality() {
+    use nitinol_contract::Event;
 
-    assert!(stored.matches::<declared::Opened>());
-    assert!(!stored.matches::<declared::Closed>());
+    let row = path("shop.order.Opened");
+
+    assert!(row == <declared::Opened as Event>::EVENT_TYPE);
+    assert!(*row == *<declared::Opened as Event>::EVENT_TYPE);
+    assert!(row != <declared::Closed as Event>::EVENT_TYPE);
 }

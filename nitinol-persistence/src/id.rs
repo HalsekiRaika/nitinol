@@ -14,7 +14,7 @@ impl AggregateId {
     ///
     /// Panics if `s` is within the [reserved namespace](crate::reserved):
     /// `nitinol` itself or any name beneath it, such as `nitinol.saga`.  That
-    /// is the same way a malformed [`Family`](crate::Family) panics — a
+    /// is the same way a malformed [`EventType`](crate::EventType) panics — a
     /// reserved key can only come from a literal or a configuration value,
     /// never from data the framework produced.
     pub fn new(s: impl Into<String>) -> Self {

@@ -25,7 +25,7 @@ use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, InMemoryStore, Journal,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
@@ -47,8 +47,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.cursor"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.cursor.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -58,10 +57,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("mgr.cursor"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.cursor.ReservationRequested");
     type Codec = JsonCodec;
 }
 

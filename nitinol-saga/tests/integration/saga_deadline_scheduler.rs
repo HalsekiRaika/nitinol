@@ -58,9 +58,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider, SagaOffset
 use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, InMemoryStore, Journal,
 };
-use nitinol_persistence::{
-    AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaDeliveryId, SagaEffect, SagaId,
@@ -126,8 +124,7 @@ impl Trigger {
 }
 
 impl Event for Trigger {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_it"), TypeName::new("Trigger"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_it.Trigger");
     type Codec = JsonCodec;
 }
 
@@ -137,8 +134,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_it"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_it.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -372,7 +368,7 @@ impl Saga for OnceRescheduleSaga {
 
 #[derive(Clone, Debug)]
 struct RecordedRow {
-    event_type: EventType,
+    event_type: &'static EventType,
 }
 
 type Batches = Arc<Mutex<Vec<Vec<RecordedRow>>>>;

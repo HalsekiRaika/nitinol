@@ -23,7 +23,7 @@
 //! # use bytes::Bytes;
 //! # use nitinol_eventsource::{codec::{Codec, Format, MediaType}, system::EventSourceSystem, Event};
 //! # use nitinol_persistence::{provider::PersistenceProvider, store::InMemoryStore};
-//! # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+//! # use nitinol_persistence::{AggregateId, EventType};
 //! # use nitinol_runtime::ProcessSystem;
 //! # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
 //! # use nitinol_saga::{SagaSystemExt, Subscription};
@@ -39,12 +39,12 @@
 //! #     fn decode(_: &[u8]) -> Result<E, Infallible> { Ok(E::default()) }
 //! # }
 //! # impl Event for OrderPlaced {
-//! #     const EVENT_TYPE: EventType = EventType::new(Family::new("order"), TypeName::new("placed"));
+//! #     const EVENT_TYPE: &'static EventType = EventType::new("order.placed");
 //! #     type Codec = EmptyCodec;
 //! # }
 //! # impl Event for ReservationRequested {
-//! #     const EVENT_TYPE: EventType =
-//! #         EventType::new(Family::new("reservation"), TypeName::new("requested"));
+//! #     const EVENT_TYPE: &'static EventType =
+//! #         EventType::new("reservation.requested");
 //! #     type Codec = EmptyCodec;
 //! # }
 //! #[derive(SagaSubscribe)]

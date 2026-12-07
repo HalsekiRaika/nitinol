@@ -158,7 +158,7 @@ fn assigned(mut stored: Vec<i64>) -> Result<Vec<u64>, Failure> {
 /// in.
 struct Columns {
     sequence_numbers: Vec<i64>,
-    event_types: Vec<String>,
+    event_types: Vec<&'static str>,
     content_types: Vec<&'static str>,
     revisions: Vec<i32>,
     payloads: Vec<Vec<u8>>,
@@ -180,9 +180,7 @@ impl Columns {
             columns
                 .sequence_numbers
                 .push(numbering::to_bigint("sequence_number", event.sequence)?);
-            columns
-                .event_types
-                .push(event.event_type.to_path().to_string());
+            columns.event_types.push(event.event_type.as_str());
             columns.content_types.push(event.content_type.as_str());
             columns
                 .revisions

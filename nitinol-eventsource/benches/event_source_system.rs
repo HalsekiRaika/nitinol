@@ -47,9 +47,7 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::{PersistenceProvider, SnapshotSlot, Store};
 use nitinol_persistence::store::InMemoryStore;
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, PersistedSnapshot, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, PersistedSnapshot};
 use nitinol_runtime::ProcessSystem;
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
@@ -82,10 +80,7 @@ static PROJECTIONS: AtomicU64 = AtomicU64::new(0);
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("bench.eventsource"),
-        TypeName::new("Incremented"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("bench.eventsource.Incremented");
 
     type Codec = CountCodec;
 }
@@ -167,10 +162,7 @@ impl Aggregate for SnapshotCounter {
 struct CounterSnapshot(u64);
 
 impl Snapshot for CounterSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("bench.eventsource"),
-        TypeName::new("CounterSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("bench.eventsource.CounterSnapshot");
 
     type Codec = CountCodec;
 }

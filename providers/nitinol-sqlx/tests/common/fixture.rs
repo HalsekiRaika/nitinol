@@ -11,13 +11,11 @@ use jiff::Timestamp;
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::{
-    AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, MaterializedPath,
-    MediaType, TypeName,
+    AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent, MaterializedPath, MediaType,
 };
 
 /// The event type a clause appends when it is not itself about event types.
-pub const RECORDED: EventType =
-    EventType::new(Family::new("sqlx.contract"), TypeName::new("Recorded"));
+pub const RECORDED: &EventType = EventType::new("sqlx.contract.Recorded");
 
 /// The content type of a fixture's bytes: no declaration states their format,
 /// so they are stated as bytes and nothing more.
@@ -35,7 +33,11 @@ pub fn recorded(sequence: u64, payload: &'static [u8]) -> AppendingEvent {
     event(sequence, RECORDED, payload, fixed_instant())
 }
 
-pub fn typed(sequence: u64, event_type: EventType, payload: &'static [u8]) -> AppendingEvent {
+pub fn typed(
+    sequence: u64,
+    event_type: &'static EventType,
+    payload: &'static [u8],
+) -> AppendingEvent {
     event(sequence, event_type, payload, fixed_instant())
 }
 
@@ -45,7 +47,7 @@ pub fn at(sequence: u64, payload: &'static [u8], occurred_at: Timestamp) -> Appe
 
 fn event(
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
     payload: &'static [u8],
     occurred_at: Timestamp,
 ) -> AppendingEvent {

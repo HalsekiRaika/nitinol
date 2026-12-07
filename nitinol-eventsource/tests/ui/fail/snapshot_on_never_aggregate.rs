@@ -4,7 +4,7 @@
 use bytes::Bytes;
 use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{Aggregate, AggregateProxy, Event, Never, Snapshot, Snapshotable};
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 
 #[derive(Clone)]
 struct Incremented;
@@ -40,8 +40,8 @@ impl Codec<CounterSnapshot> for UnitCodec {
 }
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("ui.snapshot"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType =
+        EventType::new("ui.snapshot.Incremented");
     type Codec = UnitCodec;
 }
 
@@ -62,10 +62,7 @@ impl Aggregate for Counter {
 struct CounterSnapshot(u64);
 
 impl Snapshot for CounterSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("ui.snapshot"),
-        TypeName::new("CounterSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("ui.snapshot.CounterSnapshot");
     type Codec = UnitCodec;
 }
 

@@ -59,7 +59,7 @@ use nitinol_eventsource::system::{ContingentSystem, EventSourceSystem};
 use nitinol_eventsource::{Aggregate, AggregateProxy, Decider, Decision, Event, Never, Query};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaComponents, SagaContext, SagaDelivery, SagaEffect, SagaHostProxy, SagaId,
@@ -94,10 +94,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.props.from.system"),
-        TypeName::new("OrderPlaced"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.props.from.system.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -132,10 +129,8 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.props.from.system"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType =
+        EventType::new("saga.props.from.system.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -147,10 +142,7 @@ struct Reserved {
 }
 
 impl Event for Reserved {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.props.from.system"),
-        TypeName::new("Reserved"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.props.from.system.Reserved");
     type Codec = JsonCodec;
 }
 
@@ -292,7 +284,7 @@ async fn requested_skus(journal: &Journal, saga_id: &SagaId) -> Vec<String> {
         .expect("collecting the saga's own stream succeeds");
     loaded
         .iter()
-        .filter(|event| event.event_type.matches::<ReservationRequested>())
+        .filter(|event| event.event_type == ReservationRequested::EVENT_TYPE)
         .map(|event| {
             serde_json::from_slice::<ReservationRequested>(&event.payload)
                 .expect("the saga's own event is encoded with the codec its type names")

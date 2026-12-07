@@ -114,9 +114,9 @@ impl LoadQuery {
     /// within `shop.order.Opened`. A reader that wants the one declaration
     /// alone compares each row's `event_type` with it, which is what
     /// [`TypedLoad::read`](crate::store::TypedLoad::read) does.
-    pub fn by_event_type(et: EventType) -> Self {
+    pub fn by_event_type(et: &EventType) -> Self {
         Self {
-            event_type_prefix: Some(et.to_path()),
+            event_type_prefix: Some(et.to_owned()),
             ..Default::default()
         }
     }
@@ -151,7 +151,7 @@ impl LoadQuery {
     pub fn of<E: Event>() -> LoadQuery<Typed<E>> {
         LoadQuery {
             stream_key: None,
-            event_type_prefix: Some(E::EVENT_TYPE.to_path()),
+            event_type_prefix: Some(E::EVENT_TYPE.to_owned()),
             from_global_sequence: None,
             from_stream_sequence: None,
             limit: None,
@@ -177,7 +177,7 @@ impl<E: Event> LoadQuery<Typed<E>> {
         } = self;
         LoadQuery {
             stream_key,
-            event_type_prefix: Some(E::EVENT_TYPE.to_path()),
+            event_type_prefix: Some(E::EVENT_TYPE.to_owned()),
             from_global_sequence,
             from_stream_sequence,
             limit,

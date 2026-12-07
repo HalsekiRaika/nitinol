@@ -184,7 +184,7 @@ mod tests {
     use nitinol_contract::{Codec, Event, Format, MediaType};
     use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
     use nitinol_persistence::store::{InMemoryEventStore, InMemoryStore};
-    use nitinol_persistence::{EventType, Family, TypeName};
+    use nitinol_persistence::EventType;
     use nitinol_runtime::ProcessSystem;
 
     use super::*;
@@ -213,8 +213,7 @@ mod tests {
     }
 
     impl Event for ProbeEvent {
-        const EVENT_TYPE: EventType =
-            EventType::new(Family::new("recover.pid.probe"), TypeName::new("probed"));
+        const EVENT_TYPE: &'static EventType = EventType::new("recover.pid.probe.probed");
         type Codec = ProbeCodec;
     }
 
@@ -232,10 +231,7 @@ mod tests {
     struct ProbeSnapshot(u64);
 
     impl Snapshot for ProbeSnapshot {
-        const SNAPSHOT_TYPE: EventType = EventType::new(
-            Family::new("recover.pid.probe"),
-            TypeName::new("ProbeSnapshot"),
-        );
+        const SNAPSHOT_TYPE: &'static EventType = EventType::new("recover.pid.probe.ProbeSnapshot");
         type Codec = ProbeCodec;
     }
 

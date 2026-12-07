@@ -29,7 +29,7 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Minimal Ping fixture
@@ -38,7 +38,7 @@ use nitinol_runtime::ProcessSystem;
 struct PingEvent;
 
 impl Event for PingEvent {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("PingEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("PingEvent");
 
     type Codec = PingCodec;
 }

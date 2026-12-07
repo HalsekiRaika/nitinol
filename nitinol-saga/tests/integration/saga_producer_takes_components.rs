@@ -48,7 +48,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSystemExt, Subscription,
@@ -62,8 +62,7 @@ struct Ping {
 }
 
 impl Event for Ping {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("producer_components"), TypeName::new("Ping"));
+    const EVENT_TYPE: &'static EventType = EventType::new("producer_components.Ping");
     type Codec = JsonCodec;
 }
 
@@ -73,8 +72,7 @@ struct Pong {
 }
 
 impl Event for Pong {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("producer_components"), TypeName::new("Pong"));
+    const EVENT_TYPE: &'static EventType = EventType::new("producer_components.Pong");
     type Codec = JsonCodec;
 }
 

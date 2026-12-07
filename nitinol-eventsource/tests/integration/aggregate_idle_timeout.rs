@@ -69,7 +69,7 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 /// The idle timeout under test, whether named on the props or as the system
@@ -110,10 +110,7 @@ impl Codec<Incremented> for EventCodec {
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("aggregate.idle.timeout"),
-        TypeName::new("Incremented"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("aggregate.idle.timeout.Incremented");
 
     type Codec = EventCodec;
 }

@@ -13,7 +13,7 @@ use tokio::sync::Notify;
 use nitinol_eventsource::{system::EventSourceSystem, Aggregate, Decider, Decision, Event, Never};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, LoadedEvent, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -25,8 +25,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("e2e.direct"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.direct.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -58,10 +57,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("e2e.direct"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.direct.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -125,7 +121,7 @@ async fn load_saga_events(store: &Journal, saga_id: &SagaId) -> Vec<LoadedEvent>
 fn decisions(events: &[LoadedEvent]) -> Vec<&LoadedEvent> {
     events
         .iter()
-        .filter(|e| e.event_type.matches::<ReservationRequested>())
+        .filter(|e| e.event_type == ReservationRequested::EVENT_TYPE)
         .collect()
 }
 

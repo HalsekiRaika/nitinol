@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use jiff::Timestamp;
 use nitinol_persistence::error::LoadError;
 use nitinol_persistence::store::EventStream;
-use nitinol_persistence::{LoadQuery, LoadedEvent, MaterializedPath, MaterializedPathParseError};
+use nitinol_persistence::{EventTypeParseError, LoadQuery, LoadedEvent, MaterializedPath};
 use sqlx::{Execute as _, PgPool, Postgres, QueryBuilder};
 
 use super::failure::Failure;
@@ -37,7 +37,7 @@ pub struct MalformedEventType {
     pub path: String,
     /// Why it is not a path.
     #[source]
-    pub source: MaterializedPathParseError,
+    pub source: EventTypeParseError,
 }
 
 pub(super) fn load(pool: &PgPool, query: LoadQuery) -> Result<EventStream<'_>, LoadError> {

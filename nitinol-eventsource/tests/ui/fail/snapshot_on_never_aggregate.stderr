@@ -1,10 +1,10 @@
 error[E0599]: the method `snapshot` exists for struct `AggregateProxy<Counter>`, but its trait bounds were not satisfied
-  --> tests/ui/fail/snapshot_on_never_aggregate.rs:85:19
+  --> tests/ui/fail/snapshot_on_never_aggregate.rs:82:19
    |
 49 | struct Counter {
    | -------------- doesn't satisfy `<_ as Aggregate>::Recover = Latest`
 ...
-85 |     let _ = proxy.snapshot().await;
+82 |     let _ = proxy.snapshot().await;
    |                   ^^^^^^^^ method cannot be called on `AggregateProxy<Counter>` due to unsatisfied trait bounds
    |
    = note: the following trait bounds were not satisfied:

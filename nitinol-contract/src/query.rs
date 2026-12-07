@@ -17,7 +17,7 @@ use crate::aggregate::Aggregate;
 /// ```rust
 /// use bytes::Bytes;
 /// use nitinol_contract::{
-///     Aggregate, Codec, Format, MediaType, Event, EventType, Family, Never, Query, TypeName,
+///     Aggregate, Codec, Format, MediaType, Event, EventType, Never, Query,
 /// };
 ///
 /// #[derive(Clone)]
@@ -34,8 +34,8 @@ use crate::aggregate::Aggregate;
 /// }
 ///
 /// impl Event for CounterEvent {
-///     const EVENT_TYPE: EventType =
-///         EventType::new(Family::new("counter"), TypeName::new("incremented"));
+///     const EVENT_TYPE: &'static EventType =
+///         EventType::new("counter.incremented");
 ///
 ///     type Codec = CounterEventCodec;
 /// }

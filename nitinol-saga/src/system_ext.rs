@@ -71,7 +71,7 @@ pub trait SagaSystemExt {
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
     /// # use nitinol_persistence::store::InMemoryEventStore;
-    /// # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+    /// # use nitinol_persistence::{AggregateId, EventType};
     /// # use nitinol_runtime::ProcessSystem;
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSystemExt, Subscription};
     /// # struct DocCodec;
@@ -91,11 +91,11 @@ pub trait SagaSystemExt {
     /// #     fn decode(_: &[u8]) -> Result<ReservationRequested, Self::Error> { Ok(ReservationRequested) }
     /// # }
     /// # impl Event for OrderPlaced {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("OrderPlaced"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.OrderPlaced");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for ReservationRequested {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("ReservationRequested"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.ReservationRequested");
     /// #     type Codec = DocCodec;
     /// # }
     /// # use nitinol::saga::SagaSubscribe;
@@ -131,7 +131,7 @@ pub trait SagaSystemExt {
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::PersistenceProvider;
     /// # use nitinol_persistence::store::InMemoryStore;
-    /// # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+    /// # use nitinol_persistence::{AggregateId, EventType};
     /// # use nitinol_runtime::ProcessSystem;
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSystemExt, Subscription};
     /// # struct DocCodec;
@@ -151,11 +151,11 @@ pub trait SagaSystemExt {
     /// #     fn decode(_: &[u8]) -> Result<ReservationRequested, Self::Error> { Ok(ReservationRequested) }
     /// # }
     /// # impl Event for OrderPlaced {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("OrderPlaced"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.OrderPlaced");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for ReservationRequested {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("ReservationRequested"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.ReservationRequested");
     /// #     type Codec = DocCodec;
     /// # }
     /// # use nitinol::saga::SagaSubscribe;

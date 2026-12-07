@@ -30,7 +30,7 @@ use nitinol_eventsource::{
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, InMemorySnapshotStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: event
@@ -39,8 +39,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("resolve"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("resolve.Incremented");
 
     type Codec = JsonCodec;
 }
@@ -82,10 +81,7 @@ impl Aggregate for SnapshottingCounter {
 struct SnapshottingCounterSnapshot(u64);
 
 impl Snapshot for SnapshottingCounterSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("resolve"),
-        TypeName::new("SnapshottingCounterSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("resolve.SnapshottingCounterSnapshot");
 
     type Codec = JsonCodec;
 }

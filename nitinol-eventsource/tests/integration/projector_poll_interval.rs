@@ -70,7 +70,7 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Unprovided};
 use nitinol_persistence::store::{EventStore, InMemoryOffsetStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 /// Short enough that a projector polling at it is never the thing waited on.
@@ -131,10 +131,7 @@ impl Codec<Incremented> for EventCodec {
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("projector.poll.interval"),
-        TypeName::new("Incremented"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("projector.poll.interval.Incremented");
 
     type Codec = EventCodec;
 }

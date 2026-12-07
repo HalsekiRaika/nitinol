@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use nitinol_eventsource::Event;
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_saga::{Saga, SagaContext, SagaDelivery, SagaEffect, SagaId, SagaSubscribe};
 
 use crate::codec::JsonCodec;
@@ -66,8 +66,7 @@ pub struct FanOutStarted {
 }
 
 impl Event for FanOutStarted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga.fanout"), TypeName::new("FanOutStarted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.fanout.FanOutStarted");
 
     type Codec = JsonCodec;
 }

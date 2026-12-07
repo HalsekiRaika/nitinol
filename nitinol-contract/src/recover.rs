@@ -56,7 +56,7 @@ pub struct Never;
 ///
 /// ```compile_fail
 /// # use bytes::Bytes;
-/// # use nitinol_contract::{Aggregate, Codec, Format, MediaType, Event, EventType, Family, Latest, TypeName};
+/// # use nitinol_contract::{Aggregate, Codec, Format, MediaType, Event, EventType, Latest};
 /// # #[derive(Clone)]
 /// # struct Noted;
 /// # struct NotedCodec;
@@ -69,7 +69,7 @@ pub struct Never;
 /// #     fn decode(_: &[u8]) -> Result<Noted, Self::Error> { Ok(Noted) }
 /// # }
 /// # impl Event for Noted {
-/// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("Noted"));
+/// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.Noted");
 /// #     type Codec = NotedCodec;
 /// # }
 /// #[derive(Default)]

@@ -12,7 +12,7 @@ pub struct AppendingEvent {
     /// The event's position in its stream; a stream's first event is `1`.
     pub sequence: u64,
     /// The type the event is stored as.
-    pub event_type: EventType,
+    pub event_type: &'static EventType,
     /// The content type `payload` is written in.
     pub content_type: MediaType,
     /// The revision of the declaration's wire shape `payload` is written at.

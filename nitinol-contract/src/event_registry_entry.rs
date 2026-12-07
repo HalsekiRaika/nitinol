@@ -34,7 +34,7 @@ pub enum DeclarationKind {
 pub struct EventRegistryEntry {
     declared_by: &'static str,
     kind: DeclarationKind,
-    path: EventType,
+    path: &'static EventType,
     revision: u32,
     content_type: MediaType,
 }
@@ -51,7 +51,7 @@ impl EventRegistryEntry {
     /// error rather than a condition a running deployment discovers.
     pub const fn event(
         declared_by: &'static str,
-        path: EventType,
+        path: &'static EventType,
         revision: u32,
         content_type: MediaType,
     ) -> Self {
@@ -73,7 +73,7 @@ impl EventRegistryEntry {
     /// namespace or `revision` is `0`.
     pub const fn snapshot(
         declared_by: &'static str,
-        path: EventType,
+        path: &'static EventType,
         revision: u32,
         content_type: MediaType,
     ) -> Self {
@@ -89,14 +89,14 @@ impl EventRegistryEntry {
     const fn declared(
         declared_by: &'static str,
         kind: DeclarationKind,
-        path: EventType,
+        path: &'static EventType,
         revision: u32,
         content_type: MediaType,
     ) -> Self {
-        if is_within_reserved_namespace(path.family().as_str()) {
+        if is_within_reserved_namespace(path.as_str()) {
             panic!(
                 "an entry claiming a path within the `nitinol` reserved namespace belongs to \
-                 framework-owned records; name the family outside it"
+                 framework-owned records; name the event type outside it"
             );
         }
         Self::reserved(declared_by, kind, path, revision, content_type)
@@ -107,7 +107,7 @@ impl EventRegistryEntry {
     const fn reserved(
         declared_by: &'static str,
         kind: DeclarationKind,
-        path: EventType,
+        path: &'static EventType,
         revision: u32,
         content_type: MediaType,
     ) -> Self {
@@ -134,7 +134,7 @@ impl EventRegistryEntry {
     }
 
     /// The one path this declaration is written down under.
-    pub const fn path(&self) -> EventType {
+    pub const fn path(&self) -> &'static EventType {
         self.path
     }
 
@@ -153,9 +153,9 @@ impl EventRegistryEntry {
 /// reserved namespace.
 ///
 /// The counterpart of
-/// [`reserved_family`](crate::event_type::reserved_family): a framework record
-/// is collected the way a user declaration is, and this is what lets its entry
-/// name the family [`EventRegistryEntry::event`] refuses. It waives the
+/// [`reserved_event_type`](crate::event_type::reserved_event_type): a framework
+/// record is collected the way a user declaration is, and this is what lets its
+/// entry name the path [`EventRegistryEntry::event`] refuses. It waives the
 /// namespace rule alone; revision `0` is refused here too.
 ///
 /// Reachable only through this crate's `__private`, which `nitinol-persistence`
@@ -163,7 +163,7 @@ impl EventRegistryEntry {
 pub const fn reserved_event_registry_entry(
     declared_by: &'static str,
     kind: DeclarationKind,
-    path: EventType,
+    path: &'static EventType,
     revision: u32,
     content_type: MediaType,
 ) -> EventRegistryEntry {
@@ -176,22 +176,22 @@ mod compile_fail_fixtures {
     /// evaluated:
     ///
     /// ```compile_fail
-    /// use nitinol_contract::{EventRegistryEntry, EventType, Family, MediaType, TypeName};
+    /// use nitinol_contract::{EventRegistryEntry, EventType, MediaType};
     ///
     /// static ENTRY: EventRegistryEntry = EventRegistryEntry::event(
     ///     "doc::Opened",
-    ///     EventType::new(Family::new("shop.order"), TypeName::new("Opened")),
+    ///     EventType::new("shop.order.Opened"),
     ///     0,
     ///     MediaType::new("application/json"),
     /// );
     /// ```
     ///
     /// ```compile_fail
-    /// use nitinol_contract::{EventRegistryEntry, EventType, Family, MediaType, TypeName};
+    /// use nitinol_contract::{EventRegistryEntry, EventType, MediaType};
     ///
     /// static ENTRY: EventRegistryEntry = EventRegistryEntry::snapshot(
     ///     "doc::OrderState",
-    ///     EventType::new(Family::new("shop.order"), TypeName::new("OrderState")),
+    ///     EventType::new("shop.order.OrderState"),
     ///     0,
     ///     MediaType::new("application/json"),
     /// );

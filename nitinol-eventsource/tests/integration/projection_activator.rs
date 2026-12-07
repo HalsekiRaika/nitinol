@@ -212,9 +212,7 @@ use nitinol_persistence::store::{
     DeliveryMode, EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, InMemoryStore,
     Journal, OffsetScope, OffsetStore,
 };
-use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 /// The idle timeout a projector under test stops after.
@@ -284,10 +282,7 @@ impl Codec<Unwatched> for UnitCodec {
 struct Watched;
 
 impl Event for Watched {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("projection.activator"),
-        TypeName::new("Watched"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("projection.activator.Watched");
 
     type Codec = UnitCodec;
 }
@@ -297,10 +292,7 @@ impl Event for Watched {
 struct Unwatched;
 
 impl Event for Unwatched {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("projection.activator"),
-        TypeName::new("Unwatched"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("projection.activator.Unwatched");
 
     type Codec = UnitCodec;
 }
@@ -794,7 +786,7 @@ async fn append(
     journal: &Journal,
     stream: &AggregateId,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
 ) -> u64 {
     let outcome = journal
         .append(

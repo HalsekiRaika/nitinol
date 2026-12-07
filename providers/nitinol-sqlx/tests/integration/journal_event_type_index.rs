@@ -29,15 +29,15 @@ use super::harness;
 use super::statistics::{analyze, index_reads, publish_statistics, sequential_rows_read};
 
 use nitinol_persistence::store::Journal;
-use nitinol_persistence::{AppendingEvent, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType, LoadQuery};
 use nitinol_sqlx::PostgresEventStore;
 
 /// The type the consumer follows — rare on the streams it is stored in.
-const FOLLOWED: EventType = EventType::new(Family::new("index.probe"), TypeName::new("Followed"));
+const FOLLOWED: &EventType = EventType::new("index.probe.Followed");
 
 /// The type that outnumbers it, standing for the records a framework writes
 /// onto the same streams.
-const CROWD: EventType = EventType::new(Family::new("index.probe"), TypeName::new("Crowd"));
+const CROWD: &EventType = EventType::new("index.probe.Crowd");
 
 /// The index this clause is about.
 const INDEX: &str = "nitinol_journal_event_type_global_sequence";
@@ -171,7 +171,7 @@ async fn seed(store: &Journal) -> Vec<u64> {
     followed
 }
 
-fn row(sequence: u64, event_type: EventType) -> AppendingEvent {
+fn row(sequence: u64, event_type: &'static EventType) -> AppendingEvent {
     // The payload is the same for every row: what is measured is which rows the
     // store had to read, not what they carried.
     fixture::typed(sequence, event_type, b"{}")

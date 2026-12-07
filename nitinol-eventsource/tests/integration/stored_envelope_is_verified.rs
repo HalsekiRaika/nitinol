@@ -53,9 +53,7 @@ use nitinol_persistence::store::{
     Album, DeliveryMode, EventStore, InMemoryEventStore, InMemoryOffsetStore,
     InMemorySnapshotStore, Journal,
 };
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, PersistedSnapshot, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, PersistedSnapshot};
 use nitinol_runtime::ProcessSystem;
 
 /// A content type no codec in this file names.
@@ -69,8 +67,7 @@ struct Incremented {
 }
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("envelope"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("envelope.Incremented");
 
     type Codec = JsonCodec;
 }
@@ -128,8 +125,7 @@ impl Aggregate for SnapshottedCounter {
 struct CounterSnapshot(u64);
 
 impl Snapshot for CounterSnapshot {
-    const SNAPSHOT_TYPE: EventType =
-        EventType::new(Family::new("envelope"), TypeName::new("CounterSnapshot"));
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("envelope.CounterSnapshot");
     const REVISION: u32 = 2;
 
     type Codec = BigEndianU64;

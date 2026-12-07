@@ -33,7 +33,7 @@ use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, Journal, OffsetScope, OffsetStore,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
@@ -85,8 +85,7 @@ pub struct Decided {
 }
 
 impl Event for Decided {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("delivery.host"), TypeName::new("Decided"));
+    const EVENT_TYPE: &'static EventType = EventType::new("delivery.host.Decided");
     type Codec = DeliveryCodec;
 }
 
@@ -98,8 +97,7 @@ impl Event for Decided {
 pub struct Noted;
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("delivery.host"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("delivery.host.Noted");
     type Codec = DeliveryCodec;
 }
 
@@ -109,8 +107,7 @@ impl Event for Noted {
 pub struct Triggered;
 
 impl Event for Triggered {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("delivery.host"), TypeName::new("Triggered"));
+    const EVENT_TYPE: &'static EventType = EventType::new("delivery.host.Triggered");
     type Codec = DeliveryCodec;
 }
 
@@ -126,8 +123,7 @@ pub struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("delivery.host"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("delivery.host.Recorded");
     type Codec = DeliveryCodec;
 }
 
@@ -277,8 +273,7 @@ impl Aggregate for Shelf {
 pub struct ShelfSnapshot(Vec<String>);
 
 impl Snapshot for ShelfSnapshot {
-    const SNAPSHOT_TYPE: EventType =
-        EventType::new(Family::new("delivery.host"), TypeName::new("ShelfSnapshot"));
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("delivery.host.ShelfSnapshot");
     type Codec = DeliveryCodec;
 }
 

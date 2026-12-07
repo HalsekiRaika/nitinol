@@ -37,7 +37,7 @@
 //! # use nitinol_eventsource::{Aggregate, AggregateProxy, Decider, Decision, Event, Never};
 //! # use nitinol_persistence::provider::PersistenceProvider;
 //! # use nitinol_persistence::store::InMemoryStore;
-//! # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+//! # use nitinol_persistence::{AggregateId, EventType};
 //! # use nitinol_runtime::ProcessSystem;
 //! # #[derive(Clone)]
 //! # struct Incremented;
@@ -51,8 +51,8 @@
 //! #     fn decode(_: &[u8]) -> Result<Incremented, Infallible> { Ok(Incremented) }
 //! # }
 //! # impl Event for Incremented {
-//! #     const EVENT_TYPE: EventType =
-//! #         EventType::new(Family::new("counter"), TypeName::new("incremented"));
+//! #     const EVENT_TYPE: &'static EventType =
+//! #         EventType::new("counter.incremented");
 //! #     type Codec = IncrementedCodec;
 //! # }
 //! # #[derive(Default)]
@@ -173,14 +173,14 @@ pub use self::error::SystemEventDecodeError;
 #[doc(hidden)]
 pub use self::system_event::SystemEvent;
 
-// Matching a stored identity against the type that declared it, and building
-// the row a user event is written down as.  Both are framework-internal: they
+// The identity a type declares for its rows, and building the row a user
+// event is written down as.  Both are framework-internal: they
 // are defined in terms of `Event` / `SystemEvent` rather than adding anything a
 // domain has to declare.
 #[doc(hidden)]
 pub use self::appending::EventAppending;
 #[doc(hidden)]
-pub use nitinol_contract::{DeclaresEventType, MatchesEventType};
+pub use nitinol_contract::DeclaresEventType;
 
 pub use self::error::{
     AskError, ExecError, MissingSnapshotSlot, Retryability, SnapshotSaveError, TellError,

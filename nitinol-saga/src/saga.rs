@@ -73,7 +73,7 @@ pub trait Saga: Send + Sync + 'static {
     /// # use bytes::Bytes;
     /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::Event;
-    /// # use nitinol_persistence::{EventType, Family, TypeName};
+    /// # use nitinol_persistence::EventType;
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
     /// # struct DocCodec;
     /// # #[derive(Clone)] struct OrderPlaced;
@@ -98,15 +98,15 @@ pub trait Saga: Send + Sync + 'static {
     /// #     fn decode(_: &[u8]) -> Result<Decided, Self::Error> { Ok(Decided) }
     /// # }
     /// # impl Event for OrderPlaced {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("OrderPlaced"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.OrderPlaced");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for StockReserved {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("StockReserved"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.StockReserved");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for Decided {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("Decided"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.Decided");
     /// #     type Codec = DocCodec;
     /// # }
     /// # #[derive(SagaSubscribe)]
@@ -202,7 +202,7 @@ pub trait Saga: Send + Sync + 'static {
     /// # use bytes::Bytes;
     /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::Event;
-    /// # use nitinol_persistence::{EventType, Family, TypeName};
+    /// # use nitinol_persistence::EventType;
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
     /// # struct DocCodec;
     /// # #[derive(Clone)] struct OrderPlaced;
@@ -227,15 +227,15 @@ pub trait Saga: Send + Sync + 'static {
     /// #     fn decode(_: &[u8]) -> Result<Decided, Self::Error> { Ok(Decided) }
     /// # }
     /// # impl Event for OrderPlaced {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("OrderPlaced"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.OrderPlaced");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for StockReserved {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("StockReserved"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.StockReserved");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for Decided {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("Decided"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.Decided");
     /// #     type Codec = DocCodec;
     /// # }
     /// # #[derive(SagaSubscribe)]

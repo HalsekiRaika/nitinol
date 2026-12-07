@@ -66,7 +66,7 @@ use nitinol_eventsource::{
     Snapshotable,
 };
 use nitinol_persistence::provider::{PersistenceProvider, SnapshotSlot, Store};
-use nitinol_persistence::{AggregateId, EventType, Family, PersistedSnapshot, TypeName};
+use nitinol_persistence::{AggregateId, EventType, PersistedSnapshot};
 use nitinol_runtime::ProcessSystem;
 use nitinol_sqlx::PostgresStore;
 use sqlx::PgPool;
@@ -86,14 +86,13 @@ const SNAPSHOT_STATE: u64 = 100;
 /// application for each event above the position the snapshot names.
 const RECOVERED: u64 = SNAPSHOT_STATE + (EVENTS - SNAPSHOT_AT);
 
-const INCREMENTED: EventType =
-    EventType::new(Family::new("sqlx.snapshot"), TypeName::new("Incremented"));
+const INCREMENTED: &EventType = EventType::new("sqlx.snapshot.Incremented");
 
 #[derive(Clone)]
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = INCREMENTED;
+    const EVENT_TYPE: &'static EventType = INCREMENTED;
 
     type Codec = NoPayload;
 }
@@ -151,10 +150,7 @@ impl Snapshotable for Counter {
 struct CounterSnapshot(u64);
 
 impl Snapshot for CounterSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("sqlx.snapshot.state"),
-        TypeName::new("CounterSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("sqlx.snapshot.state.CounterSnapshot");
 
     type Codec = BigEndianCount;
 }

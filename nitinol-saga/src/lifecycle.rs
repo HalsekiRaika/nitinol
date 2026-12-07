@@ -63,7 +63,7 @@ pub(crate) enum LifecycleEvent {
 }
 
 impl SystemEvent for LifecycleEvent {
-    const EVENT_TYPE: EventType = LIFECYCLE_MARKER;
+    const EVENT_TYPE: &'static EventType = LIFECYCLE_MARKER;
     const CONTENT_TYPE: MediaType = self::CONTENT_TYPE;
     const REVISION: u32 = self::REVISION;
 
@@ -93,7 +93,7 @@ impl SystemEvent for LifecycleEvent {
 // it.  The trait is named by path rather than imported so `EVENT_TYPE` in this
 // module keeps resolving to the one `SystemEvent` states.
 impl nitinol_eventsource::DeclaresEventType for LifecycleEvent {
-    const EVENT_TYPE: EventType = <Self as SystemEvent>::EVENT_TYPE;
+    const EVENT_TYPE: &'static EventType = <Self as SystemEvent>::EVENT_TYPE;
 }
 
 /// Append the durable `Ended` fact — plus the consumed position, when

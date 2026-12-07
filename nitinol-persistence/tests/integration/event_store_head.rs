@@ -37,9 +37,9 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, MediaType, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType, MediaType};
 
-const A_FACT: EventType = EventType::new(Family::new("event_store.head"), TypeName::new("Fact"));
+const A_FACT: &EventType = EventType::new("event_store.head.Fact");
 
 const FIRST: &str = "event_store.head.first";
 const SECOND: &str = "event_store.head.second";

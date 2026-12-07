@@ -59,7 +59,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription,
@@ -74,10 +74,7 @@ struct Nudge {
 }
 
 impl Event for Nudge {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("deadline_componentless"),
-        TypeName::new("Nudge"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_componentless.Nudge");
     type Codec = JsonCodec;
 }
 
@@ -87,10 +84,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("deadline_componentless"),
-        TypeName::new("Noted"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_componentless.Noted");
     type Codec = JsonCodec;
 }
 

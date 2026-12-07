@@ -77,7 +77,7 @@ pub fn decode_event<E: Event>(row: &LoadedEvent) -> Result<E, LoadError> {
 /// A snapshot is a cache of a fold over the events, so one that is not current
 /// is not an error: a reader treats it as absent and replays from the events.
 pub fn snapshot_is_current<S: Snapshot>(snapshot: &PersistedSnapshot) -> bool {
-    snapshot.snapshot_type.matches_type(S::SNAPSHOT_TYPE)
+    snapshot.snapshot_type == S::SNAPSHOT_TYPE
         && snapshot.content_type == <S::Codec as Format>::CONTENT_TYPE.as_str()
         && snapshot.revision == S::REVISION
 }

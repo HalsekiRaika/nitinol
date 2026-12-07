@@ -230,9 +230,9 @@ where
         // the host is called. The default is derived the way the delivery
         // host derives its own — from the declared event type, which the type
         // fixes in every build — because the key it names is persisted.
-        let host_id = self.delivery_id.unwrap_or_else(|| {
-            SagaDeliveryId::new(<S::Event as Event>::EVENT_TYPE.to_path().to_string())
-        });
+        let host_id = self
+            .delivery_id
+            .unwrap_or_else(|| SagaDeliveryId::new(<S::Event as Event>::EVENT_TYPE.as_str()));
         let partitions = self.delivery.partitions();
 
         let manager_host = host.clone();
@@ -306,7 +306,7 @@ where
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
     /// # use nitinol_persistence::store::InMemoryEventStore;
-    /// # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+    /// # use nitinol_persistence::{AggregateId, EventType};
     /// # use nitinol_runtime::ProcessSystem;
     /// # use nitinol_saga::{
     /// #     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription,
@@ -328,11 +328,11 @@ where
     /// #     fn decode(_: &[u8]) -> Result<ReservationRequested, Self::Error> { Ok(ReservationRequested) }
     /// # }
     /// # impl Event for OrderPlaced {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("OrderPlaced"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.OrderPlaced");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for ReservationRequested {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("ReservationRequested"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.ReservationRequested");
     /// #     type Codec = DocCodec;
     /// # }
     /// # use nitinol::saga::SagaSubscribe;
@@ -395,7 +395,7 @@ where
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::PersistenceProvider;
     /// # use nitinol_persistence::store::InMemoryStore;
-    /// # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+    /// # use nitinol_persistence::{AggregateId, EventType};
     /// # use nitinol_runtime::ProcessSystem;
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSystemExt, Subscription};
     /// # struct DocCodec;
@@ -421,15 +421,15 @@ where
     /// #     fn decode(_: &[u8]) -> Result<ReservationRequested, Self::Error> { Ok(ReservationRequested) }
     /// # }
     /// # impl Event for OrderPlaced {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("OrderPlaced"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.OrderPlaced");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for StockReserved {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("StockReserved"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.StockReserved");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for ReservationRequested {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("ReservationRequested"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.ReservationRequested");
     /// #     type Codec = DocCodec;
     /// # }
     /// # use nitinol::saga::SagaSubscribe;
@@ -474,7 +474,7 @@ mod compile_fail_fixtures {
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::PersistenceProvider;
     /// # use nitinol_persistence::store::InMemoryStore;
-    /// # use nitinol_persistence::{EventType, Family, TypeName};
+    /// # use nitinol_persistence::EventType;
     /// # use nitinol_runtime::ProcessSystem;
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSystemExt};
     /// # struct DocCodec;
@@ -494,11 +494,11 @@ mod compile_fail_fixtures {
     /// #     fn decode(_: &[u8]) -> Result<ReservationRequested, Self::Error> { Ok(ReservationRequested) }
     /// # }
     /// # impl Event for OrderPlaced {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("OrderPlaced"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.OrderPlaced");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for ReservationRequested {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("ReservationRequested"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.ReservationRequested");
     /// #     type Codec = DocCodec;
     /// # }
     /// # use nitinol::saga::SagaSubscribe;
@@ -534,7 +534,7 @@ mod compile_fail_fixtures {
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::PersistenceProvider;
     /// # use nitinol_persistence::store::InMemoryStore;
-    /// # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+    /// # use nitinol_persistence::{AggregateId, EventType};
     /// # use nitinol_runtime::ProcessSystem;
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSystemExt, Subscription};
     /// # struct DocCodec;
@@ -554,11 +554,11 @@ mod compile_fail_fixtures {
     /// #     fn decode(_: &[u8]) -> Result<ReservationRequested, Self::Error> { Ok(ReservationRequested) }
     /// # }
     /// # impl Event for OrderPlaced {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("OrderPlaced"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.OrderPlaced");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for ReservationRequested {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("ReservationRequested"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.ReservationRequested");
     /// #     type Codec = DocCodec;
     /// # }
     /// # use nitinol::saga::SagaSubscribe;
@@ -597,7 +597,7 @@ mod compile_fail_fixtures {
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::PersistenceProvider;
     /// # use nitinol_persistence::store::InMemoryStore;
-    /// # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+    /// # use nitinol_persistence::{AggregateId, EventType};
     /// # use nitinol_runtime::ProcessSystem;
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSystemExt, Subscription};
     /// # struct DocCodec;
@@ -623,15 +623,15 @@ mod compile_fail_fixtures {
     /// #     fn decode(_: &[u8]) -> Result<ReservationRequested, Self::Error> { Ok(ReservationRequested) }
     /// # }
     /// # impl Event for OrderPlaced {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("OrderPlaced"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.OrderPlaced");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for Undeclared {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("Undeclared"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.Undeclared");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for ReservationRequested {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("ReservationRequested"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.ReservationRequested");
     /// #     type Codec = DocCodec;
     /// # }
     /// # use nitinol::saga::SagaSubscribe;

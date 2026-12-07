@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nitinol_persistence::store::AppendObserver;
-use nitinol_persistence::{AppendOutcome, EventType, MaterializedPath};
+use nitinol_persistence::{AppendOutcome, EventType};
 use nitinol_runtime::process::ProcessProxy;
 
 use super::ProjectionActivator;
@@ -17,22 +17,21 @@ pub(crate) struct Appended {
     pub(crate) head: u64,
     /// The stream's sequence after the append: that of its last event.
     pub(crate) stream_version: u64,
-    /// The path of each event's type, as a watcher reading the rows back
-    /// would see it.
-    pub(crate) types: Vec<MaterializedPath>,
+    /// The type of each event, in the order appended, repeats kept.
+    pub(crate) types: Vec<&'static EventType>,
 }
 
 impl Appended {
     /// The notice an append to `key`, accepted as `outcome`, of events of
     /// `types`, is told as; `None` for an append of no events, which moved no
     /// position and so has nothing to wake.
-    fn of(key: &str, outcome: &AppendOutcome, types: &[EventType]) -> Option<Self> {
+    fn of(key: &str, outcome: &AppendOutcome, types: &[&'static EventType]) -> Option<Self> {
         let &head = outcome.assigned_sequences.last()?;
         Some(Self {
             key: Arc::from(key),
             head,
             stream_version: outcome.stream_version,
-            types: types.iter().map(EventType::to_path).collect(),
+            types: types.to_vec(),
         })
     }
 }
@@ -56,7 +55,7 @@ impl ActivatorNotifier {
 
 #[async_trait]
 impl AppendObserver for ActivatorNotifier {
-    async fn appended(&self, key: &str, outcome: &AppendOutcome, types: &[EventType]) {
+    async fn appended(&self, key: &str, outcome: &AppendOutcome, types: &[&'static EventType]) {
         let Some(appended) = Appended::of(key, outcome, types) else {
             return;
         };
@@ -79,10 +78,8 @@ impl AppendObserver for ActivatorNotifier {
 mod tests {
     use super::*;
 
-    use nitinol_persistence::{Family, TypeName};
-
-    const FIRST: EventType = EventType::new(Family::new("notifier.test"), TypeName::new("First"));
-    const SECOND: EventType = EventType::new(Family::new("notifier.test"), TypeName::new("Second"));
+    const FIRST: &EventType = EventType::new("notifier.test.First");
+    const SECOND: &EventType = EventType::new("notifier.test.Second");
 
     fn outcome(assigned_sequences: Vec<u64>) -> AppendOutcome {
         AppendOutcome {
@@ -107,12 +104,7 @@ mod tests {
                 appended.stream_version,
                 appended.types
             ),
-            (
-                "stream",
-                13,
-                3,
-                vec![FIRST.to_path(), SECOND.to_path(), FIRST.to_path()]
-            ),
+            ("stream", 13, 3, vec![FIRST, SECOND, FIRST]),
             "the notice must name the stream, the append's last global position, the stream's \
              version after it and the type of every event in it, in the order appended"
         );

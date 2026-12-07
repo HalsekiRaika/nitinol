@@ -51,9 +51,9 @@
 //! compile error reported at the derive site, not a runtime surprise.
 //!
 //! A hand-written `impl Event` bypasses this derive, but not the rule: it still
-//! has to build its `EventType` through `Family::new` and its registry entry
+//! has to build its `EventType` through `EventType::new` and its registry entry
 //! through `EventRegistryEntry::event`, and both panic while the constant holding
-//! them is evaluated if the family names the reserved namespace — a compile
+//! them is evaluated if the path lies in the reserved namespace — a compile
 //! error of a different shape, not a documentation-only convention.
 
 #![warn(missing_docs)]

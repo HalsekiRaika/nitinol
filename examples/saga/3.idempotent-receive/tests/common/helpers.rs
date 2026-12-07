@@ -326,7 +326,7 @@ pub fn decode<E: Event>(event: &LoadedEvent) -> E {
 pub fn recorded_reservations(events: &[LoadedEvent]) -> Vec<String> {
     events
         .iter()
-        .filter(|event| event.event_type.matches::<StockReserved>())
+        .filter(|event| event.event_type == StockReserved::EVENT_TYPE)
         .map(|event| decode::<StockReserved>(event).reservation)
         .collect()
 }
@@ -338,7 +338,7 @@ pub fn recorded_reservations(events: &[LoadedEvent]) -> Vec<String> {
 pub fn requested_reservations(events: &[LoadedEvent]) -> Vec<String> {
     events
         .iter()
-        .filter(|event| event.event_type.matches::<ReservationRequested>())
+        .filter(|event| event.event_type == ReservationRequested::EVENT_TYPE)
         .map(|event| decode::<ReservationRequested>(event).reservation)
         .collect()
 }
@@ -351,7 +351,7 @@ pub async fn decision_position(store: &Journal, saga_key: &str) -> u64 {
     let events = load_stream(store, saga_key).await;
     let decisions: Vec<&LoadedEvent> = events
         .iter()
-        .filter(|event| event.event_type.matches::<ReservationRequested>())
+        .filter(|event| event.event_type == ReservationRequested::EVENT_TYPE)
         .collect();
     let [decision] = decisions.as_slice() else {
         panic!(

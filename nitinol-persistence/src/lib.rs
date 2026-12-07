@@ -26,7 +26,7 @@
 //! use futures_util::TryStreamExt;
 //! use nitinol_persistence::store::{EventStore, InMemoryEventStore};
 //! use nitinol_persistence::{
-//!     AggregateId, AppendingEvent, EventType, Family, LoadQuery, MediaType, TypeName,
+//!     AggregateId, AppendingEvent, EventType, LoadQuery, MediaType,
 //! };
 //!
 //! #[tokio::main]
@@ -35,7 +35,7 @@
 //!     let id = AggregateId::new("counter-1");
 //!     let event = AppendingEvent {
 //!         sequence: 1,
-//!         event_type: EventType::new(Family::new("counter"), TypeName::new("incremented")),
+//!         event_type: EventType::new("counter.incremented"),
 //!         content_type: MediaType::new("application/octet-stream"),
 //!         revision: 1,
 //!         payload: Bytes::new(),
@@ -102,8 +102,9 @@
 //!
 //! # Event identity
 //!
-//! The identity a stored row carries — [`EventType`] and its [`Family`] and
-//! [`TypeName`], the [`MaterializedPath`] it is written down as, the
+//! The identity a stored row carries — the [`EventType`] view of a canonical
+//! path and the [`Family`] and [`TypeName`] it divides into, the
+//! [`MaterializedPath`] a row owns it as, the
 //! [`EventRegistryEntry`] a declaration tells the machinery what it is with, and
 //! the reserved-namespace rule — is defined by `nitinol-contract`, as part of
 //! what a domain promises the machinery. This crate re-exports it because an
@@ -116,8 +117,8 @@
 //! stream-key space and the event-type space — a single law with two
 //! enforcement points, because the two spaces learn a name at different times.
 //! The law is `nitinol-contract`'s, and so is the event-type enforcement point:
-//! an event `family` inside it is refused by [`Family::new`] while the constant
-//! holding it is evaluated. The stream-key enforcement point is here: an
+//! an event type path inside it is refused by [`EventType::new`] while the
+//! constant holding it is evaluated. The stream-key enforcement point is here: an
 //! identifier inside it is refused when it is constructed. See [`reserved`] for
 //! the boundary rule, the constant, and the way the framework's own records get
 //! the names they reserved.
@@ -127,9 +128,9 @@
 //! A store parses the event type column into a [`MaterializedPath`] once, at
 //! its boundary, and a [`LoadedEvent`] carries that path as it is. A row of a
 //! type this binary does not declare is loaded like any other: knowing a type
-//! is the business of a typed read, which keeps the rows whose path
-//! [`matches`](MaterializedPath::matches) the type it reads, and of a
-//! projector's table of handlers — not of the store.
+//! is the business of a typed read, which keeps the rows whose path equals
+//! the one the type it reads declares, and of a projector's table of
+//! handlers — not of the store.
 //!
 //! [`EventRegistry`] is the declarations this binary linked, enumerated in
 //! place of reflection and looked up by [`DeclarationKind`] and path. What it
@@ -169,7 +170,7 @@ mod snapshot;
 /// The way the framework's own records carry the names the framework reserved,
 /// and nothing a user writes.
 ///
-/// [`Family::new`] and [`EventRegistryEntry::event`] refuse the `nitinol`
+/// [`EventType::new`] and [`EventRegistryEntry::event`] refuse the `nitinol`
 /// namespace, which is the point of reserving it. The framework persists
 /// records under exactly those names, so it needs constructors that waive the
 /// namespace rule — and only that rule. Those constructors are
@@ -184,7 +185,7 @@ mod snapshot;
 pub mod __private {
     pub use linkme;
 
-    pub use nitinol_contract::__private::{reserved_event_registry_entry, reserved_family};
+    pub use nitinol_contract::__private::{reserved_event_registry_entry, reserved_event_type};
 
     pub use crate::event_registry::event_registry_from_entries;
     pub use crate::event_symbol::{
@@ -200,9 +201,8 @@ pub use id::AggregateId;
 // promises the machinery, and named here too because it is part of the shape
 // of a stored row.
 pub use nitinol_contract::{
-    is_within_reserved_namespace, DeclarationKind, EventRegistryEntry, EventType, Family,
-    MaterializedPath, MaterializedPathParseError, MediaType, ParsedEventType, TypeName,
-    RESERVED_NAMESPACE,
+    is_within_reserved_namespace, DeclarationKind, EventRegistryEntry, EventType,
+    EventTypeParseError, Family, MaterializedPath, MediaType, TypeName, RESERVED_NAMESPACE,
 };
 pub use query::{AppendOutcome, LoadQuery, Typed, Untyped};
 pub use reserved::reject_reserved_id;

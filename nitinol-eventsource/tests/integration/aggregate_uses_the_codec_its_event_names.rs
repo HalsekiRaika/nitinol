@@ -28,7 +28,7 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 // Fixture: an event and the codec it names.
@@ -74,8 +74,7 @@ impl Codec<Incremented> for IncrementedCodec {
 }
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("named.codec"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("named.codec.Incremented");
 
     type Codec = IncrementedCodec;
 }
@@ -153,8 +152,7 @@ impl Codec<Labelled> for LabelledCodec {
 }
 
 impl Event for Labelled {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("named.codec"), TypeName::new("Labelled"));
+    const EVENT_TYPE: &'static EventType = EventType::new("named.codec.Labelled");
 
     type Codec = LabelledCodec;
 }

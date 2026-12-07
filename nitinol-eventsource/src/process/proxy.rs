@@ -373,7 +373,7 @@ mod tests {
     use nitinol_contract::{Codec, Format, MediaType, Never};
     use nitinol_persistence::provider::PersistenceProvider;
     use nitinol_persistence::store::InMemoryStore;
-    use nitinol_persistence::{EventType, Family, TypeName};
+    use nitinol_persistence::EventType;
     use nitinol_runtime::ProcessSystem;
 
     use super::*;
@@ -402,8 +402,7 @@ mod tests {
     struct Bumped;
 
     impl nitinol_contract::Event for Bumped {
-        const EVENT_TYPE: EventType =
-            EventType::new(Family::new("proxy.pid"), TypeName::new("Bumped"));
+        const EVENT_TYPE: &'static EventType = EventType::new("proxy.pid.Bumped");
         type Codec = BumpedCodec;
     }
 

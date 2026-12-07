@@ -54,7 +54,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -71,8 +71,7 @@ macro_rules! declare_source {
         }
 
         impl Event for $name {
-            const EVENT_TYPE: EventType =
-                EventType::new(Family::new("bind_all"), TypeName::new($type_name));
+            const EVENT_TYPE: &'static EventType = EventType::new(concat!("bind_all.", $type_name));
             type Codec = JsonCodec;
         }
     };
@@ -88,7 +87,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("bind_all"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("bind_all.Noted");
     type Codec = JsonCodec;
 }
 

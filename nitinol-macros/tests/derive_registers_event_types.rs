@@ -64,7 +64,11 @@ fn collected() -> &'static EventRegistry {
 
 /// The path the declaration of `kind` the registry finds under `path` is
 /// written down as.
-fn found(registry: &EventRegistry, kind: DeclarationKind, path: &str) -> Option<EventType> {
+fn found(
+    registry: &EventRegistry,
+    kind: DeclarationKind,
+    path: &str,
+) -> Option<&'static EventType> {
     let path: MaterializedPath = path
         .parse()
         .expect("a fixture path parses as a materialized path");
@@ -302,7 +306,7 @@ fn a_type_the_binary_does_not_derive_is_not_collected() {
 ///
 /// A declaration places one entry, so a second one under the same path would
 /// be a second declaration this file never wrote.
-fn entry_for(path: EventType) -> &'static EventRegistryEntry {
+fn entry_for(path: &'static EventType) -> &'static EventRegistryEntry {
     let linked: &'static [EventRegistryEntry] = &EVENT_REGISTRY;
     let mut found = linked.iter().filter(|entry| entry.path() == path);
     let entry = found

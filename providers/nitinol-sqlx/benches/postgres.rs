@@ -31,12 +31,12 @@ use bytes::Bytes;
 use criterion::{BatchSize, BenchmarkId, Criterion, SamplingMode, Throughput};
 use jiff::Timestamp;
 use nitinol_persistence::store::{EventStore, OffsetScope, OffsetStore};
-use nitinol_persistence::{AppendingEvent, EventType, Family, MediaType, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType, MediaType};
 use nitinol_sqlx::{PostgresEventStore, PostgresOffsetStore};
 use postgres::BenchDatabase;
 use tokio::runtime::Runtime;
 
-const RECORDED: EventType = EventType::new(Family::new("bench.sqlx"), TypeName::new("Recorded"));
+const RECORDED: &EventType = EventType::new("bench.sqlx.Recorded");
 
 const PAYLOAD: &[u8] = b"bench";
 

@@ -45,7 +45,7 @@ fn eventsource_feature_exposes_aggregate_and_projection() {
     // EventType is defined in nitinol-contract and re-exported by
     // nitinol-persistence; the eventsource feature transitively enables the
     // persistence feature, so nitinol::persistence names it too.
-    use nitinol::persistence::{EventType, Family, TypeName};
+    use nitinol::persistence::EventType;
 
     // Minimal dummy types satisfying the trait bounds required by AggregateProps<A: Aggregate>.
     #[derive(Clone)]
@@ -69,7 +69,7 @@ fn eventsource_feature_exposes_aggregate_and_projection() {
     }
 
     impl Event for DummyEvent {
-        const EVENT_TYPE: EventType = EventType::new(Family::new("dummy"), TypeName::new("event"));
+        const EVENT_TYPE: &'static EventType = EventType::new("dummy.event");
 
         type Codec = DummyCodec;
     }
@@ -117,7 +117,7 @@ fn eventsource_feature_exposes_the_projection_identifier() {
 /// Regression guard: the umbrella facade (`pub mod eventsource`) must expose all
 /// user-facing root items and sub-modules, while deliberately NOT including the
 /// framework-internal items — `SystemEvent`, `SystemEventDecodeError`,
-/// `DeclaresEventType`, `MatchesEventType` and `EventAppending` (excluded from
+/// `DeclaresEventType` and `EventAppending` (excluded from
 /// the umbrella re-export).
 ///
 /// The test body is a compile-time check only: it passes if every import
@@ -272,7 +272,7 @@ fn postgres_feature_exposes_the_sqlx_event_store() {
             .lookup(
                 DeclarationKind::Event,
                 &"dummy.event"
-                    .parse()
+                    .parse::<nitinol::persistence::MaterializedPath>()
                     .expect("a fixture path parses as a materialized path"),
             )
             .is_none(),

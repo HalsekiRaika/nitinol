@@ -1,59 +1,75 @@
-//! Structured event identity types: [`Family`], [`TypeName`], [`EventType`].
+//! Event identity: the [`EventType`] view of a canonical path, and the
+//! [`Family`] and [`TypeName`] it divides into.
 //!
 //! # The grammar a journal's `event_type` column is written in
 //!
-//! An [`EventType`] is a [`Family`] and a [`TypeName`], and nothing else. A
-//! `TypeName` is a single segment by construction, so a canonical path
-//! decomposes structurally and without ambiguity: **the last segment is the
-//! type name, and every segment before it is the family**. One path, one
-//! reading, one declaration.
+//! An event type is written down as one canonical path, such as
+//! `shop.order.Placed`: one or more non-empty segments joined by `.`. **The last
+//! segment is the type name, and every segment before it is the family**; a
+//! path of one segment has an empty family. One path, one reading, one
+//! declaration.
+//!
+//! # A view and its owned form
+//!
+//! [`EventType`] and [`MaterializedPath`] are to a canonical path what
+//! [`std::path::Path`] and [`std::path::PathBuf`] are to a file path, except
+//! that both sides are validated: an `&EventType` borrows a path and a
+//! `MaterializedPath` owns one, and each only ever holds a canonical path.
+//!
+//! - A declaration is a `&'static EventType` built from a literal by
+//!   [`EventType::new`].
+//! - A row read back from storage carries a `MaterializedPath`, parsed with
+//!   [`str::parse`].
+//! - A `MaterializedPath` dereferences to the `&EventType` it owns, and an
+//!   `&EventType` becomes a `MaterializedPath` with [`ToOwned::to_owned`].
+//!
+//! Both compare, hash and order as the path's text does, so a map keyed by
+//! either form is looked up with the other without allocating, and a row is
+//! matched to a declaration with `==`.
+//!
+//! # Three entrances, one rule
+//!
+//! Every path passes the same shape rule, whichever way it comes in: it is
+//! non-empty, and it has no leading, trailing or consecutive `.`.
+//!
+//! - [`EventType::new`] takes a `&'static str`, and additionally refuses the
+//!   reserved namespace. In a `const` or a `static`, including a trait's
+//!   associated constant, a refused path is a compile error.
+//! - [`EventType::try_from_str`] borrows a runtime string.
+//! - [`MaterializedPath`]'s `FromStr` reads a row at the store boundary.
+//!
+//! The two runtime entrances do not refuse the reserved namespace: rows the
+//! framework writes for itself legitimately carry those paths. Both report a
+//! refusal as an [`EventTypeParseError`].
 //!
 //! # The reserved namespace
 //!
 //! `nitinol` and everything beneath it belong to the framework, and a domain
-//! names neither an event family nor a stream key there. The law — the root,
+//! names neither an event type nor a stream key there. The law — the root,
 //! [`RESERVED_NAMESPACE`], and the boundary that decides membership,
-//! [`is_within_reserved_namespace`] — is defined here, beside [`Family`], as
-//! part of the identity a domain promises the machinery. It has two
-//! enforcement points, each placed with the side that learns the name: a family
-//! is refused by [`Family::new`] and [`EventRegistryEntry::event`] while the
-//! constant holding it is evaluated, and a stream key is refused when the
-//! identifier is constructed, by `nitinol-persistence`'s `reject_reserved_id`,
-//! which reads the same rule from here.
+//! [`is_within_reserved_namespace`] — is defined here as part of the identity
+//! a domain promises the machinery. It has two enforcement points, each placed
+//! with the side that learns the name: a path is refused by [`EventType::new`]
+//! and [`EventRegistryEntry::event`] while the constant holding it is
+//! evaluated, and a stream key is refused when the identifier is constructed,
+//! by `nitinol-persistence`'s `reject_reserved_id`, which reads the same rule
+//! from here.
 //!
 //! [`EventRegistryEntry::event`]: crate::EventRegistryEntry::event
-//!
-//! # Design note — why `EventType` does not implement `FromStr`
-//!
-//! Both components of [`EventType`] are `&'static str`, making it `Copy` and
-//! usable in `const` contexts (e.g. `const EVENT_TYPE: EventType = …`).
-//! That static-lifetime constraint means it is impossible to reconstruct an
-//! `EventType` from a runtime-owned string without leaking memory.
-//!
-//! For string ↔ component conversions at runtime boundaries, use the two
-//! complementary owned types:
-//!
-//! - **`EventType` → wire string**: `event_type.to_path().to_string()`
-//! - **wire string → `MaterializedPath`**: `s.parse::<MaterializedPath>()?`
-//! - **`MaterializedPath` → components**: `ParsedEventType::from_path(path)`
-//! - **`EventType` → owned components**: `ParsedEventType::from(event_type)`
-//!
-//! The canonical string produced by `EventType::to_path().to_string()` equals
-//! `EventType::Display`, so both sides of a wire column agree on encoding.
 
 use std::fmt;
 
 use crate::materialized_path::MaterializedPath;
 
 /// The path root the framework reserves for its own streams and event
-/// families.
+/// types.
 ///
 /// Public because it is the name application code must avoid, and the one a
 /// rejection names back.
 ///
-/// Defined here, beside [`Family`], because [`Family::new`] is the
+/// Defined here, beside [`EventType`], because [`EventType::new`] is the
 /// compile-time enforcement point: it panics while the `const`/`static`
-/// holding a reserved family is evaluated.
+/// holding a reserved path is evaluated.
 /// `nitinol-persistence`'s `reserved` module re-exports this for the
 /// runtime-string enforcement point, `reject_reserved_id`.
 pub const RESERVED_NAMESPACE: &str = "nitinol";
@@ -62,10 +78,9 @@ pub const RESERVED_NAMESPACE: &str = "nitinol";
 ///
 /// Membership is decided on `.`-delimited segment boundaries, so `nitinol.saga`
 /// is within the namespace while `nitinolx` and `nitinol-1` are not. The empty
-/// string is outside it: an empty family is an explicit, supported value on the
-/// event-type side.
+/// string is outside it.
 ///
-/// `const` because a family is refused while the `const`/`static` holding it is
+/// `const` because a path is refused while the `const`/`static` holding it is
 /// evaluated; the byte walk is the `.`-boundary rule spelled without the
 /// non-`const` string helpers.
 pub const fn is_within_reserved_namespace(path: &str) -> bool {
@@ -84,59 +99,273 @@ pub const fn is_within_reserved_namespace(path: &str) -> bool {
     path.len() == root.len() || path[root.len()] == b'.'
 }
 
-/// Hierarchical dotted namespace of an event family (e.g. `shop.order.outbox`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Family(&'static str);
+/// Why a string is not a canonical path.
+pub(crate) enum Violation {
+    /// The string is empty.
+    Empty,
+    /// The segment at `index`, counted from zero, is empty.
+    EmptySegment { index: usize },
+}
 
-impl Family {
-    /// Creates a `Family` from a `&'static str`.
+/// The shape rule every path obeys, whichever entrance it comes through: it is
+/// non-empty, and every `.`-separated segment is non-empty — so there is no
+/// leading, trailing or consecutive `.`, and the last segment, the type name,
+/// is present.
+///
+/// The violation reported is the first one found, which for an empty segment
+/// is the first empty segment.
+pub(crate) const fn validate(bytes: &[u8]) -> Result<(), Violation> {
+    if bytes.is_empty() {
+        return Err(Violation::Empty);
+    }
+    let mut index = 0;
+    let mut segment_len = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'.' {
+            if segment_len == 0 {
+                return Err(Violation::EmptySegment { index });
+            }
+            index += 1;
+            segment_len = 0;
+        } else {
+            segment_len += 1;
+        }
+        i += 1;
+    }
+    if segment_len == 0 {
+        return Err(Violation::EmptySegment { index });
+    }
+    Ok(())
+}
+
+/// The view of `path`, which [`validate`] has accepted.
+///
+/// The one place a `&str` becomes an `&EventType`. Every caller validates the
+/// bytes first — or holds bytes that were validated when they were stored, as
+/// [`MaterializedPath`] does — so an `&EventType` only ever points at a
+/// canonical path.
+pub(crate) const fn view_of_validated(path: &str) -> &EventType {
+    // SAFETY: `EventType` is `#[repr(transparent)]` over `str`, so the two
+    // references have the same layout and metadata, and the lifetime is
+    // carried over unchanged.
+    unsafe { &*(path as *const str as *const EventType) }
+}
+
+/// Error raised when a string is not a canonical path.
+///
+/// Returned by [`EventType::try_from_str`] and by [`MaterializedPath`]'s
+/// `FromStr`, which apply the same rule and therefore refuse the same strings
+/// for the same reason.
+///
+/// `Display` and `Error` are written out by hand so that the identity contract
+/// takes on no dependency beyond `bytes`.
+#[derive(Debug)]
+pub enum EventTypeParseError {
+    /// The input was empty.
+    Empty,
+    /// The input contained an empty segment.
+    EmptySegment {
+        /// The string that failed to parse.
+        input: String,
+        /// The zero-based position of the first empty segment.
+        index: usize,
+    },
+}
+
+impl EventTypeParseError {
+    pub(crate) fn of(violation: Violation, input: &str) -> Self {
+        match violation {
+            Violation::Empty => Self::Empty,
+            Violation::EmptySegment { index } => Self::EmptySegment {
+                input: input.to_owned(),
+                index,
+            },
+        }
+    }
+}
+
+impl fmt::Display for EventTypeParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("a materialized path must contain at least one segment"),
+            Self::EmptySegment { input, index } => write!(
+                f,
+                "materialized path `{input}` has an empty segment at position {index}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EventTypeParseError {}
+
+/// The identity of an event: a view of the canonical path it is written down
+/// as, such as `shop.order.Placed`.
+///
+/// This is the whole of what a stored row's `event_type` column carries. Which
+/// arm of an enum event a row holds is carried by the payload — the codec the
+/// declaration names is what reads it back — so the column names the
+/// declaration and the payload names the case.
+///
+/// Unsized, like [`str`]: it is always used behind a reference, and a
+/// declaration is a `&'static EventType`. Its owned form is
+/// [`MaterializedPath`].
+///
+/// Equality, hashing and ordering are those of the path's text.
+#[repr(transparent)]
+#[derive(PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EventType(str);
+
+impl EventType {
+    /// The event type a declaration names, from its literal path.
+    ///
+    /// ```
+    /// use nitinol_contract::EventType;
+    ///
+    /// const PLACED: &EventType = EventType::new("shop.order.Placed");
+    ///
+    /// assert_eq!(PLACED.family().as_str(), "shop.order");
+    /// assert_eq!(PLACED.type_name().as_str(), "Placed");
+    /// ```
     ///
     /// # Panics
     ///
-    /// The empty string is allowed (no namespace prefix). For non-empty values,
-    /// every `.`-separated segment must be non-empty: no leading dot, no
-    /// trailing dot, and no consecutive dots.
+    /// When `path` is not a canonical path — it is empty, or it has a leading,
+    /// trailing or consecutive `.` — or when it lies within the `nitinol`
+    /// reserved namespace, which belongs to the framework's own records.
     ///
-    /// The family must also lie outside the `nitinol` reserved namespace, which
-    /// belongs to the framework's own records.  Violating either rule panics
-    /// while the `const`/`static` holding the family is evaluated — a compile
-    /// error rather than a condition a running deployment discovers.
-    pub const fn new(s: &'static str) -> Self {
-        if is_within_reserved_namespace(s) {
+    /// In a `const` or a `static`, including a trait's associated constant,
+    /// the panic is a compile error, so a declaration cannot name a malformed
+    /// or reserved path. Called anywhere else — even with a literal — it
+    /// panics when the call runs. A path that is only known at run time is
+    /// read with [`try_from_str`](Self::try_from_str) or parsed into a
+    /// [`MaterializedPath`] instead, which report a malformed path as an
+    /// error.
+    pub const fn new(path: &'static str) -> &'static EventType {
+        if is_within_reserved_namespace(path) {
             panic!(
-                "a family within the `nitinol` reserved namespace belongs to framework-owned \
-                 records; name the family outside it"
+                "a path within the `nitinol` reserved namespace belongs to framework-owned \
+                 records; name the event type outside it"
             );
         }
-        Self::well_formed(s)
+        Self::well_formed(path)
     }
 
-    /// The shape rule every family obeys, whoever declares it.
-    const fn well_formed(s: &'static str) -> Self {
-        let bytes = s.as_bytes();
-        let len = bytes.len();
-        if len == 0 {
-            return Self(s);
-        }
-        if bytes[0] == b'.' {
-            panic!("Family must not start with '.'");
-        }
-        if bytes[len - 1] == b'.' {
-            panic!("Family must not end with '.'");
-        }
-        let mut i = 1;
-        while i < len {
-            if bytes[i] == b'.' && bytes[i - 1] == b'.' {
-                panic!("Family must not contain consecutive dots '..'");
+    /// The shape rule alone, for [`new`](Self::new) and the framework's
+    /// reserved constructor.
+    const fn well_formed(path: &'static str) -> &'static EventType {
+        match validate(path.as_bytes()) {
+            Ok(()) => view_of_validated(path),
+            Err(Violation::Empty) => {
+                panic!("an event type path must not be empty")
             }
-            i += 1;
+            Err(Violation::EmptySegment { .. }) => {
+                panic!("an event type path must not have a leading, trailing or consecutive '.'")
+            }
         }
-        Self(s)
+    }
+
+    /// The view of `path`, when it is a canonical path.
+    ///
+    /// Applies the same shape rule as [`new`](Self::new), and refuses the
+    /// same strings `MaterializedPath`'s `FromStr` does. It does not refuse
+    /// the reserved namespace: a path read at run time may be one the
+    /// framework wrote for itself.
+    pub fn try_from_str(path: &str) -> Result<&EventType, EventTypeParseError> {
+        match validate(path.as_bytes()) {
+            Ok(()) => Ok(view_of_validated(path)),
+            Err(violation) => Err(EventTypeParseError::of(violation, path)),
+        }
+    }
+
+    /// The canonical path, as written in the `event_type` column.
+    pub const fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The family: every segment before the last, empty for a path of one
+    /// segment.
+    pub fn family(&self) -> &Family {
+        Family::view(self.split().0)
+    }
+
+    /// The type name: the last segment.
+    pub fn type_name(&self) -> &TypeName {
+        TypeName::view(self.split().1)
+    }
+
+    /// The path divided before its last segment.
+    fn split(&self) -> (&str, &str) {
+        self.0.rsplit_once('.').unwrap_or(("", &self.0))
+    }
+
+    /// Is `self` the path `ancestor` or one beneath it?
+    ///
+    /// Matching happens on `.`-delimited segment boundaries, so a raw string
+    /// prefix that does not end a segment is rejected: `shop.order` is within
+    /// `shop`, and `shop.orders` is not within `shop.order`.
+    pub fn is_within(&self, ancestor: &EventType) -> bool {
+        is_within_on_segments(&self.0, &ancestor.0)
+    }
+
+    /// The path's segments, in order; the last one is the type name.
+    pub fn segments(&self) -> impl Iterator<Item = &str> {
+        self.0.split('.')
+    }
+
+    /// The owned form of this path, as [`ToOwned::to_owned`] returns it.
+    pub fn to_path(&self) -> MaterializedPath {
+        self.to_owned()
+    }
+}
+
+impl fmt::Display for EventType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Debug for EventType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl ToOwned for EventType {
+    type Owned = MaterializedPath;
+
+    fn to_owned(&self) -> MaterializedPath {
+        MaterializedPath::from(self)
+    }
+}
+
+/// Is `path` the path `ancestor` or one beneath it, on segment boundaries?
+fn is_within_on_segments(path: &str, ancestor: &str) -> bool {
+    match path.strip_prefix(ancestor) {
+        Some(rest) => rest.is_empty() || rest.starts_with('.'),
+        None => false,
+    }
+}
+
+/// The family of an [`EventType`]: the hierarchical dotted namespace before
+/// its type name (e.g. `shop.order.outbox`), empty when the path has one
+/// segment.
+///
+/// A view, borrowed from the path through [`EventType::family`].
+#[repr(transparent)]
+pub struct Family(str);
+
+impl Family {
+    /// The family part of a validated path.
+    fn view(family: &str) -> &Family {
+        // SAFETY: `Family` is `#[repr(transparent)]` over `str`, so the two
+        // references have the same layout and metadata.
+        unsafe { &*(family as *const str as *const Family) }
     }
 
     /// Returns the family name.
-    pub const fn as_str(&self) -> &'static str {
-        self.0
+    pub const fn as_str(&self) -> &str {
+        &self.0
     }
 
     /// Hierarchical prefix match on segment boundaries.
@@ -145,170 +374,118 @@ impl Family {
     /// descendants. Matching happens on `.`-delimited segment boundaries, so a
     /// raw string prefix that does not end a segment is rejected
     /// (`shop.orderx` is not within `shop.order`).
-    pub fn is_within(&self, ancestor: Family) -> bool {
-        if self.0 == ancestor.0 {
-            return true;
-        }
-        match self.0.strip_prefix(ancestor.0) {
-            Some(rest) => rest.starts_with('.'),
-            None => false,
-        }
+    pub fn is_within(&self, ancestor: &Family) -> bool {
+        is_within_on_segments(&self.0, &ancestor.0)
     }
 }
 
-/// Build a [`Family`] inside the `nitinol` reserved namespace.
+impl fmt::Display for Family {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Debug for Family {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+/// The type name of an [`EventType`]: the last segment of its path, never
+/// empty and never containing `.`.
 ///
-/// The framework persists records of its own, and they carry the names the
-/// framework reserved — which is exactly what [`Family::new`] refuses.  This is
-/// the one way in, and it waives the namespace rule alone: a malformed family
+/// A view, borrowed from the path through [`EventType::type_name`].
+#[repr(transparent)]
+pub struct TypeName(str);
+
+impl TypeName {
+    /// The type name part of a validated path.
+    fn view(type_name: &str) -> &TypeName {
+        // SAFETY: `TypeName` is `#[repr(transparent)]` over `str`, so the two
+        // references have the same layout and metadata.
+        unsafe { &*(type_name as *const str as *const TypeName) }
+    }
+
+    /// Returns the type name.
+    pub const fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for TypeName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Debug for TypeName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+/// Build an [`EventType`] inside the `nitinol` reserved namespace.
+///
+/// The framework persists records of its own, and they carry the paths the
+/// framework reserved — which is exactly what [`EventType::new`] refuses. This
+/// is the one way in, and it waives the namespace rule alone: a malformed path
 /// is malformed whoever declares it.
 ///
 /// Reachable only through this crate's `__private`, which `nitinol-persistence`
 /// re-exports in its own; it is not a user surface.
-pub const fn reserved_family(s: &'static str) -> Family {
-    Family::well_formed(s)
+pub const fn reserved_event_type(path: &'static str) -> &'static EventType {
+    EventType::well_formed(path)
 }
 
-/// Type name of an event within its family.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TypeName(&'static str);
-
-impl TypeName {
-    /// Creates a `TypeName` from a `&'static str`.
+#[cfg(doctest)]
+mod compile_fail_fixtures {
+    /// A declaration naming a malformed path is refused while its associated
+    /// constant is evaluated. The same declaration with a canonical path
+    /// builds:
     ///
-    /// # Panics
+    /// ```
+    /// use nitinol_contract::EventType;
     ///
-    /// The string must be non-empty and must not contain `'.'` (a single
-    /// path segment with no sub-segments).  Violating this panics at compile
-    /// time when called in a `const` context, or at runtime otherwise.
+    /// struct Declared;
+    /// impl Declared {
+    ///     const EVENT_TYPE: &'static EventType = EventType::new("a.b");
+    /// }
     ///
-    /// A dotted type name is what would make the grammar ambiguous: a reader
-    /// splits a canonical path on its last segment, so a name spanning two
-    /// segments could be read as a deeper family and a shorter name.
-    pub const fn new(s: &'static str) -> Self {
-        let bytes = s.as_bytes();
-        if bytes.is_empty() {
-            panic!("TypeName must not be empty");
-        }
-        let len = bytes.len();
-        let mut i = 0;
-        while i < len {
-            if bytes[i] == b'.' {
-                panic!("TypeName must not contain '.'");
-            }
-            i += 1;
-        }
-        Self(s)
-    }
-
-    /// Returns the type name.
-    pub const fn as_str(&self) -> &'static str {
-        self.0
-    }
-}
-
-/// Identity of an event: the family it belongs to and its type name.
-///
-/// This is the whole of what a stored row's `event_type` column carries. Which
-/// arm of an enum event a row holds is carried by the payload — the codec the
-/// declaration names is what reads it back — so the column names the
-/// declaration and the payload names the case.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct EventType {
-    family: Family,
-    type_name: TypeName,
-}
-
-impl EventType {
-    /// Creates an `EventType` from a family and a type name.
-    pub const fn new(family: Family, type_name: TypeName) -> Self {
-        Self { family, type_name }
-    }
-
-    /// Returns the family.
-    pub const fn family(&self) -> Family {
-        self.family
-    }
-
-    /// Returns the type name.
-    pub const fn type_name(&self) -> TypeName {
-        self.type_name
-    }
-
-    /// Returns the canonical path this event type is written down as.
-    pub fn to_path(&self) -> MaterializedPath {
-        MaterializedPath::from(self)
-    }
-}
-
-impl fmt::Display for EventType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if !self.family.0.is_empty() {
-            write!(f, "{}.", self.family.0)?;
-        }
-        f.write_str(self.type_name.0)
-    }
-}
-
-// Owned round-trippable projection of EventType components
-
-/// Owned representation of [`EventType`] components for serialisation /
-/// deserialisation at wire or storage boundaries.
-///
-/// Unlike [`EventType`] (which uses `&'static str` and is `Copy` / `const`),
-/// `ParsedEventType` holds owned [`String`]s so it can be constructed from a
-/// runtime string — for example via [`ParsedEventType::from_path`].
-///
-/// ```text
-/// EventType::new(family, type_name)
-///   → .to_path().to_string()   ← canonical wire string
-///   → .parse::<MaterializedPath>()
-///   → ParsedEventType::from_path(path)
-///   == ParsedEventType::from(event_type)   ✓
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ParsedEventType {
-    /// Dot-separated namespace prefix (empty string for top-level events).
-    pub family: String,
-    /// Single-segment type identifier (no dots).
-    pub type_name: String,
-}
-
-impl ParsedEventType {
-    /// Decompose a [`MaterializedPath`] into the components it was written from.
+    /// fn main() {
+    ///     let _ = Declared::EVENT_TYPE;
+    /// }
+    /// ```
     ///
-    /// The last segment is the `type_name`; all preceding segments are joined
-    /// with `.` to form the `family` (empty string when there is only one
-    /// segment). A type name is one segment, so this is the only reading a
-    /// canonical path has.
-    pub fn from_path(path: MaterializedPath) -> Self {
-        let mut segments = path.segments;
-        // SAFETY: MaterializedPath invariant — at least one segment.
-        let type_name = segments
-            .pop()
-            .expect("MaterializedPath is always non-empty");
-        let family = segments.join(".");
-        Self { family, type_name }
-    }
-}
-
-impl From<EventType> for ParsedEventType {
-    /// Convert a static-lifetime `EventType` into an owned `ParsedEventType`.
-    fn from(event_type: EventType) -> Self {
-        Self {
-            family: event_type.family().as_str().to_owned(),
-            type_name: event_type.type_name().as_str().to_owned(),
-        }
-    }
-}
-
-impl fmt::Display for ParsedEventType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if !self.family.is_empty() {
-            write!(f, "{}.", self.family)?;
-        }
-        f.write_str(&self.type_name)
-    }
+    /// and with consecutive dots it does not:
+    ///
+    /// ```compile_fail
+    /// use nitinol_contract::EventType;
+    ///
+    /// struct Declared;
+    /// impl Declared {
+    ///     const EVENT_TYPE: &'static EventType = EventType::new("a..b");
+    /// }
+    ///
+    /// fn main() {
+    ///     let _ = Declared::EVENT_TYPE;
+    /// }
+    /// ```
+    ///
+    /// nor with a path inside the reserved namespace:
+    ///
+    /// ```compile_fail
+    /// use nitinol_contract::EventType;
+    ///
+    /// struct Declared;
+    /// impl Declared {
+    ///     const EVENT_TYPE: &'static EventType = EventType::new("nitinol.saga.Outbox");
+    /// }
+    ///
+    /// fn main() {
+    ///     let _ = Declared::EVENT_TYPE;
+    /// }
+    /// ```
+    fn a_malformed_declaration_is_refused_at_compile_time() {}
 }
 
 #[cfg(test)]

@@ -74,7 +74,7 @@ use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -255,7 +255,7 @@ struct Ping {
 }
 
 impl Event for Ping {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("tracing_it"), TypeName::new("Ping"));
+    const EVENT_TYPE: &'static EventType = EventType::new("tracing_it.Ping");
     type Codec = JsonCodec;
 }
 
@@ -265,8 +265,7 @@ struct SagaLog {
 }
 
 impl Event for SagaLog {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("tracing_it"), TypeName::new("SagaLog"));
+    const EVENT_TYPE: &'static EventType = EventType::new("tracing_it.SagaLog");
     type Codec = JsonCodec;
 }
 
@@ -311,18 +310,13 @@ async fn load_saga_events(store: &Journal, saga_id: &SagaId) -> Vec<LoadedEvent>
 async fn wait_for_rows(
     store: &Journal,
     saga_id: &SagaId,
-    event_type: EventType,
+    event_type: &'static EventType,
     expected: usize,
 ) -> Vec<LoadedEvent> {
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         let events = load_saga_events(store, saga_id).await;
-        if events
-            .iter()
-            .filter(|e| e.event_type.matches_type(event_type))
-            .count()
-            >= expected
-        {
+        if events.iter().filter(|e| e.event_type == event_type).count() >= expected {
             return events;
         }
         if Instant::now() >= deadline {

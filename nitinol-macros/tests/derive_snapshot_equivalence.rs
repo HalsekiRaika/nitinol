@@ -17,7 +17,7 @@
 //! `nitinol::eventsource::Snapshot`.
 
 use bytes::Bytes;
-use nitinol::contract::{Codec, EventType, Family, Format, MediaType, Snapshot, TypeName};
+use nitinol::contract::{Codec, EventType, Format, MediaType, Snapshot};
 
 /// Passes only if `S`'s associated codec *is* `C`.
 fn codec_of<S, C>()
@@ -77,10 +77,7 @@ struct HandOrderState {
 }
 
 impl Snapshot for HandOrderState {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("shop.order.snapshot"),
-        TypeName::new("HandOrderState"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("shop.order.snapshot.HandOrderState");
 
     type Codec = StateCodec;
 }
@@ -89,25 +86,19 @@ impl Snapshot for HandOrderState {
 struct HandOrderPhase;
 
 impl Snapshot for HandOrderPhase {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("shop.order.snapshot"),
-        TypeName::new("HandOrderPhase"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("shop.order.snapshot.HandOrderPhase");
     const REVISION: u32 = 3;
 
     type Codec = StateCodec;
 }
 
 /// Given a derived struct snapshot, When `SNAPSHOT_TYPE` is read, Then it is
-/// the hand-written `EventType::new(Family::new(family), TypeName::new(<ident>))`.
+/// the hand-written `EventType::new("<family>.<ident>")`.
 #[test]
 fn a_derived_struct_snapshot_type_is_the_family_and_the_type_identifier() {
     assert_eq!(
         OrderState::SNAPSHOT_TYPE,
-        EventType::new(
-            Family::new("shop.order.snapshot"),
-            TypeName::new("OrderState")
-        )
+        EventType::new("shop.order.snapshot.OrderState")
     );
 }
 
@@ -117,10 +108,7 @@ fn a_derived_struct_snapshot_type_is_the_family_and_the_type_identifier() {
 fn a_derived_enum_snapshot_type_is_named_after_the_enum() {
     assert_eq!(
         OrderPhase::SNAPSHOT_TYPE,
-        EventType::new(
-            Family::new("shop.order.snapshot"),
-            TypeName::new("OrderPhase")
-        )
+        EventType::new("shop.order.snapshot.OrderPhase")
     );
 }
 
@@ -128,7 +116,7 @@ fn a_derived_enum_snapshot_type_is_named_after_the_enum() {
 /// rendered, Then it is the type name alone.
 #[test]
 fn a_derived_snapshot_with_an_empty_family_keeps_it_empty() {
-    assert_eq!(Unfamilied::SNAPSHOT_TYPE.family(), Family::new(""));
+    assert_eq!(Unfamilied::SNAPSHOT_TYPE.family().as_str(), "");
     assert_eq!(Unfamilied::SNAPSHOT_TYPE.to_string(), "Unfamilied");
 }
 

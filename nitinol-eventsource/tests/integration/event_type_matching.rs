@@ -15,9 +15,15 @@
 use bytes::Bytes;
 use nitinol_eventsource::{
     codec::{Codec, Format, MediaType},
-    Event, MatchesEventType,
+    Event,
 };
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::{EventType, MaterializedPath};
+
+/// A path as a store holds it: parsed from the column's text rather than read
+/// off a declaration.
+fn stored(path: &str) -> MaterializedPath {
+    path.parse().expect("a canonical path parses")
+}
 
 #[derive(Clone)]
 struct OrderPlaced;
@@ -58,15 +64,13 @@ impl Codec<OrderCancelled> for UnitCodec {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shop.order"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.order.OrderPlaced");
 
     type Codec = UnitCodec;
 }
 
 impl Event for OrderCancelled {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shop.order"), TypeName::new("OrderCancelled"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.order.OrderCancelled");
 
     type Codec = UnitCodec;
 }
@@ -76,10 +80,10 @@ impl Event for OrderCancelled {
 /// matched against the `Event` that declared it, Then it answers yes.
 #[test]
 fn a_stored_event_type_matches_the_event_that_declares_it() {
-    let stored = EventType::new(Family::new("shop.order"), TypeName::new("OrderPlaced"));
+    let stored = stored("shop.order.OrderPlaced");
 
     assert!(
-        stored.matches::<OrderPlaced>(),
+        stored == OrderPlaced::EVENT_TYPE,
         "`{stored}` is the identity `OrderPlaced` declares, so it must match it"
     );
 }
@@ -89,10 +93,10 @@ fn a_stored_event_type_matches_the_event_that_declares_it() {
 /// for its own path alone, so two declarations never both claim one row.
 #[test]
 fn a_sibling_declaration_in_the_same_family_does_not_match() {
-    let stored = EventType::new(Family::new("shop.order"), TypeName::new("OrderPlaced"));
+    let stored = stored("shop.order.OrderPlaced");
 
     assert!(
-        !stored.matches::<OrderCancelled>(),
+        stored != OrderCancelled::EVENT_TYPE,
         "`{stored}` must not match `OrderCancelled`: a sibling declares a path of its own"
     );
 }
@@ -102,17 +106,15 @@ fn a_sibling_declaration_in_the_same_family_does_not_match() {
 /// comparison written against one component would get wrong.
 #[test]
 fn matching_reads_the_whole_identity_rather_than_either_half() {
-    let same_name_other_family =
-        EventType::new(Family::new("shop.basket"), TypeName::new("OrderPlaced"));
+    let same_name_other_family = stored("shop.basket.OrderPlaced");
     assert!(
-        !same_name_other_family.matches::<OrderPlaced>(),
+        same_name_other_family != OrderPlaced::EVENT_TYPE,
         "`{same_name_other_family}` shares only the type name, so it is a different declaration"
     );
 
-    let same_family_other_name =
-        EventType::new(Family::new("shop.order"), TypeName::new("OrderPlacedV2"));
+    let same_family_other_name = stored("shop.order.OrderPlacedV2");
     assert!(
-        !same_family_other_name.matches::<OrderPlaced>(),
+        same_family_other_name != OrderPlaced::EVENT_TYPE,
         "`{same_family_other_name}` shares only the family, so it is a different declaration"
     );
 }

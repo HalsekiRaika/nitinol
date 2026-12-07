@@ -43,12 +43,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use nitinol_eventsource::{system::EventSourceSystem, Event};
-use nitinol_persistence::__private::reserved_family;
+use nitinol_persistence::__private::reserved_event_type;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -62,8 +60,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("consumed_decl"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("consumed_decl.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -73,10 +70,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("consumed_decl"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("consumed_decl.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -119,14 +113,11 @@ impl Saga for RecordingSaga {
 
 // Helpers
 
-/// The identity consumed facts used to be written down under. `Family::new`
+/// The identity consumed facts used to be written down under. `EventType::new`
 /// refuses the reserved namespace, so naming a framework record goes through
 /// the same constructor the framework itself does.
-fn released_position_identity() -> EventType {
-    EventType::new(
-        reserved_family("nitinol.saga"),
-        TypeName::new("consumed_position"),
-    )
+fn released_position_identity() -> &'static EventType {
+    reserved_event_type("nitinol.saga.consumed_position")
 }
 
 async fn append_order_placed(store: &Journal, upstream: &AggregateId, sequence: u64, sku: &str) {
@@ -189,7 +180,7 @@ struct Running {
 async fn run(
     upstream_key: &str,
     upstream_records: &[(u64, &str)],
-    seed: Option<(EventType, Bytes)>,
+    seed: Option<(&'static EventType, Bytes)>,
 ) -> Running {
     let system = EventSourceSystem::builder(ProcessSystem::new().await)
         .with_persistence(PersistenceProvider::new(InMemoryStore::default()))
@@ -320,7 +311,7 @@ async fn a_handled_input_writes_nothing_under_the_released_position_identity() {
     let released = released_position_identity();
     let offending: Vec<String> = stream
         .iter()
-        .filter(|e| e.event_type.matches_type(released))
+        .filter(|e| e.event_type == released)
         .map(|e| format!("{}@{}", e.event_type, e.sequence))
         .collect();
 

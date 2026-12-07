@@ -46,7 +46,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::InMemoryStore;
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 
 /// What a downstream crate is free to define once the names are released.
@@ -123,10 +123,7 @@ impl Codec<Decided> for UnitCodec {
 struct Signal;
 
 impl Event for Signal {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_delivery_scope_api_removed"),
-        TypeName::new("Signal"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga_delivery_scope_api_removed.Signal");
     type Codec = UnitCodec;
 }
 
@@ -134,10 +131,8 @@ impl Event for Signal {
 struct Decided;
 
 impl Event for Decided {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_delivery_scope_api_removed"),
-        TypeName::new("Decided"),
-    );
+    const EVENT_TYPE: &'static EventType =
+        EventType::new("saga_delivery_scope_api_removed.Decided");
     type Codec = UnitCodec;
 }
 

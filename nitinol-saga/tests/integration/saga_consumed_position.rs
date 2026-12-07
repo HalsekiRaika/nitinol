@@ -107,7 +107,7 @@ use nitinol_persistence::store::{
     OffsetStore,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::ProcessSystem;
@@ -124,10 +124,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("consumed_position"),
-        TypeName::new("OrderPlaced"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("consumed_position.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -137,10 +134,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("consumed_position"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("consumed_position.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -411,7 +405,7 @@ impl Saga for SchedulingSaga {
 #[derive(Clone, Debug)]
 struct RecordedEvent {
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
     payload: Bytes,
     occurred_at: jiff::Timestamp,
 }
@@ -743,7 +737,7 @@ async fn seed_saga_row(
     store: &Journal,
     saga_id: &SagaId,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
     payload: Bytes,
 ) {
     store
@@ -829,7 +823,7 @@ async fn load_saga_events(store: &Journal, saga_id: &SagaId) -> Vec<LoadedEvent>
 fn decisions(events: &[LoadedEvent]) -> Vec<&LoadedEvent> {
     events
         .iter()
-        .filter(|e| e.event_type.matches::<ReservationRequested>())
+        .filter(|e| e.event_type == ReservationRequested::EVENT_TYPE)
         .collect()
 }
 
@@ -849,7 +843,7 @@ fn positions(events: &[LoadedEvent]) -> Vec<ConsumedFactPayload> {
 fn position_rows(events: &[LoadedEvent]) -> usize {
     events
         .iter()
-        .filter(|e| e.event_type.matches_type(CONSUMED_MARKER))
+        .filter(|e| e.event_type == CONSUMED_MARKER)
         .count()
 }
 
@@ -930,18 +924,13 @@ async fn wait_until_gone(ps: &ProcessSystem, pid: Pid) {
 async fn wait_for_saga_rows(
     store: &Journal,
     saga_id: &SagaId,
-    event_type: EventType,
+    event_type: &'static EventType,
     expected: usize,
 ) -> Vec<LoadedEvent> {
     let deadline = std::time::Instant::now() + BARRIER_TIMEOUT;
     loop {
         let events = load_saga_events(store, saga_id).await;
-        if events
-            .iter()
-            .filter(|e| e.event_type.matches_type(event_type))
-            .count()
-            >= expected
-        {
+        if events.iter().filter(|e| e.event_type == event_type).count() >= expected {
             return events;
         }
         assert!(
@@ -2014,9 +2003,7 @@ async fn an_input_whose_middle_append_never_landed_is_not_recorded_as_consumed()
 
     let events = load_saga_events(&journal, &saga_id).await;
     assert!(
-        !events
-            .iter()
-            .any(|e| e.event_type.matches_type(SCHEDULE_MARKER)),
+        !events.iter().any(|e| e.event_type == SCHEDULE_MARKER),
         "the middle append must have been the one that failed; stream held {:?}",
         describe(&events)
     );
@@ -2049,7 +2036,7 @@ async fn an_input_whose_middle_append_never_landed_is_not_recorded_as_consumed()
     assert_eq!(
         events
             .iter()
-            .filter(|e| e.event_type.matches_type(SCHEDULE_MARKER))
+            .filter(|e| e.event_type == SCHEDULE_MARKER)
             .count(),
         1,
         "the cancellation the first attempt lost is re-made by the second, \

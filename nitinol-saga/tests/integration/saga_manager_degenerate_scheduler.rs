@@ -29,7 +29,7 @@ use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -47,8 +47,7 @@ struct Trigger {
 }
 
 impl Event for Trigger {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.scheduler"), TypeName::new("Trigger"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.scheduler.Trigger");
     type Codec = JsonCodec;
 }
 
@@ -58,8 +57,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.scheduler"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.scheduler.Recorded");
     type Codec = JsonCodec;
 }
 

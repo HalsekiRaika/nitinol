@@ -204,10 +204,8 @@ macro_rules! reserved_event {
         )?
     ) => {
         $(#[$meta])*
-        $vis const $ident: $crate::EventType = $crate::EventType::new(
-            $crate::__private::reserved_family($family),
-            $crate::TypeName::new($type_name),
-        );
+        $vis const $ident: &$crate::EventType =
+            $crate::__private::reserved_event_type(concat!($family, ".", $type_name));
 
         /// The content type every row of this record is written in.
         $vis const CONTENT_TYPE: $crate::MediaType = $crate::MediaType::new($content_type);

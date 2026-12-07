@@ -25,7 +25,7 @@ use crate::snapshot::Snapshot;
 ///
 /// ```rust,no_run
 /// use bytes::Bytes;
-/// use nitinol_contract::{Aggregate, Codec, Event, EventType, Family, Format, MediaType, Never, TypeName};
+/// use nitinol_contract::{Aggregate, Codec, Event, EventType, Format, MediaType, Never};
 ///
 /// #[derive(Clone)]
 /// enum CounterEvent { Incremented }
@@ -41,7 +41,7 @@ use crate::snapshot::Snapshot;
 /// }
 ///
 /// impl Event for CounterEvent {
-///     const EVENT_TYPE: EventType = EventType::new(Family::new("counter"), TypeName::new("incremented"));
+///     const EVENT_TYPE: &'static EventType = EventType::new("counter.incremented");
 ///     type Codec = CounterEventCodec;
 /// }
 ///
@@ -123,7 +123,7 @@ pub trait Snapshotable: Sized {
     ///
     /// ```compile_fail
     /// # use bytes::Bytes;
-    /// # use nitinol_contract::{Codec, EventType, Family, Format, MediaType, Snapshot, Snapshotable, TypeName};
+    /// # use nitinol_contract::{Codec, EventType, Format, MediaType, Snapshot, Snapshotable};
     /// # struct CountCodec;
     /// # impl Format for CountCodec {
     /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
@@ -135,7 +135,7 @@ pub trait Snapshotable: Sized {
     /// # }
     /// # struct Count(u64);
     /// # impl Snapshot for Count {
-    /// #     const SNAPSHOT_TYPE: EventType = EventType::new(Family::new("counter"), TypeName::new("Count"));
+    /// #     const SNAPSHOT_TYPE: &'static EventType = EventType::new("counter.Count");
     /// #     type Codec = CountCodec;
     /// # }
     /// struct Counter {

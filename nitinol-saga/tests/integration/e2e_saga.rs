@@ -51,9 +51,7 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaDelivery, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe,
@@ -66,8 +64,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("e2e.saga"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.saga.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -77,8 +74,7 @@ struct Reserved {
 }
 
 impl Event for Reserved {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("e2e.saga"), TypeName::new("Reserved"));
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.saga.Reserved");
     type Codec = JsonCodec;
 }
 
@@ -94,10 +90,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("e2e.saga"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.saga.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -363,10 +356,7 @@ async fn wait_until_settled(store: &Journal, saga_id: &SagaId) -> Vec<LoadedEven
     let deadline = std::time::Instant::now() + PROBE_TIMEOUT;
     loop {
         let events = load_saga_events(store, saga_id).await;
-        if events
-            .iter()
-            .any(|e| e.event_type.matches_type(CONSUMED_MARKER))
-        {
+        if events.iter().any(|e| e.event_type == CONSUMED_MARKER) {
             return events;
         }
         assert!(

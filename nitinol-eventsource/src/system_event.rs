@@ -36,7 +36,7 @@ pub trait SystemEvent: Sized {
     /// An enum implementor is written down under this one path too: which case
     /// a value holds is carried by the bytes [`Self::encode`] writes, and
     /// [`Self::decode`] is what reads it back.
-    const EVENT_TYPE: EventType;
+    const EVENT_TYPE: &'static EventType;
 
     /// The content type [`Self::encode`] writes in, which every row of this
     /// record states and a reader checks before [`Self::decode`] is reached.

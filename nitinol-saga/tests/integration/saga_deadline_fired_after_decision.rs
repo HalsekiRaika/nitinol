@@ -94,9 +94,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Unprovided
 use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, Journal,
 };
-use nitinol_persistence::{
-    AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, PendingDeadline, Saga, SagaContext, SagaEffect, SagaId,
@@ -114,8 +112,7 @@ use nitinol_saga::{
 struct Probe;
 
 impl Event for Probe {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_settle"), TypeName::new("Probe"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_settle.Probe");
     type Codec = JsonCodec;
 }
 
@@ -126,8 +123,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_settle"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_settle.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -456,10 +452,10 @@ fn stream_facts(events: &[LoadedEvent]) -> Vec<String> {
             if let Some(kind) = lifecycle_kind_of(event) {
                 return lifecycle_fact(&kind).to_owned();
             }
-            if event.event_type.matches_type(CONSUMED_MARKER) {
+            if event.event_type == CONSUMED_MARKER {
                 return "consumed".to_owned();
             }
-            if event.event_type.matches::<Recorded>() {
+            if event.event_type == Recorded::EVENT_TYPE {
                 return "recorded".to_owned();
             }
             event.event_type.to_string()

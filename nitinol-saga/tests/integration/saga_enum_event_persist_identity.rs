@@ -22,7 +22,7 @@ use tokio::sync::Notify;
 use nitinol_eventsource::{system::EventSourceSystem, Aggregate, Decider, Decision, Event, Never};
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, LoadedEvent, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -34,10 +34,7 @@ use nitinol_saga::{
 struct UpstreamTriggered;
 
 impl Event for UpstreamTriggered {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("identity.upstream"),
-        TypeName::new("UpstreamTriggered"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("identity.upstream.UpstreamTriggered");
     type Codec = JsonCodec;
 }
 
@@ -70,8 +67,7 @@ enum WorkflowEvent {
 }
 
 impl Event for WorkflowEvent {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("identity.saga"), TypeName::new("WorkflowEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("identity.saga.WorkflowEvent");
     type Codec = JsonCodec;
 }
 
@@ -153,7 +149,7 @@ async fn wait_for_domain_rows(
 fn domain_rows(events: &[LoadedEvent]) -> Vec<&LoadedEvent> {
     events
         .iter()
-        .filter(|e| e.event_type.matches::<WorkflowEvent>())
+        .filter(|e| e.event_type == WorkflowEvent::EVENT_TYPE)
         .collect()
 }
 

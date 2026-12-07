@@ -15,7 +15,7 @@ use bytes::Bytes;
 use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::error::CodecError;
 use nitinol_eventsource::{Event, EventAppending};
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 
 #[derive(Clone)]
 struct Noted;
@@ -41,7 +41,7 @@ impl Codec<Noted> for TextCodec {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("shop.order"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.order.Noted");
 
     type Codec = TextCodec;
 }
@@ -72,8 +72,7 @@ impl Codec<Unwritable> for RefusingCodec {
 }
 
 impl Event for Unwritable {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shop.order"), TypeName::new("Unwritable"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.order.Unwritable");
 
     type Codec = RefusingCodec;
 }
@@ -104,8 +103,7 @@ impl Codec<Repriced> for VendorJson {
 /// Declared at a raised revision, so a row that only ever carried the default
 /// is seen.
 impl Event for Repriced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shop.order"), TypeName::new("Repriced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.order.Repriced");
     const REVISION: u32 = 3;
 
     type Codec = VendorJson;

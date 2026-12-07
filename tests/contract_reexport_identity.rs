@@ -23,7 +23,7 @@
 #![cfg(feature = "eventsource")]
 
 use bytes::Bytes;
-use nitinol::contract::{EventType, Family, MediaType, TypeName};
+use nitinol::contract::{EventType, MediaType};
 
 /// One codec for every fixture value here: the file is about trait identity
 /// across the two public paths, so a format is only needed to satisfy the
@@ -50,8 +50,7 @@ impl<T: Default> nitinol::contract::Codec<T> for IdentityCodec {
 struct ContractPathEvent;
 
 impl nitinol::contract::Event for ContractPathEvent {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("identity"), TypeName::new("ContractPathEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("identity.ContractPathEvent");
 
     type Codec = IdentityCodec;
 }
@@ -60,10 +59,7 @@ impl nitinol::contract::Event for ContractPathEvent {
 struct EventsourcePathEvent;
 
 impl nitinol::eventsource::Event for EventsourcePathEvent {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("identity"),
-        TypeName::new("EventsourcePathEvent"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("identity.EventsourcePathEvent");
 
     type Codec = IdentityCodec;
 }
@@ -179,25 +175,25 @@ fn eventsource_process_builder_accepts_a_contract_path_aggregate() {
 // The identity types: one definition, named through two paths.
 
 fn into_persistence_event_type(
-    value: nitinol::persistence::EventType,
-) -> nitinol::persistence::EventType {
+    value: &nitinol::persistence::EventType,
+) -> &nitinol::persistence::EventType {
     value
 }
-fn into_contract_event_type(value: nitinol::contract::EventType) -> nitinol::contract::EventType {
+fn into_contract_event_type(value: &nitinol::contract::EventType) -> &nitinol::contract::EventType {
     value
 }
-fn into_persistence_family(value: nitinol::persistence::Family) -> nitinol::persistence::Family {
+fn into_persistence_family(value: &nitinol::persistence::Family) -> &nitinol::persistence::Family {
     value
 }
-fn into_contract_family(value: nitinol::contract::Family) -> nitinol::contract::Family {
+fn into_contract_family(value: &nitinol::contract::Family) -> &nitinol::contract::Family {
     value
 }
 fn into_persistence_type_name(
-    value: nitinol::persistence::TypeName,
-) -> nitinol::persistence::TypeName {
+    value: &nitinol::persistence::TypeName,
+) -> &nitinol::persistence::TypeName {
     value
 }
-fn into_contract_type_name(value: nitinol::contract::TypeName) -> nitinol::contract::TypeName {
+fn into_contract_type_name(value: &nitinol::contract::TypeName) -> &nitinol::contract::TypeName {
     value
 }
 fn into_persistence_path(
@@ -210,24 +206,14 @@ fn into_contract_path(
 ) -> nitinol::contract::MaterializedPath {
     value
 }
-fn into_persistence_parsed(
-    value: nitinol::persistence::ParsedEventType,
-) -> nitinol::persistence::ParsedEventType {
-    value
-}
-fn into_contract_parsed(
-    value: nitinol::contract::ParsedEventType,
-) -> nitinol::contract::ParsedEventType {
-    value
-}
 fn into_persistence_parse_error(
-    value: nitinol::persistence::MaterializedPathParseError,
-) -> nitinol::persistence::MaterializedPathParseError {
+    value: nitinol::persistence::EventTypeParseError,
+) -> nitinol::persistence::EventTypeParseError {
     value
 }
 fn into_contract_parse_error(
-    value: nitinol::contract::MaterializedPathParseError,
-) -> nitinol::contract::MaterializedPathParseError {
+    value: nitinol::contract::EventTypeParseError,
+) -> nitinol::contract::EventTypeParseError {
     value
 }
 fn persistence_entry_declared_by(entry: &nitinol::persistence::EventRegistryEntry) -> &'static str {
@@ -242,19 +228,17 @@ fn contract_entry_declared_by(entry: &nitinol::contract::EventRegistryEntry) -> 
 /// both ways and comes back unchanged — and the same holds for its components.
 #[test]
 fn a_contract_path_event_type_is_the_persistence_path_event_type() {
-    let declared: nitinol::contract::EventType = nitinol::contract::EventType::new(
-        nitinol::contract::Family::new("identity"),
-        nitinol::contract::TypeName::new("Declared"),
-    );
+    let declared: &nitinol::contract::EventType =
+        nitinol::contract::EventType::new("identity.Declared");
 
     let through_persistence = into_persistence_event_type(declared);
-    let back: nitinol::contract::EventType = into_contract_event_type(through_persistence);
+    let back: &nitinol::contract::EventType = into_contract_event_type(through_persistence);
     assert_eq!(back, declared);
 
     let family = into_contract_family(into_persistence_family(declared.family()));
-    assert_eq!(family, declared.family());
+    assert_eq!(family.as_str(), "identity");
     let type_name = into_contract_type_name(into_persistence_type_name(declared.type_name()));
-    assert_eq!(type_name, declared.type_name());
+    assert_eq!(type_name.as_str(), "Declared");
 }
 
 /// Given an event type built through the persistence path, When it is passed
@@ -263,24 +247,22 @@ fn a_contract_path_event_type_is_the_persistence_path_event_type() {
 /// domain reads it.
 #[test]
 fn a_persistence_path_event_type_is_the_contract_path_event_type() {
-    let stored: nitinol::persistence::EventType = nitinol::persistence::EventType::new(
-        nitinol::persistence::Family::new("identity"),
-        nitinol::persistence::TypeName::new("Stored"),
-    );
+    let stored: &nitinol::persistence::EventType =
+        nitinol::persistence::EventType::new("identity.Stored");
 
     let through_contract = into_contract_event_type(stored);
-    let back: nitinol::persistence::EventType = into_persistence_event_type(through_contract);
+    let back: &nitinol::persistence::EventType = into_persistence_event_type(through_contract);
     assert_eq!(back, stored);
 
     let family = into_persistence_family(into_contract_family(stored.family()));
-    assert_eq!(family, stored.family());
+    assert_eq!(family.as_str(), "identity");
     let type_name = into_persistence_type_name(into_contract_type_name(stored.type_name()));
-    assert_eq!(type_name, stored.type_name());
+    assert_eq!(type_name.as_str(), "Stored");
 }
 
-/// Given the owned projections of an identity — a path, its decomposition and
-/// a parse refusal — When each is passed through both paths, Then it is
-/// accepted both ways.
+/// Given the owned form of an identity, the view it dereferences to and a
+/// parse refusal, When each is passed through both paths, Then it is accepted
+/// both ways.
 #[test]
 fn the_path_types_are_one_type_through_either_path() {
     let path: nitinol::contract::MaterializedPath = "identity.Declared"
@@ -289,11 +271,8 @@ fn the_path_types_are_one_type_through_either_path() {
     let path = into_contract_path(into_persistence_path(path));
     assert_eq!(path.to_string(), "identity.Declared");
 
-    let parsed = into_contract_parsed(into_persistence_parsed(
-        nitinol::contract::ParsedEventType::from_path(path),
-    ));
-    let parsed = into_persistence_parsed(into_contract_parsed(parsed));
-    assert_eq!(parsed.to_string(), "identity.Declared");
+    let view = into_contract_event_type(into_persistence_event_type(&path));
+    assert_eq!(view.as_str(), "identity.Declared");
 
     let refused = ""
         .parse::<nitinol::persistence::MaterializedPath>()
@@ -301,12 +280,11 @@ fn the_path_types_are_one_type_through_either_path() {
     let refused = into_persistence_parse_error(into_contract_parse_error(refused));
     assert!(matches!(
         refused,
-        nitinol::contract::MaterializedPathParseError::Empty
+        nitinol::contract::EventTypeParseError::Empty
     ));
 }
 
-const CONTRACT_DECLARED: EventType =
-    EventType::new(Family::new("identity"), TypeName::new("ContractEntry"));
+const CONTRACT_DECLARED: &EventType = EventType::new("identity.ContractEntry");
 
 /// Placed the way `#[derive(Event)]` places its entry: built through the
 /// contract path, collected by the persistence registry.
@@ -320,10 +298,8 @@ static CONTRACT_ENTRY: nitinol::contract::EventRegistryEntry =
         nitinol::contract::MediaType::new("application/octet-stream"),
     );
 
-const PERSISTENCE_DECLARED: nitinol::persistence::EventType = nitinol::persistence::EventType::new(
-    nitinol::persistence::Family::new("identity"),
-    nitinol::persistence::TypeName::new("PersistenceEntry"),
-);
+const PERSISTENCE_DECLARED: &nitinol::persistence::EventType =
+    nitinol::persistence::EventType::new("identity.PersistenceEntry");
 static PERSISTENCE_ENTRY: nitinol::persistence::EventRegistryEntry =
     nitinol::persistence::EventRegistryEntry::event(
         "contract_reexport_identity::PersistenceEntry",

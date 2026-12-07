@@ -75,9 +75,7 @@ use nitinol_eventsource::{
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::provider::{PersistenceProvider, Store};
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ident::ProcessName;
 use nitinol_runtime::process::{Process, ProcessContext, Props, Receive};
 use nitinol_runtime::ProcessSystem;
@@ -88,8 +86,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("cheap_clone"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("cheap_clone.Incremented");
 
     type Codec = JsonCodec;
 }
@@ -597,13 +594,13 @@ impl Codec<Evt> for UnitCodec {
 }
 
 impl Event for Evt {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("cheap_clone"), TypeName::new("Evt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("cheap_clone.Evt");
 
     type Codec = UnitCodec;
 }
 
 fn to_envelope(loaded: LoadedEvent) -> Option<EventEnvelope<Evt>> {
-    if !loaded.event_type.matches::<Evt>() {
+    if loaded.event_type != Evt::EVENT_TYPE {
         return None;
     }
     Some(EventEnvelope {

@@ -141,11 +141,14 @@
 //! # What a loaded event type is
 //!
 //! The event type column is parsed into a
-//! [`MaterializedPath`](nitinol_persistence::MaterializedPath) once, at the
-//! store's boundary, and a loaded row carries that path. A row of a type this
-//! binary does not declare is loaded as it is; knowing a type is the job of a
-//! typed read, which keeps the rows matching the type it reads, and of a
-//! projector's table of handlers — not of the store. A column that is not a
+//! [`MaterializedPath`](nitinol_persistence::MaterializedPath), the owned form
+//! of an [`EventType`](nitinol_persistence::EventType), once, at the store's
+//! boundary, and a loaded row carries that path. An append writes a
+//! declaration's path as it is, so the column holds the text the declaration
+//! spells. A row of a type this binary does not declare is loaded as it is;
+//! knowing a type is the job of a typed read, which keeps the rows whose path
+//! equals the one the type it reads declares, and of a projector's table of
+//! handlers — not of the store. A column that is not a
 //! path at all fails that row's load as [`MalformedEventType`], and the rows
 //! around it are still served.
 //!

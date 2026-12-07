@@ -31,8 +31,7 @@ use nitinol_eventsource::{
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore, InMemorySnapshotStore};
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, MaterializedPath, PersistedSnapshot,
-    TypeName,
+    AggregateId, AppendingEvent, EventType, LoadQuery, MaterializedPath, PersistedSnapshot,
 };
 use nitinol_runtime::ProcessSystem;
 
@@ -42,8 +41,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new(""), TypeName::new("SysIntIncremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("SysIntIncremented");
 
     type Codec = JsonCodec;
 }
@@ -86,10 +84,7 @@ impl Aggregate for CounterWithSnapshot {
 struct CounterWithSnapshotSnapshot(u64);
 
 impl Snapshot for CounterWithSnapshotSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new(""),
-        TypeName::new("SysIntCounterWithSnapshotSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("SysIntCounterWithSnapshotSnapshot");
 
     type Codec = JsonCodec;
 }

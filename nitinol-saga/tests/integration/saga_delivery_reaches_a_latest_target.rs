@@ -85,7 +85,7 @@ async fn recorded_operations(journal: &Journal, id: &AggregateId) -> Vec<String>
         .expect("collecting a stream of an in-memory store succeeds");
     loaded
         .iter()
-        .filter(|event| event.event_type.matches::<Recorded>())
+        .filter(|event| event.event_type == <Recorded as nitinol_eventsource::Event>::EVENT_TYPE)
         .map(|event| {
             serde_json::from_slice::<Recorded>(&event.payload)
                 .expect("the receiver's event is encoded with the codec its type names")

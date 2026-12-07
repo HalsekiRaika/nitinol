@@ -97,7 +97,7 @@
 //! |----------------|---------|
 //! | `runtime`      | `runtime` — process runtime (`ProcessSystem`, `Process`, …) |
 //! | `persistence`  | `persistence` — persistence abstractions (`EventStore`, IDs, `linked_registry`, …) |
-//! | `contract`     | `contract` — runtime-free aggregate contract (`Aggregate`, `Decider`, `Decision`, `Query`, `Event`, `Codec`, `Format`, `MediaType`, `Snapshot`, `Snapshotable`, `Recovery` / `Never` / `Latest`, `#[derive(Event)]`, `#[derive(Snapshot)]`) and the event identity it is written in (`EventType`, `Family`, `TypeName`, `MaterializedPath`, `EventRegistryEntry`, …) |
+//! | `contract`     | `contract` — runtime-free aggregate contract (`Aggregate`, `Decider`, `Decision`, `Query`, `Event`, `Codec`, `Format`, `MediaType`, `Snapshot`, `Snapshotable`, `Recovery` / `Never` / `Latest`, `#[derive(Event)]`, `#[derive(Snapshot)]`) and the event identity it is written in (the `EventType` view of a canonical path and its owned form `MaterializedPath`, `Family`, `TypeName`, `EventRegistryEntry`, …) |
 //! | `eventsource`  | `eventsource` — event sourcing layer (`Aggregate`, `Projector`, …) |
 //! | `saga`         | `saga` — event-sourced process manager (`Saga`, `SagaEffect`, …) |
 //! | `full`         | All of the above |
@@ -189,9 +189,11 @@ pub use nitinol_persistence as persistence;
 /// reaches no async runtime, so a crate that keeps itself Tokio-free can
 /// depend on `nitinol` through it alone.
 ///
-/// The event identity a domain declares — its family, type name, canonical path
-/// and registry entry, and the names the framework reserves — is part of the
-/// contract and is named here too; `nitinol::persistence` re-exports the same
+/// The event identity a domain declares — its canonical path as a
+/// `&'static EventType` and the owned `MaterializedPath` a row carries, the
+/// family and type name the path divides into, its registry entry, and the
+/// names the framework reserves — is part of the contract and is named here
+/// too; `nitinol::persistence` re-exports the same
 /// types as the shape of a stored row.
 ///
 /// The `eventsource` feature re-exports these same trait items under
@@ -201,9 +203,9 @@ pub use nitinol_persistence as persistence;
 pub mod contract {
     pub use nitinol_contract::{
         is_within_reserved_namespace, Accepting, Aggregate, Codec, Decider, Decision,
-        DeclarationKind, Event, EventRegistryEntry, EventType, Family, Format, Latest,
-        MaterializedPath, MaterializedPathParseError, MediaType, Never, ParsedEventType, Query,
-        RecoverPolicy, Recovery, Snapshot, Snapshotable, TypeName, RESERVED_NAMESPACE,
+        DeclarationKind, Event, EventRegistryEntry, EventType, EventTypeParseError, Family, Format,
+        Latest, MaterializedPath, MediaType, Never, Query, RecoverPolicy, Recovery, Snapshot,
+        Snapshotable, TypeName, RESERVED_NAMESPACE,
     };
 
     /// `#[derive(Event)]` macro, co-located with the `Event` trait so a single

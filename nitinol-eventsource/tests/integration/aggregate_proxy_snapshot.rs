@@ -39,8 +39,7 @@ use nitinol_persistence::store::{
     SnapshotStore,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, PersistedSnapshot,
-    TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, PersistedSnapshot,
 };
 use nitinol_runtime::ProcessSystem;
 
@@ -80,8 +79,7 @@ impl Codec<Incremented> for IncrementedCodec {
 }
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("proxy.snapshot"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("proxy.snapshot.Incremented");
 
     type Codec = IncrementedCodec;
 }
@@ -140,10 +138,7 @@ impl Aggregate for Counter {
 struct CounterSnapshot(u64);
 
 impl Snapshot for CounterSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("proxy.snapshot"),
-        TypeName::new("CounterSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("proxy.snapshot.CounterSnapshot");
     type Codec = CounterSnapshotCodec;
 }
 
@@ -218,10 +213,7 @@ impl Aggregate for Unencodable {
 struct UnencodableSnapshot;
 
 impl Snapshot for UnencodableSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("proxy.snapshot"),
-        TypeName::new("UnencodableSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("proxy.snapshot.UnencodableSnapshot");
     type Codec = RefusingSnapshotCodec;
 }
 

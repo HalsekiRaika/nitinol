@@ -56,7 +56,7 @@ use nitinol_eventsource::system::{ContingentSystem, EventSourceSystem};
 use nitinol_eventsource::{Aggregate, Decider, Decision, Event, Never};
 use nitinol_persistence::provider::{PersistenceProvider, Store};
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaComponents, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe,
@@ -89,10 +89,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.components.host"),
-        TypeName::new("OrderPlaced"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.components.host.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -100,8 +97,7 @@ impl Event for OrderPlaced {
 struct Noted;
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga.components.host"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.components.host.Noted");
     type Codec = JsonCodec;
 }
 
@@ -111,10 +107,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.components.host"),
-        TypeName::new("Recorded"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.components.host.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -259,7 +252,7 @@ async fn recorded_skus(store: &Journal, id: &AggregateId) -> Vec<String> {
         .expect("collecting a stream of an in-memory store succeeds");
     loaded
         .iter()
-        .filter(|event| event.event_type.matches::<Recorded>())
+        .filter(|event| event.event_type == Recorded::EVENT_TYPE)
         .map(|event| {
             serde_json::from_slice::<Recorded>(&event.payload)
                 .expect("the aggregate's event is encoded with the codec its type names")

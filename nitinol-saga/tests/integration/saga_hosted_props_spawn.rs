@@ -45,7 +45,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::{PersistenceProvider, Store};
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, SagaSystemExt,
@@ -78,10 +78,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.hosted.props"),
-        TypeName::new("OrderPlaced"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.hosted.props.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -91,8 +88,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga.hosted.props"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.hosted.props.Noted");
     type Codec = JsonCodec;
 }
 
@@ -167,7 +163,7 @@ async fn noted_skus(store: &Journal, saga_id: &SagaId) -> Vec<String> {
         .expect("collecting the saga's own stream succeeds");
     loaded
         .iter()
-        .filter(|event| event.event_type.matches::<Noted>())
+        .filter(|event| event.event_type == Noted::EVENT_TYPE)
         .map(|event| {
             serde_json::from_slice::<Noted>(&event.payload)
                 .expect("the saga's own event is encoded with the codec its type names")

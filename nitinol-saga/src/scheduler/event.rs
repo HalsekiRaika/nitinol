@@ -90,7 +90,7 @@ impl ScheduleEvent {
 }
 
 impl SystemEvent for ScheduleEvent {
-    const EVENT_TYPE: EventType = SCHEDULE_MARKER;
+    const EVENT_TYPE: &'static EventType = SCHEDULE_MARKER;
     const CONTENT_TYPE: MediaType = self::CONTENT_TYPE;
     const REVISION: u32 = self::REVISION;
 
@@ -167,7 +167,7 @@ impl SystemEvent for ScheduleEvent {
 // it.  The trait is named by path rather than imported so `EVENT_TYPE` in this
 // module keeps resolving to the one `SystemEvent` states.
 impl nitinol_eventsource::DeclaresEventType for ScheduleEvent {
-    const EVENT_TYPE: EventType = <Self as SystemEvent>::EVENT_TYPE;
+    const EVENT_TYPE: &'static EventType = <Self as SystemEvent>::EVENT_TYPE;
 }
 
 /// Append a single schedule marker at `*sequence + 1` — plus the consumed

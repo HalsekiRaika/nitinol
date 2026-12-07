@@ -20,7 +20,7 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::InMemoryEventStore;
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: event
@@ -29,8 +29,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("e2e.agg"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.agg.Incremented");
 
     type Codec = JsonCodec;
 }

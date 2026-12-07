@@ -47,9 +47,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Unprovided
 use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, Journal,
 };
-use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -62,8 +60,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("empty_persist"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("empty_persist.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -73,10 +70,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("empty_persist"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("empty_persist.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -116,7 +110,7 @@ impl DeadlineMessage for Reminder {
 
 #[derive(Clone, Debug)]
 struct RecordedEvent {
-    event_type: EventType,
+    event_type: &'static EventType,
     payload: Bytes,
 }
 

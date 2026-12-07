@@ -14,7 +14,7 @@
 //! `nitinol-macros`, and the derives are pinned in that crate's own suite.
 
 use bytes::Bytes;
-use nitinol_contract::{Codec, Event, EventType, Family, Format, MediaType, Snapshot, TypeName};
+use nitinol_contract::{Codec, Event, EventType, Format, MediaType, Snapshot};
 
 const OCTETS: MediaType = MediaType::new("application/octet-stream");
 const JSON_TEXT: MediaType = MediaType::new("application/json");
@@ -65,8 +65,7 @@ impl Codec<Renamed> for TextFormat {
 struct Opened;
 
 impl Event for Opened {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shop.order"), TypeName::new("Opened"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.order.Opened");
 
     type Codec = EmptyFormat;
 }
@@ -77,8 +76,7 @@ impl Event for Opened {
 struct Renamed;
 
 impl Event for Renamed {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shop.order"), TypeName::new("Renamed"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.order.Renamed");
     const REVISION: u32 = 3;
 
     type Codec = TextFormat;
@@ -91,10 +89,7 @@ impl Event for Renamed {
 struct OrderState;
 
 impl Snapshot for OrderState {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("shop.order.snapshot"),
-        TypeName::new("OrderState"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("shop.order.snapshot.OrderState");
 
     type Codec = EmptyFormat;
 }
@@ -104,10 +99,7 @@ impl Snapshot for OrderState {
 struct LedgerState;
 
 impl Snapshot for LedgerState {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("shop.ledger.snapshot"),
-        TypeName::new("LedgerState"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("shop.ledger.snapshot.LedgerState");
     const REVISION: u32 = 2;
 
     type Codec = EmptyFormat;

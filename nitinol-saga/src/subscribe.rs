@@ -334,7 +334,7 @@ pub(crate) type DecodeSource<A> = Arc<dyn Fn(&LoadedEvent) -> Result<A, LoadErro
 /// partition.
 #[doc(hidden)]
 pub struct SubscribedSource<A> {
-    event_type: EventType,
+    event_type: &'static EventType,
     decode: DecodeSource<A>,
     binding: SourceBinding,
 }
@@ -361,7 +361,7 @@ impl<A: 'static> SubscribedSource<A> {
 
     /// The declared source's event type: what a stored row has to name for this
     /// source to claim it.
-    pub(crate) fn event_type(&self) -> EventType {
+    pub(crate) fn event_type(&self) -> &'static EventType {
         self.event_type
     }
 

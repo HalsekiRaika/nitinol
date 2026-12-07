@@ -51,15 +51,13 @@ use super::fixture;
 use super::harness;
 
 use fixture::{committed, highest, observe, payloads, typed};
-use nitinol_persistence::{EventType, Family, LoadQuery, MaterializedPath, TypeName};
+use nitinol_persistence::{EventType, LoadQuery, MaterializedPath};
 
-const SELECTED: EventType = EventType::new(Family::new("conj.prefix"), TypeName::new("Selected"));
-const DESCENDANT: EventType =
-    EventType::new(Family::new("conj.prefix.deeper"), TypeName::new("Selected"));
-const SIBLING: EventType = EventType::new(Family::new("conj.prefixed"), TypeName::new("Selected"));
-const UNDERSCORE: EventType =
-    EventType::new(Family::new("conj.prefix_"), TypeName::new("Selected"));
-const PERCENT: EventType = EventType::new(Family::new("conj.prefix%"), TypeName::new("Selected"));
+const SELECTED: &EventType = EventType::new("conj.prefix.Selected");
+const DESCENDANT: &EventType = EventType::new("conj.prefix.deeper.Selected");
+const SIBLING: &EventType = EventType::new("conj.prefixed.Selected");
+const UNDERSCORE: &EventType = EventType::new("conj.prefix_.Selected");
+const PERCENT: &EventType = EventType::new("conj.prefix%.Selected");
 
 const WITHIN: &str = "conj.prefix";
 

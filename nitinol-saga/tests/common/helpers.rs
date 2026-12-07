@@ -7,8 +7,8 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
 use nitinol_eventsource::codec::{Codec, Format, MediaType};
-use nitinol_persistence::__private::reserved_family;
-use nitinol_persistence::{EventType, Family, LoadedEvent, TypeName};
+use nitinol_persistence::__private::reserved_event_type;
+use nitinol_persistence::{EventType, LoadedEvent};
 use nitinol_saga::{SagaEffect, SagaId, ScheduleSpec, TimerName};
 
 // JsonCodec — shared across all integration tests
@@ -68,11 +68,6 @@ pub fn shape_of<E: Clone>(effect: &SagaEffect<E>) -> Shape<E> {
     }
 }
 
-/// The framework's own family. `Family::new` refuses the reserved namespace, so
-/// a test that has to name a framework record — to find it on a stream it has
-/// loaded — goes through the same constructor the framework itself does.
-const SAGA_FAMILY: Family = reserved_family("nitinol.saga");
-
 /// The content type every framework record on a saga's own stream is written
 /// in, at revision 1. A test that writes one of those records past the
 /// framework states it, as the framework's own writer does.
@@ -81,7 +76,7 @@ pub const FRAMEWORK_RECORD_CONTENT_TYPE: MediaType = MediaType::new("application
 /// The one identity every schedule marker written on a saga's own stream is
 /// written down as.  The transition (`scheduled` / `cancelled` / `fired`) is
 /// carried by its payload's `oneof`, which [`schedule_kind_of`] reads.
-pub const SCHEDULE_MARKER: EventType = EventType::new(SAGA_FAMILY, TypeName::new("schedule"));
+pub const SCHEDULE_MARKER: &EventType = reserved_event_type("nitinol.saga.schedule");
 
 // Schedule markers — mirror of `proto/schedule.proto`.
 //
@@ -181,10 +176,7 @@ pub fn decode_schedule_kind(payload: &[u8]) -> ScheduleKind {
 }
 
 pub fn schedule_kind_of(event: &LoadedEvent) -> Option<ScheduleKind> {
-    event
-        .event_type
-        .matches_type(SCHEDULE_MARKER)
-        .then(|| decode_schedule_kind(&event.payload))
+    (event.event_type == SCHEDULE_MARKER).then(|| decode_schedule_kind(&event.payload))
 }
 
 /// The transition a schedule marker records, as the name the proto gives it.
@@ -209,7 +201,7 @@ pub fn schedule_transition(kind: &ScheduleKind) -> &'static str {
 /// [`SCHEDULE_MARKER`] and [`CONSUMED_MARKER`], so a saga's termination has a
 /// declaration of its own rather than sharing an envelope with a transport
 /// mechanism.
-pub const LIFECYCLE_MARKER: EventType = EventType::new(SAGA_FAMILY, TypeName::new("lifecycle"));
+pub const LIFECYCLE_MARKER: &EventType = reserved_event_type("nitinol.saga.lifecycle");
 
 /// Mirror of the production `Ended {}` lifecycle fact (proto tag 1).  The
 /// message carries no fields — its presence in the saga stream is the durable
@@ -246,10 +238,7 @@ pub fn decode_lifecycle_kind(payload: &[u8]) -> LifecycleKind {
 }
 
 pub fn lifecycle_kind_of(event: &LoadedEvent) -> Option<LifecycleKind> {
-    event
-        .event_type
-        .matches_type(LIFECYCLE_MARKER)
-        .then(|| decode_lifecycle_kind(&event.payload))
+    (event.event_type == LIFECYCLE_MARKER).then(|| decode_lifecycle_kind(&event.payload))
 }
 
 /// The fact a lifecycle row records, as the name the proto gives its `oneof`
@@ -273,7 +262,7 @@ pub fn lifecycle_fact(kind: &LifecycleKind) -> &'static str {
 /// Tests that count what a saga wrote select on this rather than adding one to
 /// a literal: the row is framework bookkeeping, and an assertion that says
 /// "exactly one user event" has to keep counting user events.
-pub const CONSUMED_MARKER: EventType = EventType::new(SAGA_FAMILY, TypeName::new("consumed"));
+pub const CONSUMED_MARKER: &EventType = reserved_event_type("nitinol.saga.consumed");
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct ConsumedFactPayload {
@@ -329,7 +318,7 @@ pub fn decode_consumed_fact(payload: &[u8]) -> ConsumedFactPayload {
 /// has to be able to describe the stream it seeded without panicking on the
 /// very row under test.
 pub fn readable_consumed_fact_of(event: &LoadedEvent) -> Option<ConsumedFactPayload> {
-    if !event.event_type.matches_type(CONSUMED_MARKER) {
+    if event.event_type != CONSUMED_MARKER {
         return None;
     }
     <ConsumedMarkerPayload as prost::Message>::decode(&event.payload[..])

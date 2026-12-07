@@ -42,13 +42,13 @@ use nitinol_persistence::store::{
     EventStore, InMemoryEventStore, InMemorySnapshotStore, SnapshotStore,
 };
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, MaterializedPath,
-    PersistedSnapshot, TypeName,
+    AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent, MaterializedPath,
+    PersistedSnapshot,
 };
 
-const PRICED: EventType = EventType::new(Family::new("envelope.test"), TypeName::new("Priced"));
-const GUARDED: EventType = EventType::new(Family::new("envelope.test"), TypeName::new("Guarded"));
-const TALLY: EventType = EventType::new(Family::new("envelope.test"), TypeName::new("Tally"));
+const PRICED: &EventType = EventType::new("envelope.test.Priced");
+const GUARDED: &EventType = EventType::new("envelope.test.Guarded");
+const TALLY: &EventType = EventType::new("envelope.test.Tally");
 
 /// A media type no declaration in this file names, so a row carrying it is a
 /// row of some other format.
@@ -70,7 +70,7 @@ struct Priced(u64);
 /// Declared at a raised revision, so a reader that only ever compared with 1,
 /// or a writer that only ever wrote 1, is seen.
 impl Event for Priced {
-    const EVENT_TYPE: EventType = PRICED;
+    const EVENT_TYPE: &'static EventType = PRICED;
     const REVISION: u32 = 2;
 
     type Codec = Decimal;
@@ -100,7 +100,7 @@ impl Format for Untouchable {
 struct Guarded;
 
 impl Event for Guarded {
-    const EVENT_TYPE: EventType = GUARDED;
+    const EVENT_TYPE: &'static EventType = GUARDED;
 
     type Codec = Untouchable;
 }
@@ -139,7 +139,7 @@ impl Codec<Tally> for TallyFormat {
 }
 
 impl Snapshot for Tally {
-    const SNAPSHOT_TYPE: EventType = TALLY;
+    const SNAPSHOT_TYPE: &'static EventType = TALLY;
     const REVISION: u32 = 3;
 
     type Codec = TallyFormat;
@@ -153,7 +153,7 @@ fn instant() -> Timestamp {
 /// A row of `event_type` carrying `content_type` and `revision`, at a stream
 /// and a global position the errors are expected to name.
 fn row(
-    event_type: EventType,
+    event_type: &'static EventType,
     content_type: &str,
     revision: u32,
     payload: &'static [u8],
@@ -433,7 +433,7 @@ fn a_snapshot_stating_the_declared_type_content_type_and_revision_is_current() {
 
 #[test]
 fn a_snapshot_of_another_type_is_not_current() {
-    let sibling = EventType::new(Family::new("envelope.test"), TypeName::new("Other"));
+    let sibling = EventType::new("envelope.test.Other");
 
     assert!(!snapshot_is_current::<Tally>(&snapshot(
         sibling.to_path(),
@@ -494,7 +494,7 @@ fn a_row_built_from_a_declaration_carries_its_path_content_type_and_revision() {
 #[tokio::test]
 async fn the_in_memory_event_store_gives_back_the_envelope_each_row_was_appended_with() {
     let store = InMemoryEventStore::default();
-    let raw = EventType::new(Family::new("envelope.test"), TypeName::new("Raw"));
+    let raw = EventType::new("envelope.test.Raw");
     store
         .append(
             STREAM,

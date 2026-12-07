@@ -3,8 +3,8 @@ use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use nitinol_persistence::store::Journal;
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, MaterializedPath,
-    MediaType, PersistedSnapshot, TypeName,
+    AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent, MaterializedPath, MediaType,
+    PersistedSnapshot,
 };
 
 /// The event type every fact the suite appends carries.
@@ -12,8 +12,7 @@ use nitinol_persistence::{
 /// The clauses judge numbering and visibility, never routing, so one type for
 /// everything is enough — and it keeps a store that filters by event type from
 /// changing what any clause reads back.
-pub(crate) const FACT: EventType =
-    EventType::new(Family::new("occ.conformance"), TypeName::new("Fact"));
+pub(crate) const FACT: &EventType = EventType::new("occ.conformance.Fact");
 
 /// The content type every fact and snapshot the suite writes states: its
 /// payload is bytes the suite tells writes apart by, and no declaration states
@@ -61,7 +60,7 @@ pub(crate) fn snapshot(
 
 /// The path every snapshot the suite saves states as its type.
 pub(crate) fn snapshot_type() -> MaterializedPath {
-    EventType::new(Family::new("snap.conformance"), TypeName::new("State")).to_path()
+    EventType::new("snap.conformance.State").to_owned()
 }
 
 /// Everything the store serves for `query`, in the order it served it.

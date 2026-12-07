@@ -142,7 +142,7 @@ impl<S: Saga> SagaDeadlineIndexPartition<S> {
     /// facts share: the family also holds a consumed position for every
     /// upstream record a saga ever consumed, and reading those would make a
     /// rebuild grow with the upstream's history rather than with the deadlines.
-    fn above(event_type: EventType, cursor: u64) -> LoadQuery {
+    fn above(event_type: &'static EventType, cursor: u64) -> LoadQuery {
         LoadQuery::by_event_type(event_type).with_from_global(cursor + 1)
     }
 

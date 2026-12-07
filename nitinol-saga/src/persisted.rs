@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use nitinol_eventsource::{Event, SystemEvent, SystemEventDecodeError};
 use nitinol_persistence::envelope::{decode_event, verify};
 use nitinol_persistence::error::LoadError;
-use nitinol_persistence::{LoadedEvent, MaterializedPath, RESERVED_NAMESPACE};
+use nitinol_persistence::{is_within_reserved_namespace, EventType, LoadedEvent, MaterializedPath};
 
 use crate::consumed::ConsumedPositionEvent;
 use crate::lifecycle::LifecycleEvent;
@@ -63,24 +63,14 @@ enum Record {
     Lifecycle,
 }
 
-/// The framework's records, keyed by the path each is written down as. A
+/// The framework's records, keyed by the event type each declares. A
 /// framework record added later is a row added here.
-static RECORDS: LazyLock<HashMap<MaterializedPath, Record>> = LazyLock::new(|| {
+static RECORDS: LazyLock<HashMap<&'static EventType, Record>> = LazyLock::new(|| {
     HashMap::from([
-        (ScheduleEvent::EVENT_TYPE.to_path(), Record::Schedule),
-        (
-            ConsumedPositionEvent::EVENT_TYPE.to_path(),
-            Record::Consumed,
-        ),
-        (LifecycleEvent::EVENT_TYPE.to_path(), Record::Lifecycle),
+        (ScheduleEvent::EVENT_TYPE, Record::Schedule),
+        (ConsumedPositionEvent::EVENT_TYPE, Record::Consumed),
+        (LifecycleEvent::EVENT_TYPE, Record::Lifecycle),
     ])
-});
-
-/// The root of the framework's reserved namespace, as a path.
-static RESERVED_ROOT: LazyLock<MaterializedPath> = LazyLock::new(|| {
-    RESERVED_NAMESPACE
-        .parse()
-        .expect("the reserved namespace is a one-segment path")
 });
 
 impl<E: Event> SagaPersisted<E> {
@@ -106,14 +96,14 @@ impl<E: Event> SagaPersisted<E> {
     /// states are checked against the declaration that reads it — the
     /// framework record's own, or the saga event's.
     pub(crate) fn classify(row: &LoadedEvent) -> Result<Self, SagaPersistedDecodeError> {
-        match RECORDS.get(&row.event_type) {
+        match RECORDS.get(&*row.event_type) {
             Some(Record::Schedule) => framework_record(row, SagaPersistedDecodeError::Schedule)
                 .map(SagaPersisted::Schedule),
             Some(Record::Consumed) => framework_record(row, SagaPersistedDecodeError::Consumed)
                 .map(SagaPersisted::Consumed),
             Some(Record::Lifecycle) => framework_record(row, SagaPersistedDecodeError::Lifecycle)
                 .map(SagaPersisted::Lifecycle),
-            None if row.event_type.is_within(&RESERVED_ROOT) => Err(
+            None if is_within_reserved_namespace(row.event_type.as_str()) => Err(
                 SagaPersistedDecodeError::UnknownReservedRecord(row.event_type.clone()),
             ),
             None => decode_event::<E>(row)
@@ -142,8 +132,8 @@ mod tests {
     use super::*;
     use bytes::Bytes;
     use nitinol_eventsource::codec::{Codec, Format, MediaType};
-    use nitinol_persistence::__private::reserved_family;
-    use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+    use nitinol_persistence::__private::reserved_event_type;
+    use nitinol_persistence::{AggregateId, EventType};
     use serde::{Deserialize, Serialize};
 
     use crate::consumed::PositionSource;
@@ -174,8 +164,7 @@ mod tests {
     }
 
     impl Event for DomainEvt {
-        const EVENT_TYPE: EventType =
-            EventType::new(Family::new("persisted_unit_test"), TypeName::new("Domain"));
+        const EVENT_TYPE: &'static EventType = EventType::new("persisted_unit_test.Domain");
 
         type Codec = JsonCodec;
     }
@@ -222,7 +211,7 @@ mod tests {
         let payload = <JsonCodec as Codec<DomainEvt>>::encode(&event).expect("encode");
 
         match SagaPersisted::<DomainEvt>::classify(&domain_row(
-            DomainEvt::EVENT_TYPE.to_path(),
+            DomainEvt::EVENT_TYPE.to_owned(),
             &payload,
         )) {
             Ok(SagaPersisted::Domain(decoded)) => assert_eq!(decoded, event),
@@ -241,7 +230,7 @@ mod tests {
         };
 
         match SagaPersisted::<DomainEvt>::classify(&record_row::<ScheduleEvent>(
-            ScheduleEvent::EVENT_TYPE.to_path(),
+            ScheduleEvent::EVENT_TYPE.to_owned(),
             &marker.encode(),
         )) {
             Ok(SagaPersisted::Schedule(ScheduleEvent::Fired { token, .. })) => {
@@ -254,7 +243,7 @@ mod tests {
     #[test]
     fn lifecycle_path_classifies_as_lifecycle_never_domain() {
         match SagaPersisted::<DomainEvt>::classify(&record_row::<LifecycleEvent>(
-            LifecycleEvent::EVENT_TYPE.to_path(),
+            LifecycleEvent::EVENT_TYPE.to_owned(),
             &LifecycleEvent::Ended.encode(),
         )) {
             Ok(SagaPersisted::Lifecycle(LifecycleEvent::Ended)) => {}
@@ -274,7 +263,7 @@ mod tests {
         };
 
         match SagaPersisted::<DomainEvt>::classify(&record_row::<ConsumedPositionEvent>(
-            ConsumedPositionEvent::EVENT_TYPE.to_path(),
+            ConsumedPositionEvent::EVENT_TYPE.to_owned(),
             &position.encode(),
         )) {
             Ok(SagaPersisted::Consumed(read)) => {
@@ -291,18 +280,18 @@ mod tests {
     /// the integration test that observes the refused load.
     #[test]
     fn an_unknown_reserved_path_is_refused_rather_than_read_as_domain() {
-        let released = EventType::new(reserved_family("nitinol.saga"), TypeName::new("outbox"));
+        let released = reserved_event_type("nitinol.saga.outbox");
         let decodes_as_domain = <JsonCodec as Codec<DomainEvt>>::encode(&DomainEvt {
             note: "disguised".to_owned(),
         })
         .expect("encode");
 
         match SagaPersisted::<DomainEvt>::classify(&domain_row(
-            released.to_path(),
+            released.to_owned(),
             &decodes_as_domain,
         )) {
             Err(SagaPersistedDecodeError::UnknownReservedRecord(reported)) => {
-                assert_eq!(reported, released.to_path())
+                assert_eq!(reported, released.to_owned())
             }
             _ => panic!(
                 "a reserved path this version declares nothing for must be refused, \
@@ -316,13 +305,10 @@ mod tests {
     /// is refused on the same grounds.
     #[test]
     fn an_unheard_of_reserved_path_is_refused_on_the_same_grounds() {
-        let unheard_of = EventType::new(
-            reserved_family("nitinol.saga"),
-            TypeName::new("from_a_later_version"),
-        );
+        let unheard_of = reserved_event_type("nitinol.saga.from_a_later_version");
 
         assert!(matches!(
-            SagaPersisted::<DomainEvt>::classify(&domain_row(unheard_of.to_path(), &[])),
+            SagaPersisted::<DomainEvt>::classify(&domain_row(unheard_of.to_owned(), &[])),
             Err(SagaPersistedDecodeError::UnknownReservedRecord(_))
         ));
     }
@@ -330,7 +316,7 @@ mod tests {
     #[test]
     fn undecodable_consumed_payload_surfaces_a_consumed_decode_error() {
         match SagaPersisted::<DomainEvt>::classify(&record_row::<ConsumedPositionEvent>(
-            ConsumedPositionEvent::EVENT_TYPE.to_path(),
+            ConsumedPositionEvent::EVENT_TYPE.to_owned(),
             &[],
         )) {
             Err(SagaPersistedDecodeError::Consumed(_)) => {}
@@ -344,7 +330,7 @@ mod tests {
     #[test]
     fn undecodable_schedule_payload_surfaces_a_schedule_decode_error() {
         match SagaPersisted::<DomainEvt>::classify(&record_row::<ScheduleEvent>(
-            ScheduleEvent::EVENT_TYPE.to_path(),
+            ScheduleEvent::EVENT_TYPE.to_owned(),
             &[],
         )) {
             Err(SagaPersistedDecodeError::Schedule(_)) => {}
@@ -355,7 +341,7 @@ mod tests {
     #[test]
     fn undecodable_lifecycle_payload_surfaces_a_lifecycle_decode_error() {
         match SagaPersisted::<DomainEvt>::classify(&record_row::<LifecycleEvent>(
-            LifecycleEvent::EVENT_TYPE.to_path(),
+            LifecycleEvent::EVENT_TYPE.to_owned(),
             &[],
         )) {
             Err(SagaPersistedDecodeError::Lifecycle(_)) => {}
@@ -368,7 +354,7 @@ mod tests {
     #[test]
     fn undecodable_domain_payload_surfaces_a_domain_decode_error() {
         match SagaPersisted::<DomainEvt>::classify(&domain_row(
-            DomainEvt::EVENT_TYPE.to_path(),
+            DomainEvt::EVENT_TYPE.to_owned(),
             b"not json",
         )) {
             Err(SagaPersistedDecodeError::Domain(_)) => {}
@@ -400,19 +386,19 @@ mod tests {
         };
         let records = [
             (
-                ScheduleEvent::EVENT_TYPE.to_path(),
+                ScheduleEvent::EVENT_TYPE.to_owned(),
                 ScheduleEvent::CONTENT_TYPE,
                 ScheduleEvent::REVISION,
                 schedule.encode(),
             ),
             (
-                ConsumedPositionEvent::EVENT_TYPE.to_path(),
+                ConsumedPositionEvent::EVENT_TYPE.to_owned(),
                 ConsumedPositionEvent::CONTENT_TYPE,
                 ConsumedPositionEvent::REVISION,
                 consumed.encode(),
             ),
             (
-                LifecycleEvent::EVENT_TYPE.to_path(),
+                LifecycleEvent::EVENT_TYPE.to_owned(),
                 LifecycleEvent::CONTENT_TYPE,
                 LifecycleEvent::REVISION,
                 LifecycleEvent::Ended.encode(),
@@ -467,7 +453,7 @@ mod tests {
             note: "readable".to_owned(),
         })
         .expect("encode");
-        let path = DomainEvt::EVENT_TYPE.to_path();
+        let path = DomainEvt::EVENT_TYPE.to_owned();
 
         assert!(matches!(
             SagaPersisted::<DomainEvt>::classify(&row(

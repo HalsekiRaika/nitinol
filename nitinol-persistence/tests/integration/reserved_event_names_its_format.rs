@@ -48,7 +48,7 @@ mod revised {
 }
 
 /// The one entry this binary linked for `path`.
-fn entry_for(path: EventType) -> &'static EventRegistryEntry {
+fn entry_for(path: &'static EventType) -> &'static EventRegistryEntry {
     let linked: &'static [EventRegistryEntry] = &EVENT_REGISTRY;
     let mut found = linked.iter().filter(|entry| entry.path() == path);
     let entry = found
@@ -130,7 +130,7 @@ fn a_reserved_record_is_found_under_its_kind_and_path_like_any_other() {
         .lookup(
             DeclarationKind::Event,
             &"nitinol.persistence_test.revised"
-                .parse()
+                .parse::<nitinol_persistence::MaterializedPath>()
                 .expect("a reserved record's path parses as a materialized path"),
         )
         .map(EventRegistryEntry::path);

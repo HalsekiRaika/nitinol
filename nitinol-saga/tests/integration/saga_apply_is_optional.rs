@@ -46,9 +46,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription};
 
@@ -60,8 +58,7 @@ struct Requested {
 }
 
 impl Event for Requested {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("apply_optional"), TypeName::new("Requested"));
+    const EVENT_TYPE: &'static EventType = EventType::new("apply_optional.Requested");
     type Codec = JsonCodec;
 }
 
@@ -71,8 +68,7 @@ struct Translated {
 }
 
 impl Event for Translated {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("apply_optional"), TypeName::new("Translated"));
+    const EVENT_TYPE: &'static EventType = EventType::new("apply_optional.Translated");
     type Codec = JsonCodec;
 }
 
@@ -152,7 +148,7 @@ async fn wait_for_decisions(store: &Journal, saga_id: &SagaId, expected: usize) 
         let decisions: Vec<Translated> = load_saga_events(store, saga_id)
             .await
             .iter()
-            .filter(|event| event.event_type.matches::<Translated>())
+            .filter(|event| event.event_type == Translated::EVENT_TYPE)
             .map(|event| {
                 serde_json::from_slice::<Translated>(&event.payload)
                     .expect("the saga's own event must decode")

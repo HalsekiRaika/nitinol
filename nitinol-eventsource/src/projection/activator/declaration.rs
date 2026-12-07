@@ -96,7 +96,12 @@ where
 
     fn interest(&self) -> Interest {
         match &self.catchup_origin {
-            CatchupOrigin::Global => Interest::EventTypes(self.handlers.keys().cloned().collect()),
+            CatchupOrigin::Global => Interest::EventTypes(
+                self.handlers
+                    .keys()
+                    .map(|&event_type| event_type.to_owned())
+                    .collect(),
+            ),
             CatchupOrigin::Aggregate(stream) => Interest::Stream(Arc::from(stream.as_str())),
         }
     }

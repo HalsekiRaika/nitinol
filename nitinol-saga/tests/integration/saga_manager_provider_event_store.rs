@@ -33,9 +33,7 @@ use tokio::sync::Notify;
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe, SagaSystemExt, Subscription,
@@ -49,10 +47,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.manager.default.store"),
-        TypeName::new("OrderPlaced"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.manager.default.store.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -62,10 +57,8 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.manager.default.store"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType =
+        EventType::new("saga.manager.default.store.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -178,7 +171,7 @@ async fn instance_persisted_orders(store: &Journal, saga_id: &SagaId) -> Vec<Str
         .expect("collect instance events must succeed");
     loaded
         .iter()
-        .filter(|event| event.event_type.matches::<ReservationRequested>())
+        .filter(|event| event.event_type == ReservationRequested::EVENT_TYPE)
         .map(|event| {
             serde_json::from_slice::<ReservationRequested>(&event.payload)
                 .expect(

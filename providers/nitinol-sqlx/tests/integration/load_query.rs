@@ -24,13 +24,13 @@ use super::fixture;
 use super::harness;
 
 use fixture::{committed, highest, observe, payloads, recorded, typed};
-use nitinol_persistence::{EventType, Family, LoadQuery, MaterializedPath, TypeName};
+use nitinol_persistence::{EventType, LoadQuery, MaterializedPath};
 
-const UNDER: EventType = EventType::new(Family::new("sqlx.prefix"), TypeName::new("Under"));
-const DEEPER: EventType = EventType::new(Family::new("sqlx.prefix.deeper"), TypeName::new("Under"));
-const SIBLING: EventType = EventType::new(Family::new("sqlx.prefixed"), TypeName::new("Under"));
-const UNDERSCORE: EventType = EventType::new(Family::new("sqlx.prefix_"), TypeName::new("Under"));
-const PERCENT: EventType = EventType::new(Family::new("sqlx.prefix%"), TypeName::new("Under"));
+const UNDER: &EventType = EventType::new("sqlx.prefix.Under");
+const DEEPER: &EventType = EventType::new("sqlx.prefix.deeper.Under");
+const SIBLING: &EventType = EventType::new("sqlx.prefixed.Under");
+const UNDERSCORE: &EventType = EventType::new("sqlx.prefix_.Under");
+const PERCENT: &EventType = EventType::new("sqlx.prefix%.Under");
 
 #[tokio::test]
 async fn an_event_type_prefix_matches_on_segment_boundaries_only() {

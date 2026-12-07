@@ -23,23 +23,18 @@ use jiff::Timestamp;
 use nitinol_contract::{Codec, Event, Format, MediaType};
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, TypedLoad};
 use nitinol_persistence::{
-    linked_registry, AppendingEvent, DeclarationKind, EventType, Family, LoadQuery, LoadedEvent,
-    TypeName,
+    linked_registry, AppendingEvent, DeclarationKind, EventType, LoadQuery, LoadedEvent,
 };
 
-const DECLARED: EventType =
-    EventType::new(Family::new("undeclared.load"), TypeName::new("Declared"));
+const DECLARED: &EventType = EventType::new("undeclared.load.Declared");
 /// Within `DECLARED`'s path, so a prefix naming `DECLARED` reaches its rows.
-const STRANGER: EventType = EventType::new(
-    Family::new("undeclared.load.Declared"),
-    TypeName::new("Stranger"),
-);
+const STRANGER: &EventType = EventType::new("undeclared.load.Declared.Stranger");
 
 #[derive(Debug, Clone, PartialEq)]
 struct Declared(String);
 
 impl Event for Declared {
-    const EVENT_TYPE: EventType = DECLARED;
+    const EVENT_TYPE: &'static EventType = DECLARED;
 
     type Codec = Utf8;
 }
@@ -49,7 +44,7 @@ impl Event for Declared {
 struct Stranger(String);
 
 impl Event for Stranger {
-    const EVENT_TYPE: EventType = STRANGER;
+    const EVENT_TYPE: &'static EventType = STRANGER;
 
     type Codec = Utf8;
 }
@@ -193,7 +188,7 @@ async fn the_path_a_loaded_row_carries_is_the_appended_types_path() {
         "the row carries the owned path of the type it was appended as"
     );
     assert!(
-        stranger.event_type.matches::<Stranger>() && !stranger.event_type.matches::<Declared>(),
+        stranger.event_type == Stranger::EVENT_TYPE && stranger.event_type != Declared::EVENT_TYPE,
         "the path matches the type that wrote it and no other"
     );
 }

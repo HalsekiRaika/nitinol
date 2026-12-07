@@ -33,7 +33,7 @@ const SAGA_MANAGER_PART: &str = "saga-manager";
 /// One declared source, resolved at the manager's spawn into what each of its
 /// partitions reads with.
 pub(crate) struct UpstreamSource<A> {
-    event_type: EventType,
+    event_type: &'static EventType,
     /// What a consumed position names this source as, decided once here so
     /// every partition of the source names it identically.
     position_source: PositionSource,
@@ -106,7 +106,7 @@ impl<A> UpstreamSource<A> {
         let host = host.as_str();
         OffsetScope::framework_owned(
             SAGA_MANAGER_PART,
-            &format!("{}:{host}:{}", host.len(), self.event_type.to_path()),
+            &format!("{}:{host}:{}", host.len(), self.event_type.as_str()),
             partition,
         )
     }
@@ -147,7 +147,7 @@ impl<A> UpstreamSource<A> {
     /// what lets several sources read one stream key without reading each
     /// other's records.
     fn read(&self, loaded: &LoadedEvent) -> Option<A> {
-        if !loaded.event_type.matches_type(self.event_type) {
+        if loaded.event_type != self.event_type {
             return None;
         }
         match (self.decode)(loaded) {

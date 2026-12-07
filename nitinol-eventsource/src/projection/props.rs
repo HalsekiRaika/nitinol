@@ -411,7 +411,7 @@ mod compile_fail_fixtures {
     /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::ProjectionId;
     /// # use nitinol_eventsource::system::EventSourceSystem;
-    /// # use nitinol_persistence::{EventType, Family, TypeName};
+    /// # use nitinol_persistence::EventType;
     /// # use nitinol_persistence::provider::PersistenceProvider;
     /// # use nitinol_persistence::store::InMemoryStore;
     /// # use nitinol_runtime::ProcessSystem;
@@ -427,7 +427,7 @@ mod compile_fail_fixtures {
     /// #     fn decode(_: &[u8]) -> Result<MyEv, Self::Error> { Ok(MyEv) }
     /// # }
     /// # impl Event for MyEv {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Ev"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("Ev");
     /// #     type Codec = MyCodec;
     /// # }
     /// # struct MyProj;
@@ -457,7 +457,7 @@ mod compile_fail_fixtures {
     /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::ProjectionId;
     /// # use nitinol_eventsource::system::EventSourceSystem;
-    /// # use nitinol_persistence::{EventType, Family, TypeName};
+    /// # use nitinol_persistence::EventType;
     /// # use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
     /// # use nitinol_persistence::store::InMemoryEventStore;
     /// # use nitinol_runtime::ProcessSystem;
@@ -473,7 +473,7 @@ mod compile_fail_fixtures {
     /// #     fn decode(_: &[u8]) -> Result<MyEv, Self::Error> { Ok(MyEv) }
     /// # }
     /// # impl Event for MyEv {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Ev"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("Ev");
     /// #     type Codec = MyCodec;
     /// # }
     /// # struct ReadModel;
@@ -505,7 +505,7 @@ mod compile_fail_fixtures {
     /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::ProjectionId;
     /// # use nitinol_eventsource::system::EventSourceSystem;
-    /// # use nitinol_persistence::{EventType, Family, TypeName};
+    /// # use nitinol_persistence::EventType;
     /// # use nitinol_persistence::provider::PersistenceProvider;
     /// # use nitinol_persistence::store::InMemoryStore;
     /// # use nitinol_runtime::ProcessSystem;
@@ -521,7 +521,7 @@ mod compile_fail_fixtures {
     /// #     fn decode(_: &[u8]) -> Result<MyEv, Self::Error> { Ok(MyEv) }
     /// # }
     /// # impl Event for MyEv {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Ev"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("Ev");
     /// #     type Codec = MyCodec;
     /// # }
     /// # struct MyTx;

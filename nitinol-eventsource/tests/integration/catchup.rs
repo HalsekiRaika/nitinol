@@ -15,14 +15,14 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{
     EventStore, InMemoryEventStore, InMemoryOffsetStore, OffsetScope, OffsetStore,
 };
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 #[derive(Clone)]
 struct Evt;
 
 impl Event for Evt {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Evt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Evt");
 
     type Codec = UnitCodec;
 }

@@ -21,7 +21,7 @@ use tokio::sync::Notify;
 use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{DurableSubscription, Event, EventEnvelope, SequenceCursor};
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, LoadedEvent, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadedEvent};
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{Process, ProcessContext, Props, Receive};
 use nitinol_runtime::ProcessSystem;
@@ -50,14 +50,13 @@ impl Codec<Evt> for UnitCodec {
 }
 
 impl Event for Evt {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new(""), TypeName::new("DurableSubscriptionEvt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("DurableSubscriptionEvt");
 
     type Codec = UnitCodec;
 }
 
 fn to_envelope(loaded: LoadedEvent) -> Option<EventEnvelope<Evt>> {
-    if !loaded.event_type.matches::<Evt>() {
+    if loaded.event_type != Evt::EVENT_TYPE {
         return None;
     }
     Some(EventEnvelope {

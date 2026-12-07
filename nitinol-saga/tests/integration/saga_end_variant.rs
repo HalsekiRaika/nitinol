@@ -25,9 +25,7 @@ use tokio::sync::Notify;
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -39,7 +37,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("end"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("end.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -49,8 +47,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("end"), TypeName::new("ReservationRequested"));
+    const EVENT_TYPE: &'static EventType = EventType::new("end.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -179,7 +176,7 @@ async fn end_variant_stops_saga_process_and_prevents_further_handle_calls() {
     let events_after_first = load_saga_events(&journal, &saga_id).await;
     let user_events_after_first: Vec<&LoadedEvent> = events_after_first
         .iter()
-        .filter(|e| e.event_type.matches::<ReservationRequested>())
+        .filter(|e| e.event_type == ReservationRequested::EVENT_TYPE)
         .collect();
     assert_eq!(
         user_events_after_first.len(),
@@ -209,7 +206,7 @@ async fn end_variant_stops_saga_process_and_prevents_further_handle_calls() {
     let final_events = load_saga_events(&journal, &saga_id).await;
     let final_user_events: Vec<&LoadedEvent> = final_events
         .iter()
-        .filter(|e| e.event_type.matches::<ReservationRequested>())
+        .filter(|e| e.event_type == ReservationRequested::EVENT_TYPE)
         .collect();
     assert_eq!(
         final_user_events.len(),

@@ -21,9 +21,9 @@
 //! a query meant as a conjunction reaches the store as a single condition and
 //! answers with more than was asked for.
 
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, MaterializedPath, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery, MaterializedPath};
 
-const NAMED: EventType = EventType::new(Family::new("combinator"), TypeName::new("Named"));
+const NAMED: &EventType = EventType::new("combinator.Named");
 
 /// Every condition a query carries, in a form that compares.
 ///

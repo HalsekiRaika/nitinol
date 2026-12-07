@@ -26,7 +26,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{Event, ProjectionContext, ProjectionId, Projector, ProjectorProps};
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, InMemoryOffsetStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Fixture: a counted event, encoded as a big-endian number behind a tag.
@@ -70,8 +70,7 @@ impl Codec<Counted> for CountedCodec {
 }
 
 impl Event for Counted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("named.projection"), TypeName::new("Counted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("named.projection.Counted");
 
     type Codec = CountedCodec;
 }
@@ -116,8 +115,7 @@ impl Codec<Labelled> for LabelledCodec {
 }
 
 impl Event for Labelled {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("named.projection"), TypeName::new("Labelled"));
+    const EVENT_TYPE: &'static EventType = EventType::new("named.projection.Labelled");
 
     type Codec = LabelledCodec;
 }
@@ -218,7 +216,7 @@ async fn seed(
     store: &InMemoryEventStore,
     agg_id: &AggregateId,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
     payload: Bytes,
 ) {
     store

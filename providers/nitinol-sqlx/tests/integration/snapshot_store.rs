@@ -57,9 +57,7 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use nitinol_persistence::error::SnapshotError;
 use nitinol_persistence::store::SnapshotStore;
-use nitinol_persistence::{
-    AggregateId, EventType, Family, MaterializedPath, PersistedSnapshot, TypeName,
-};
+use nitinol_persistence::{AggregateId, EventType, MaterializedPath, PersistedSnapshot};
 use nitinol_sqlx::PostgresSnapshotStore;
 
 /// Every observable field of a snapshot the store served back.
@@ -96,8 +94,7 @@ impl From<PersistedSnapshot> for Served {
 /// The type a fixture snapshot is stored as when a clause is not itself about
 /// what a snapshot states about itself. Its bytes are raw, so its content type
 /// says no more than that.
-const FIXTURE_SNAPSHOT: EventType =
-    EventType::new(Family::new("sqlx.snapshot"), TypeName::new("Fixture"));
+const FIXTURE_SNAPSHOT: &EventType = EventType::new("sqlx.snapshot.Fixture");
 
 /// What a clause requires the store to serve for an aggregate it saved.
 fn served(aggregate_id: &AggregateId, sequence: u64, payload: &'static [u8]) -> Option<Served> {
@@ -398,8 +395,8 @@ async fn the_type_content_type_and_revision_of_the_last_save_read_back_with_it()
     let schema = backend.migrated_schema().await;
     let store = PostgresSnapshotStore::new(schema.pool());
     let snapshotted = AggregateId::new("sqlx.snapshot.envelope");
-    let first_type = EventType::new(Family::new("sqlx.snapshot"), TypeName::new("First"));
-    let second_type = EventType::new(Family::new("sqlx.snapshot.deep"), TypeName::new("Second"));
+    let first_type = EventType::new("sqlx.snapshot.First");
+    let second_type = EventType::new("sqlx.snapshot.deep.Second");
 
     saved(
         &store,

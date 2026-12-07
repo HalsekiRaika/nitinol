@@ -42,7 +42,7 @@ use bytes::Bytes;
 use nitinol::saga::SagaSubscribe;
 use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::Event;
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId};
 
 /// What a downstream crate is free to define once the name is released: a host
@@ -116,10 +116,7 @@ impl Codec<Noted> for UnitCodec {
 struct Signal;
 
 impl Event for Signal {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_with_scheduler_removed"),
-        TypeName::new("Signal"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga_with_scheduler_removed.Signal");
     type Codec = UnitCodec;
 }
 
@@ -127,10 +124,7 @@ impl Event for Signal {
 struct Noted;
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_with_scheduler_removed"),
-        TypeName::new("Noted"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga_with_scheduler_removed.Noted");
     type Codec = UnitCodec;
 }
 

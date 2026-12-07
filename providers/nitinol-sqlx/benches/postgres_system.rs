@@ -92,9 +92,7 @@ use nitinol_persistence::provider::{
     PersistenceProvider, ProjectionOffsetSlot, SnapshotSlot, Store,
 };
 use nitinol_persistence::store::{OffsetScope, OffsetStore};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, PersistedSnapshot, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, PersistedSnapshot};
 use nitinol_runtime::ProcessSystem;
 use nitinol_sqlx::PostgresStore;
 use postgres::BenchDatabase;
@@ -139,16 +137,13 @@ const SEEDED_AT_MICROSECOND: i64 = 1_700_000_000_123_456;
 /// second iteration start where the first finished and count nothing.
 static PROJECTIONS: AtomicU64 = AtomicU64::new(0);
 
-const INCREMENTED: EventType = EventType::new(
-    Family::new("bench.sqlx.system"),
-    TypeName::new("Incremented"),
-);
+const INCREMENTED: &EventType = EventType::new("bench.sqlx.system.Incremented");
 
 #[derive(Clone)]
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = INCREMENTED;
+    const EVENT_TYPE: &'static EventType = INCREMENTED;
 
     type Codec = CountCodec;
 }
@@ -179,10 +174,8 @@ impl Codec<Incremented> for CountCodec {
 struct CountSnapshot(u64);
 
 impl Snapshot for CountSnapshot {
-    const SNAPSHOT_TYPE: EventType = EventType::new(
-        Family::new("bench.sqlx.system.snapshot"),
-        TypeName::new("CountSnapshot"),
-    );
+    const SNAPSHOT_TYPE: &'static EventType =
+        EventType::new("bench.sqlx.system.snapshot.CountSnapshot");
 
     type Codec = CountCodec;
 }

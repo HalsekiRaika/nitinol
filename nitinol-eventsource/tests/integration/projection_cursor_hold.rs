@@ -48,7 +48,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{
     DeliveryMode, EventStore, InMemoryEventStore, InMemoryOffsetStore, OffsetScope, OffsetStore,
 };
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Timing
@@ -110,15 +110,14 @@ async fn wait_for_offset<Cs: OffsetStore>(
 struct Evt;
 
 impl Event for Evt {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("issue109"), TypeName::new("Evt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("issue109.Evt");
 
     type Codec = UnitCodec;
 }
 
 /// An event type that is never registered via `with_event`, used to pin down
 /// that "not applied" and "must be retried" are different classifications.
-const UNREGISTERED_EVENT_TYPE: EventType =
-    EventType::new(Family::new("issue109"), TypeName::new("Unregistered"));
+const UNREGISTERED_EVENT_TYPE: &EventType = EventType::new("issue109.Unregistered");
 
 struct UnitCodec;
 
@@ -142,7 +141,7 @@ async fn append(
     store: &InMemoryEventStore,
     agg_id: &AggregateId,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
 ) {
     store
         .append(

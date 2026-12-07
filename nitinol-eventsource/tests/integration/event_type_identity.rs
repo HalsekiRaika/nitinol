@@ -18,7 +18,7 @@ use nitinol_eventsource::{
     codec::{Codec, Format, MediaType},
     Event, SystemEvent, SystemEventDecodeError,
 };
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 
 // Event — the declaration names the path
 
@@ -46,7 +46,7 @@ impl Codec<Incremented> for UnitCodec {
 }
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Incremented");
 
     type Codec = UnitCodec;
 }
@@ -84,8 +84,7 @@ impl Codec<OrderEvent> for OrderEventCodec {
 }
 
 impl Event for OrderEvent {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga.upstream"), TypeName::new("OrderEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.upstream.OrderEvent");
 
     type Codec = OrderEventCodec;
 }
@@ -95,10 +94,7 @@ impl Event for OrderEvent {
 /// a row of it carries.
 #[test]
 fn a_declaration_names_the_path_its_rows_carry() {
-    assert_eq!(
-        Incremented::EVENT_TYPE,
-        EventType::new(Family::new(""), TypeName::new("Incremented"))
-    );
+    assert_eq!(Incremented::EVENT_TYPE, EventType::new("Incremented"));
     assert_eq!(Incremented::EVENT_TYPE.to_path().to_string(), "Incremented");
 
     assert_eq!(
@@ -131,8 +127,7 @@ fn the_arms_of_an_enum_event_are_told_apart_by_the_bytes_its_codec_writes() {
 struct Marker;
 
 impl SystemEvent for Marker {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("test.outbox"), TypeName::new("Marker"));
+    const EVENT_TYPE: &'static EventType = EventType::new("test.outbox.Marker");
     const CONTENT_TYPE: MediaType = MediaType::new("application/vnd.test.marker");
 
     fn encode(&self) -> Bytes {
@@ -161,8 +156,7 @@ struct UntaggedMarker;
 /// Declared at a raised revision, so a row that only ever carried the default
 /// is seen.
 impl SystemEvent for MarkerEnum {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("test.outbox"), TypeName::new("MarkerEnum"));
+    const EVENT_TYPE: &'static EventType = EventType::new("test.outbox.MarkerEnum");
     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
     const REVISION: u32 = 2;
 

@@ -47,8 +47,7 @@ use std::collections::BTreeSet;
 
 use nitinol_persistence::__private::event_registry_from_entries;
 use nitinol_persistence::{
-    DeclarationKind, EventRegistry, EventRegistryEntry, EventType, Family, MaterializedPath,
-    MediaType, TypeName,
+    DeclarationKind, EventRegistry, EventRegistryEntry, EventType, MaterializedPath, MediaType,
 };
 
 /// The format these hand-placed entries name; nothing here encodes a payload.
@@ -56,13 +55,9 @@ const OCTETS: MediaType = MediaType::new("application/octet-stream");
 
 // Every shape an event type has: no family, a deep family, a one-segment family.
 
-const BARE: EventType = EventType::new(Family::new(""), TypeName::new("Bare"));
-const NESTED: EventType = EventType::new(
-    Family::new("persistence.registry.deep"),
-    TypeName::new("Nested"),
-);
-const CHOICE: EventType =
-    EventType::new(Family::new("persistence.registry"), TypeName::new("Choice"));
+const BARE: &EventType = EventType::new("Bare");
+const NESTED: &EventType = EventType::new("persistence.registry.deep.Nested");
+const CHOICE: &EventType = EventType::new("persistence.registry.Choice");
 
 const BARE_DECLARER: &str = "event_registry::Bare";
 const NESTED_DECLARER: &str = "event_registry::Nested";
@@ -84,11 +79,10 @@ fn path(text: &str) -> MaterializedPath {
 }
 
 /// Which declaration a lookup found, by the name it was declared under.
-fn found(
-    registry: &EventRegistry,
-    kind: DeclarationKind,
-    at: &MaterializedPath,
-) -> Option<&'static str> {
+///
+/// `at` is a view, so a lookup is made with a declaration as it is and with a
+/// row read back through `&*row` (or deref coercion), with no key built.
+fn found(registry: &EventRegistry, kind: DeclarationKind, at: &EventType) -> Option<&'static str> {
     registry
         .lookup(kind, at)
         .map(EventRegistryEntry::declared_by)
@@ -128,7 +122,7 @@ fn the_entry_found_is_the_one_that_was_handed_over() {
     let registry = shapes().expect("entries claiming distinct canonical paths build a registry");
 
     let entry = registry
-        .lookup(DeclarationKind::Event, &NESTED.to_path())
+        .lookup(DeclarationKind::Event, NESTED)
         .expect("a declared event is found under its kind and path");
 
     assert!(
@@ -137,6 +131,26 @@ fn the_entry_found_is_the_one_that_was_handed_over() {
     );
     assert_eq!(entry.kind(), DeclarationKind::Event);
     assert_eq!(entry.path(), NESTED);
+}
+
+/// Given a registry, When it is looked up with a declaration (`&'static
+/// EventType`) and with the view of a row read back from a store, Then both
+/// find the same collected entry — the two sides of the column meet in one
+/// lookup.
+#[test]
+fn a_declaration_and_a_row_find_the_same_entry() {
+    let registry = shapes().expect("entries claiming distinct canonical paths build a registry");
+    let row = path("persistence.registry.deep.Nested");
+
+    let by_declaration = registry
+        .lookup(DeclarationKind::Event, NESTED)
+        .expect("found with the declaration");
+    let by_row = registry
+        .lookup(DeclarationKind::Event, &row)
+        .expect("found with the row read back from a store");
+
+    assert!(std::ptr::eq(by_declaration, &NESTED_ENTRY));
+    assert!(std::ptr::eq(by_row, &NESTED_ENTRY));
 }
 
 #[test]
@@ -170,7 +184,7 @@ fn an_event_is_not_found_under_the_snapshot_kind() {
     let registry = shapes().expect("entries claiming distinct canonical paths build a registry");
 
     assert_eq!(
-        found(&registry, DeclarationKind::Snapshot, &NESTED.to_path()),
+        found(&registry, DeclarationKind::Snapshot, NESTED),
         None,
         "the kind is part of the key: an event's path names no snapshot"
     );
@@ -209,8 +223,7 @@ fn a_registry_built_from_no_entries_is_empty() {
 // registry keys a declaration by its kind as well as its path, so neither
 // shadows the other.
 
-const SHARED: EventType =
-    EventType::new(Family::new("persistence.registry"), TypeName::new("Cart"));
+const SHARED: &EventType = EventType::new("persistence.registry.Cart");
 const SHARED_EVENT_DECLARER: &str = "event_registry::shared::CartEvent";
 const SHARED_SNAPSHOT_DECLARER: &str = "event_registry::shared::CartSnapshot";
 
@@ -227,12 +240,12 @@ fn an_event_and_a_snapshot_claiming_one_path_build_a_registry_together() {
     );
 
     assert_eq!(
-        found(&registry, DeclarationKind::Event, &SHARED.to_path()),
+        found(&registry, DeclarationKind::Event, SHARED),
         Some(SHARED_EVENT_DECLARER),
         "the event is found under the event kind"
     );
     assert_eq!(
-        found(&registry, DeclarationKind::Snapshot, &SHARED.to_path()),
+        found(&registry, DeclarationKind::Snapshot, SHARED),
         Some(SHARED_SNAPSHOT_DECLARER),
         "the snapshot is found under the snapshot kind, not shadowed by the event"
     );
@@ -267,11 +280,11 @@ fn the_kinds_sharing_a_path_do_not_depend_on_the_order_the_entries_arrived_in() 
         .expect("an event and a snapshot sharing a path build a registry in either order");
 
     assert_eq!(
-        found(&registry, DeclarationKind::Event, &SHARED.to_path()),
+        found(&registry, DeclarationKind::Event, SHARED),
         Some(SHARED_EVENT_DECLARER)
     );
     assert_eq!(
-        found(&registry, DeclarationKind::Snapshot, &SHARED.to_path()),
+        found(&registry, DeclarationKind::Snapshot, SHARED),
         Some(SHARED_SNAPSHOT_DECLARER)
     );
 }
@@ -280,8 +293,8 @@ fn the_kinds_sharing_a_path_do_not_depend_on_the_order_the_entries_arrived_in() 
 // segment, so `a.b.C` is read as family `a.b` and type name `C` and as nothing
 // else: a type `b` of family `a` is written down as `a.b`, a path of its own.
 
-const STRUCT_C_OF_A_B: EventType = EventType::new(Family::new("a.b"), TypeName::new("C"));
-const TYPE_B_OF_A: EventType = EventType::new(Family::new("a"), TypeName::new("b"));
+const STRUCT_C_OF_A_B: &EventType = EventType::new("a.b.C");
+const TYPE_B_OF_A: &EventType = EventType::new("a.b");
 
 const STRUCT_C_DECLARER: &str = "event_registry::grammar::C";
 const TYPE_B_DECLARER: &str = "event_registry::grammar::B";
@@ -294,8 +307,7 @@ static TYPE_B_ENTRY: EventRegistryEntry =
 #[test]
 fn a_deeper_family_and_a_shorter_one_claim_paths_of_their_own() {
     assert_ne!(
-        STRUCT_C_OF_A_B.to_path(),
-        TYPE_B_OF_A.to_path(),
+        STRUCT_C_OF_A_B, TYPE_B_OF_A,
         "a type name is one segment, so the two declarations decompose differently and cannot \
          share a path"
     );
@@ -317,7 +329,7 @@ fn a_deeper_family_and_a_shorter_one_claim_paths_of_their_own() {
 // one type name between them. A row carrying the path names either of them, so
 // the build is refused instead.
 
-const CONTESTED: EventType = EventType::new(Family::new("a.b"), TypeName::new("Contested"));
+const CONTESTED: &EventType = EventType::new("a.b.Contested");
 
 const FIRST_DECLARER: &str = "event_registry::collision::First";
 const SECOND_DECLARER: &str = "event_registry::collision::Second";
@@ -348,8 +360,7 @@ fn a_canonical_path_two_declarations_claim_fails_the_build_and_names_both() {
     );
 }
 
-const CONTESTED_SNAPSHOT: EventType =
-    EventType::new(Family::new("a.b"), TypeName::new("ContestedSnapshot"));
+const CONTESTED_SNAPSHOT: &EventType = EventType::new("a.b.ContestedSnapshot");
 
 const FIRST_SNAPSHOT_DECLARER: &str = "event_registry::collision::FirstSnapshot";
 const SECOND_SNAPSHOT_DECLARER: &str = "event_registry::collision::SecondSnapshot";
@@ -426,8 +437,8 @@ fn a_refusal_over_both_kinds_does_not_depend_on_the_order_the_entries_arrived_in
 // Two contested paths at once. A refusal that stops at the first sends a caller
 // back for a second build to be told about the second.
 
-const FIRST_SHARED: EventType = EventType::new(Family::new("shared"), TypeName::new("First"));
-const SECOND_SHARED: EventType = EventType::new(Family::new("shared"), TypeName::new("Second"));
+const FIRST_SHARED: &EventType = EventType::new("shared.First");
+const SECOND_SHARED: &EventType = EventType::new("shared.Second");
 
 static LEFT_FIRST: EventRegistryEntry =
     EventRegistryEntry::event("event_registry::pair::LeftFirst", FIRST_SHARED, 1, OCTETS);
@@ -462,8 +473,7 @@ fn every_path_more_than_one_declaration_claims_is_named_not_only_the_first() {
 // versions puts in the slice. Serving it would leave the registry's answer
 // depending on which copy the linker happened to place last.
 
-const TWICE: EventType =
-    EventType::new(Family::new("persistence.registry"), TypeName::new("Twice"));
+const TWICE: &EventType = EventType::new("persistence.registry.Twice");
 const TWICE_DECLARER: &str = "event_registry::duplicate::Twice";
 
 static FIRST_LINK: EventRegistryEntry = EventRegistryEntry::event(TWICE_DECLARER, TWICE, 1, OCTETS);

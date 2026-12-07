@@ -30,7 +30,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::Event;
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
 
 /// The format the events below name.  Nothing in this file writes to a store —
@@ -79,8 +79,7 @@ struct Signal {
 }
 
 impl Event for Signal {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga_trait_correlate"), TypeName::new("Signal"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga_trait_correlate.Signal");
     type Codec = UnitCodec;
 }
 
@@ -89,8 +88,7 @@ impl Event for Signal {
 struct Noted;
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga_trait_correlate"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga_trait_correlate.Noted");
     type Codec = UnitCodec;
 }
 

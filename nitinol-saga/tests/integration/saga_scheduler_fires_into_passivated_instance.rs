@@ -42,7 +42,7 @@ use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -75,8 +75,7 @@ struct Ping {
 }
 
 impl Event for Ping {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("sched.passivation"), TypeName::new("Ping"));
+    const EVENT_TYPE: &'static EventType = EventType::new("sched.passivation.Ping");
     type Codec = JsonCodec;
 }
 
@@ -84,8 +83,7 @@ impl Event for Ping {
 struct Recorded;
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("sched.passivation"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("sched.passivation.Recorded");
     type Codec = JsonCodec;
 }
 

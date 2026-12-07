@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use nitinol_eventsource::Event;
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
 
 // A saga that implements ONLY the required members, leaving `apply` at its
@@ -33,8 +33,7 @@ use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
 struct StubEvent;
 
 impl Event for StubEvent {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("trait_defaults"), TypeName::new("StubEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("trait_defaults.StubEvent");
     type Codec = JsonCodec;
 }
 
@@ -42,8 +41,7 @@ impl Event for StubEvent {
 struct StubUpstream;
 
 impl Event for StubUpstream {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("trait_defaults"), TypeName::new("StubUpstream"));
+    const EVENT_TYPE: &'static EventType = EventType::new("trait_defaults.StubUpstream");
     type Codec = JsonCodec;
 }
 

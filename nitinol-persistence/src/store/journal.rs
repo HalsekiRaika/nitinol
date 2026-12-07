@@ -67,7 +67,7 @@ pub struct Journal {
 pub trait AppendObserver: Send + Sync {
     /// The append to the stream `key` was accepted as `outcome`; `types` is
     /// the type of each of its events, in the order appended, repeats kept.
-    async fn appended(&self, key: &str, outcome: &AppendOutcome, types: &[EventType]);
+    async fn appended(&self, key: &str, outcome: &AppendOutcome, types: &[&'static EventType]);
 }
 
 /// How many event types an observed append reports without allocating.
@@ -115,7 +115,7 @@ impl Journal {
         };
         // The backend takes the batch by value, so the types the observer is
         // told about are taken before it is handed over.
-        let types: SmallVec<[EventType; REPORTED_TYPES_INLINE]> =
+        let types: SmallVec<[&'static EventType; REPORTED_TYPES_INLINE]> =
             events.iter().map(|event| event.event_type).collect();
         let outcome = self.store.append(key, events).await?;
         observer.appended(key, &outcome, &types).await;

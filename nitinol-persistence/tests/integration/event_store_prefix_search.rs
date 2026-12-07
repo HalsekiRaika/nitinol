@@ -12,11 +12,14 @@ use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use nitinol_persistence::store::{EventStore, InMemoryEventStore};
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, MaterializedPath, MediaType,
-    TypeName,
+    AggregateId, AppendingEvent, EventType, LoadQuery, MaterializedPath, MediaType,
 };
 
-fn make_event(sequence: u64, event_type: EventType, payload: &'static [u8]) -> AppendingEvent {
+fn make_event(
+    sequence: u64,
+    event_type: &'static EventType,
+    payload: &'static [u8],
+) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type,
@@ -34,23 +37,17 @@ fn prefix(s: &str) -> MaterializedPath {
 
 /// Two sibling declarations of one family, so the family level has more than one
 /// descendant to gather.
-fn order_placed() -> EventType {
-    EventType::new(Family::new("saga.upstream"), TypeName::new("OrderPlaced"))
+fn order_placed() -> &'static EventType {
+    EventType::new("saga.upstream.OrderPlaced")
 }
 
-fn order_cancelled() -> EventType {
-    EventType::new(
-        Family::new("saga.upstream"),
-        TypeName::new("OrderCancelled"),
-    )
+fn order_cancelled() -> &'static EventType {
+    EventType::new("saga.upstream.OrderCancelled")
 }
 
 /// A declaration of a different family, which no `saga.upstream` prefix reaches.
-fn payment_captured() -> EventType {
-    EventType::new(
-        Family::new("saga.downstream"),
-        TypeName::new("PaymentCaptured"),
-    )
+fn payment_captured() -> &'static EventType {
+    EventType::new("saga.downstream.PaymentCaptured")
 }
 
 /// Append the three fixture events (two upstream siblings + one downstream) to a
@@ -142,7 +139,7 @@ async fn by_event_type_returns_nothing_for_an_undeclared_identity() {
     let agg = AggregateId::new("agg-1");
     let store = seeded_store(&agg).await;
 
-    let absent = EventType::new(Family::new("saga.upstream"), TypeName::new("OrderAmended"));
+    let absent = EventType::new("saga.upstream.OrderAmended");
     let types = load_all(&store, LoadQuery::by_event_type(absent)).await;
 
     assert!(types.is_empty());
@@ -162,7 +159,7 @@ async fn prefix_search_composes_with_limit() {
 
     // Then: at most one event is returned
     assert_eq!(types.len(), 1);
-    assert!(types[0].matches_type(order_placed()) || types[0].matches_type(order_cancelled()));
+    assert!(types[0] == order_placed() || types[0] == order_cancelled());
 }
 
 /// Given events on two streams, When a prefix query is issued without a stream

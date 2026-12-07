@@ -12,7 +12,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{DurableStream, Event, EventEnvelope, SequenceCursor};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, LoadedEvent, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadedEvent};
 use nitinol_runtime::ident::ProcessName;
 use nitinol_runtime::process::{Process, ProcessContext, Props, Receive};
 use nitinol_runtime::{ProcessSystem, SupervisionStrategy};
@@ -41,15 +41,15 @@ impl Codec<Evt> for UnitCodec {
 }
 
 impl Event for Evt {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Evt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Evt");
 
     type Codec = UnitCodec;
 }
 
-const OTHER_EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("OtherEvt"));
+const OTHER_EVENT_TYPE: &EventType = EventType::new("OtherEvt");
 
 fn to_envelope(loaded: LoadedEvent) -> Option<EventEnvelope<Evt>> {
-    if !loaded.event_type.matches::<Evt>() {
+    if loaded.event_type != Evt::EVENT_TYPE {
         return None;
     }
     Some(EventEnvelope {
@@ -151,7 +151,7 @@ async fn append_with_type(
     store: &InMemoryEventStore,
     key: &str,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
 ) {
     store
         .append(
@@ -763,7 +763,7 @@ async fn durable_stream_poller_panic_ends_the_poller_without_a_rebuild() {
         if panic_armed_for_transform.swap(false, Ordering::SeqCst) {
             panic!("intentional poller panic");
         }
-        if !loaded.event_type.matches::<Evt>() {
+        if loaded.event_type != Evt::EVENT_TYPE {
             return None;
         }
         Some(EventEnvelope {
@@ -839,7 +839,7 @@ async fn durable_stream_subscribe_from_poller_stops_when_subscriber_terminates()
     let transform_calls_inner = Arc::clone(&transform_calls);
     let counting_transform = move |loaded: LoadedEvent| -> Option<EventEnvelope<Evt>> {
         transform_calls_inner.fetch_add(1, Ordering::SeqCst);
-        if !loaded.event_type.matches::<Evt>() {
+        if loaded.event_type != Evt::EVENT_TYPE {
             return None;
         }
         Some(EventEnvelope {
@@ -960,7 +960,7 @@ async fn durable_stream_drop_proxy_keeps_direct_poller_until_subscriber_stops() 
     let transform_calls_inner = Arc::clone(&transform_calls);
     let counting_transform = move |loaded: LoadedEvent| -> Option<EventEnvelope<Evt>> {
         transform_calls_inner.fetch_add(1, Ordering::SeqCst);
-        if !loaded.event_type.matches::<Evt>() {
+        if loaded.event_type != Evt::EVENT_TYPE {
             return None;
         }
         Some(EventEnvelope {

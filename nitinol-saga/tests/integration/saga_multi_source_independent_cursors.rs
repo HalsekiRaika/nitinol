@@ -52,7 +52,7 @@ use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, InMemoryStore, Journal,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription};
@@ -65,8 +65,7 @@ struct Alpha {
 }
 
 impl Event for Alpha {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("independent_cursors"), TypeName::new("Alpha"));
+    const EVENT_TYPE: &'static EventType = EventType::new("independent_cursors.Alpha");
     type Codec = JsonCodec;
 }
 
@@ -76,8 +75,7 @@ struct Beta {
 }
 
 impl Event for Beta {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("independent_cursors"), TypeName::new("Beta"));
+    const EVENT_TYPE: &'static EventType = EventType::new("independent_cursors.Beta");
     type Codec = JsonCodec;
 }
 
@@ -87,8 +85,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("independent_cursors"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("independent_cursors.Noted");
     type Codec = JsonCodec;
 }
 
@@ -269,7 +266,7 @@ async fn wait_for_positions(store: &Journal, saga_id: &SagaId, expected: usize) 
             .expect("collect saga events must succeed");
         let positions = rows
             .iter()
-            .filter(|row| row.event_type.matches_type(CONSUMED_MARKER))
+            .filter(|row| row.event_type == CONSUMED_MARKER)
             .count();
         if positions >= expected {
             return;

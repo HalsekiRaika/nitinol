@@ -25,7 +25,7 @@ use nitinol_eventsource::{
 use nitinol_persistence::error::OffsetError;
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, OffsetScope, OffsetStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: minimal event type
@@ -34,7 +34,7 @@ use nitinol_runtime::ProcessSystem;
 struct TickEvent;
 
 impl Event for TickEvent {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("TickEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("TickEvent");
 
     type Codec = TickCodec;
 }

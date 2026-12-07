@@ -1,5 +1,5 @@
 //! An explicitly empty family (`family = ""`) is a valid, intentional value —
-//! it must compile, mirroring the hand-written `Family::new("")` pattern.
+//! it must compile, mirroring a hand-written path of the type name alone.
 
 use bytes::Bytes;
 use nitinol::contract::{Codec, Format, MediaType};

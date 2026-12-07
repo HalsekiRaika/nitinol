@@ -29,7 +29,7 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::InMemoryStore;
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::{ProcessSystem, SystemState};
 
 /// How long a shutdown may take before the test fails instead of hanging.
@@ -41,8 +41,7 @@ const LIMIT: Duration = Duration::from_secs(5);
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shutdown"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shutdown.Incremented");
 
     type Codec = JsonCodec;
 }

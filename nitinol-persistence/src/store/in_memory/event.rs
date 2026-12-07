@@ -28,7 +28,7 @@ struct StoredEvent {
     stream_key: String,
     sequence: u64,
     global_sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
     content_type: MediaType,
     revision: u32,
     payload: Bytes,
@@ -41,7 +41,7 @@ impl From<StoredEvent> for LoadedEvent {
             stream_key: stored.stream_key,
             sequence: stored.sequence,
             global_sequence: stored.global_sequence,
-            event_type: stored.event_type.to_path(),
+            event_type: stored.event_type.to_owned(),
             content_type: stored.content_type.as_str().to_owned(),
             revision: stored.revision,
             payload: stored.payload,
@@ -180,7 +180,7 @@ impl EventStore for InMemoryEventStore {
                     }
                 }
                 if let Some(ref prefix) = query.event_type_prefix {
-                    if !event.event_type.to_path().is_within(prefix) {
+                    if !event.event_type.is_within(prefix) {
                         return false;
                     }
                 }

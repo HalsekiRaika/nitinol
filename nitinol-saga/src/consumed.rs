@@ -111,11 +111,11 @@ pub(crate) struct PositionSource(String);
 
 impl PositionSource {
     /// The declared source an event type names.
-    pub(crate) fn of(event_type: EventType) -> Self {
-        // `Display` on `EventType` is the canonical wire string — the same one
-        // `to_path().to_string()` produces — so both sides of the column agree
-        // on the encoding without this module restating it.
-        Self(event_type.to_string())
+    pub(crate) fn of(event_type: &'static EventType) -> Self {
+        // `as_str` is the canonical wire string — the one the `event_type`
+        // column holds — so both sides of the column agree on the encoding
+        // without this module restating it.
+        Self(event_type.as_str().to_owned())
     }
 
     /// The wire form: the canonical path of the declared source.
@@ -134,7 +134,7 @@ pub(crate) struct ConsumedPositionEvent {
 }
 
 impl SystemEvent for ConsumedPositionEvent {
-    const EVENT_TYPE: EventType = CONSUMED_MARKER;
+    const EVENT_TYPE: &'static EventType = CONSUMED_MARKER;
     const CONTENT_TYPE: MediaType = self::CONTENT_TYPE;
     const REVISION: u32 = self::REVISION;
 
@@ -195,7 +195,7 @@ impl SystemEvent for ConsumedPositionEvent {
 // it.  The trait is named by path rather than imported so `EVENT_TYPE` in this
 // module keeps resolving to the one `SystemEvent` states.
 impl nitinol_eventsource::DeclaresEventType for ConsumedPositionEvent {
-    const EVENT_TYPE: EventType = <Self as SystemEvent>::EVENT_TYPE;
+    const EVENT_TYPE: &'static EventType = <Self as SystemEvent>::EVENT_TYPE;
 }
 
 /// How far each declared source of each upstream stream has been consumed.
@@ -353,10 +353,8 @@ pub(crate) fn finalize_consumed_position(
 mod tests {
     use super::*;
 
-    use nitinol_persistence::{Family, TypeName};
-
-    const ALPHA: EventType = EventType::new(Family::new("consumed_test"), TypeName::new("Alpha"));
-    const BETA: EventType = EventType::new(Family::new("consumed_test"), TypeName::new("Beta"));
+    const ALPHA: &EventType = EventType::new("consumed_test.Alpha");
+    const BETA: &EventType = EventType::new("consumed_test.Beta");
 
     fn alpha() -> PositionSource {
         PositionSource::of(ALPHA)
@@ -414,7 +412,7 @@ mod tests {
     fn the_declared_source_travels_as_its_canonical_path() {
         assert_eq!(
             PositionSource::of(ALPHA).as_wire(),
-            ALPHA.to_path().to_string(),
+            ALPHA.as_str(),
             "the wire form must be the event type's canonical path"
         );
     }

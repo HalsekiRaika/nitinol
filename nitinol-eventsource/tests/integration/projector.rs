@@ -13,14 +13,14 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, InMemoryOffsetStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 #[derive(Clone)]
 struct Counted;
 
 impl Event for Counted {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Counted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Counted");
 
     type Codec = UnitCodec;
 }
@@ -29,7 +29,7 @@ impl Event for Counted {
 struct Labeled;
 
 impl Event for Labeled {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Labeled"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Labeled");
 
     type Codec = UnitCodec;
 }
@@ -449,7 +449,7 @@ async fn projector_dispatches_on_the_declaration_a_row_carries_and_not_its_desce
             agg_id.as_str(),
             vec![AppendingEvent {
                 sequence: 1,
-                event_type: EventType::new(Family::new("Counted"), TypeName::new("Created")),
+                event_type: EventType::new("Counted.Created"),
                 content_type: MediaType::new("application/octet-stream"),
                 revision: 1,
                 payload: Bytes::new(),
@@ -490,7 +490,7 @@ async fn projector_dispatches_on_the_declaration_a_row_carries_and_not_its_desce
 
 /// A declaration no projector in this file registers, and that nothing in this
 /// binary declares.
-const UNDECLARED: EventType = EventType::new(Family::new(""), TypeName::new("Undeclared"));
+const UNDECLARED: &EventType = EventType::new("Undeclared");
 
 /// Records which handler ran for which stream sequence, in the order they ran.
 struct RecordingProjector {

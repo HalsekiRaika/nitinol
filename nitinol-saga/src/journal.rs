@@ -182,10 +182,7 @@ mod tests {
     /// keys on it, so naming one source throughout keeps the assertions about
     /// *which stream* a position covers rather than which source.
     fn folded_source() -> PositionSource {
-        PositionSource::of(nitinol_persistence::EventType::new(
-            nitinol_persistence::Family::new("journal_test"),
-            nitinol_persistence::TypeName::new("Observed"),
-        ))
+        PositionSource::of(nitinol_persistence::EventType::new("journal_test.Observed"))
     }
 
     fn consumed_position(source: &str, sequence: u64) -> SagaPersisted<DomainEvt> {

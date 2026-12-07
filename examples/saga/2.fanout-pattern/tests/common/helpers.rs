@@ -376,7 +376,9 @@ pub async fn wait_for_records(
 pub fn decisions(events: &[LoadedEvent]) -> Vec<&LoadedEvent> {
     events
         .iter()
-        .filter(|event| event.event_type.matches::<FanOutStarted>())
+        .filter(|event| {
+            event.event_type == <FanOutStarted as nitinol_eventsource::Event>::EVENT_TYPE
+        })
         .collect()
 }
 

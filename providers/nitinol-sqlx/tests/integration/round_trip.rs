@@ -56,19 +56,17 @@ use nitinol_eventsource::Event;
 use nitinol_persistence::error::LoadError;
 use nitinol_persistence::store::{Journal, TypedLoad};
 use nitinol_persistence::{
-    AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, MaterializedPath,
-    MaterializedPathParseError, TypeName,
+    AppendingEvent, EventType, EventTypeParseError, LoadQuery, LoadedEvent, MaterializedPath,
 };
 use nitinol_sqlx::{MalformedEventType, PostgresEventStore};
 use sqlx::PgPool;
 
-const BARE: EventType = EventType::new(Family::new(""), TypeName::new("Bare"));
-const NESTED: EventType =
-    EventType::new(Family::new("sqlx.round-trip.deep"), TypeName::new("Nested"));
-const CHOICE: EventType = EventType::new(Family::new("sqlx.round-trip"), TypeName::new("Choice"));
+const BARE: &EventType = EventType::new("Bare");
+const NESTED: &EventType = EventType::new("sqlx.round-trip.deep.Nested");
+const CHOICE: &EventType = EventType::new("sqlx.round-trip.Choice");
 
 /// The type a typed read in this file reads.
-const KNOWN: EventType = EventType::new(Family::new("sqlx.round-trip"), TypeName::new("Known"));
+const KNOWN: &EventType = EventType::new("sqlx.round-trip.Known");
 
 /// A path no declaration in this binary claims, within `KNOWN`'s path so that
 /// the prefix a read of `KNOWN` hands the store reaches it: what leaves it out
@@ -79,7 +77,7 @@ const UNDECLARED_PATH: &str = "sqlx.round-trip.Known.Undeclared";
 struct Known(String);
 
 impl Event for Known {
-    const EVENT_TYPE: EventType = KNOWN;
+    const EVENT_TYPE: &'static EventType = KNOWN;
 
     type Codec = Utf8;
 }
@@ -327,7 +325,7 @@ async fn a_row_whose_type_column_is_not_a_path_fails_its_own_load() {
     assert!(
         matches!(
             empty_segment.source,
-            MaterializedPathParseError::EmptySegment { index: 1, .. }
+            EventTypeParseError::EmptySegment { index: 1, .. }
         ),
         "`a..b` is refused for its empty second segment, and the failure carried {:?}",
         empty_segment.source
@@ -337,7 +335,7 @@ async fn a_row_whose_type_column_is_not_a_path_fails_its_own_load() {
 
     let empty = malformed(rows.next().await, "");
     assert!(
-        matches!(empty.source, MaterializedPathParseError::Empty),
+        matches!(empty.source, EventTypeParseError::Empty),
         "the empty string is refused as a path with no segment, and the failure carried {:?}",
         empty.source
     );

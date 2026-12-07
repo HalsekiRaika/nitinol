@@ -36,7 +36,7 @@ use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -62,8 +62,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.multi"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.multi.OrderPlaced");
     type Codec = CountingOrderCodec;
 }
 
@@ -73,8 +72,7 @@ struct StockReserved {
 }
 
 impl Event for StockReserved {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.multi"), TypeName::new("StockReserved"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.multi.StockReserved");
     type Codec = CountingStockCodec;
 }
 
@@ -84,7 +82,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("mgr.multi"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.multi.Noted");
     type Codec = JsonCodec;
 }
 

@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::Event;
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
 
 /// The format the events below name.  Nothing in this file writes to a store —
@@ -56,10 +56,7 @@ impl Codec<Upstream> for UnitCodec {
 struct Counted;
 
 impl Event for Counted {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_trait_state_removed"),
-        TypeName::new("Counted"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga_trait_state_removed.Counted");
     type Codec = UnitCodec;
 }
 
@@ -67,10 +64,7 @@ impl Event for Counted {
 struct Upstream;
 
 impl Event for Upstream {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_trait_state_removed"),
-        TypeName::new("Upstream"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga_trait_state_removed.Upstream");
     type Codec = UnitCodec;
 }
 

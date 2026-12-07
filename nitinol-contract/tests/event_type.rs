@@ -1,385 +1,430 @@
-//! Contract tests for [`EventType`] — the one grammar a journal's `event_type`
-//! column is written in.
+//! Contract tests for [`EventType`] — the validated view of the one canonical
+//! path a journal's `event_type` column is written in.
 //!
-//! An `EventType` is a `Family` and a `TypeName`, and nothing else. A `TypeName`
-//! is a single segment by construction, so the canonical path decomposes
-//! structurally and without ambiguity: **the last segment is the `TypeName`, and
-//! every segment before it is the `family`**. That is what makes the column's
-//! grammar unique — one path, one reading, one type.
+//! An `EventType` is a path such as `shop.order.Placed` and nothing else. The
+//! last segment is the type name and every segment before it is the family, so
+//! a canonical path decomposes structurally and without ambiguity: one path,
+//! one reading, one declaration.
 //!
-//! # Round-trip via `MaterializedPath`
+//! # One validator, three entrances
 //!
-//! `EventType` uses `&'static str` for both components and is therefore `Copy`
-//! and `const`-constructable, but cannot implement `FromStr` (runtime strings
-//! cannot be borrowed as `&'static str`). The parse boundary is
-//! [`MaterializedPath`]: `event_type.to_path().to_string()` produces the
-//! canonical wire string, which `str::parse::<MaterializedPath>()` recovers
-//! without loss, and [`ParsedEventType::from_path`] decomposes back into owned
-//! components.
+//! - [`EventType::new`] takes a `&'static str` and is `const`: a declaration is
+//!   `&'static EventType`, and a malformed literal panics (a compile error when
+//!   the constant holding it is evaluated).
+//! - [`EventType::try_from_str`] takes any `&str` and reports the refusal as an
+//!   [`EventTypeParseError`].
+//! - `str::parse::<MaterializedPath>()` is the owned form's entrance, and is
+//!   held to the same answers by `materialized_path.rs`.
 //!
-//! Families used here stay outside the `nitinol` reserved namespace: the
-//! namespace is framework-owned and [`Family::new`] refuses it, so a test about
-//! segment boundaries has to pick a name a user could actually declare.
-//! `reserved_namespace.rs` owns the refusal itself.
+//! All three apply the same shape rule: non-empty, no leading, trailing or
+//! consecutive `.`. Only `new` also refuses the reserved namespace; that
+//! refusal is pinned in `reserved_namespace.rs`.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
-use nitinol_contract::{EventType, Family, MaterializedPath, ParsedEventType, TypeName};
+use nitinol_contract::{EventType, EventTypeParseError};
 
-fn hash_of<T: Hash>(value: &T) -> u64 {
+fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
 }
 
+fn view(path: &str) -> &EventType {
+    EventType::try_from_str(path)
+        .unwrap_or_else(|refused| panic!("{path:?} is a canonical path: {refused}"))
+}
+
 /// Every shape a canonical path has: a deep family, a one-segment family, and
 /// no family at all.
-fn every_shape() -> [EventType; 3] {
-    [
-        EventType::new(
-            Family::new("shop.order.outbox"),
-            TypeName::new("TellRequested"),
-        ),
-        EventType::new(Family::new("shop"), TypeName::new("Opened")),
-        EventType::new(Family::new(""), TypeName::new("Incremented")),
-    ]
+const EVERY_SHAPE: [&EventType; 3] = [
+    EventType::new("shop.order.outbox.TellRequested"),
+    EventType::new("shop.Opened"),
+    EventType::new("Incremented"),
+];
+
+// Declarations are `&'static EventType`, built while a constant is evaluated
+
+const DECLARED_CONST: &EventType = EventType::new("shop.order.outbox.Scheduled");
+static DECLARED_STATIC: &EventType = EventType::new("shop.order.outbox.Scheduled");
+
+trait Declares {
+    const EVENT_TYPE: &'static EventType;
 }
 
-// Component newtypes: Family / TypeName
+struct Scheduled;
 
-/// Given a Family created from a str, When as_str is read, Then the original
-/// str is returned unchanged.
-#[test]
-fn family_as_str_round_trips_the_source_string() {
-    let family = Family::new("shop.order.outbox");
-    assert_eq!(family.as_str(), "shop.order.outbox");
+impl Declares for Scheduled {
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.order.outbox.Scheduled");
 }
 
-/// Given a TypeName created from a str, When as_str is read, Then the original
-/// str is returned unchanged.
+/// Given a path declared in a `const`, a `static` and an associated const, When
+/// each is read at run time, Then each is the literal it was declared with —
+/// `new` is usable wherever a declaration is written.
 #[test]
-fn type_name_as_str_round_trips_the_source_string() {
-    let type_name = TypeName::new("TellRequested");
-    assert_eq!(type_name.as_str(), "TellRequested");
-}
-
-// Family::is_within — hierarchical prefix match on segment boundaries
-
-/// Given a descendant family, When compared against an ancestor prefix, Then it
-/// is reported as within that ancestor.
-#[test]
-fn family_is_within_true_for_descendant_on_segment_boundary() {
-    let child = Family::new("shop.order.outbox");
-    let ancestor = Family::new("shop.order");
-    assert!(child.is_within(ancestor));
-}
-
-/// Given a family equal to the ancestor, When compared, Then it is reported as
-/// within (a family contains itself).
-#[test]
-fn family_is_within_true_for_exact_match() {
-    let family = Family::new("shop.order");
-    assert!(family.is_within(family));
-}
-
-/// Given a family that shares a raw string prefix but crosses no segment
-/// boundary, When compared, Then it is reported as NOT within (`shop.orderx`
-/// is not under `shop.order`).
-#[test]
-fn family_is_within_false_for_raw_prefix_without_segment_boundary() {
-    let sibling = Family::new("shop.orderx");
-    let ancestor = Family::new("shop.order");
-    assert!(!sibling.is_within(ancestor));
-}
-
-/// Given an ancestor deeper than the family, When compared, Then the shallower
-/// family is NOT within the deeper one (direction matters).
-#[test]
-fn family_is_within_false_when_ancestor_is_deeper() {
-    let shallow = Family::new("shop.order");
-    let deeper = Family::new("shop.order.outbox");
-    assert!(!shallow.is_within(deeper));
-}
-
-/// Given two unrelated families, When compared, Then neither is within the
-/// other.
-#[test]
-fn family_is_within_false_for_unrelated_families() {
-    let a = Family::new("shop.order");
-    let b = Family::new("shop.projection");
-    assert!(!a.is_within(b));
-}
-
-// EventType construction and accessors
-
-/// Given an EventType, When its components are read, Then family and type_name
-/// are exactly the two it was built from — an event type carries no third
-/// component for a stored row to disagree with.
-#[test]
-fn an_event_type_is_its_family_and_its_type_name() {
-    let et = EventType::new(
-        Family::new("shop.order.outbox"),
-        TypeName::new("TellRequested"),
-    );
-
-    assert_eq!(et.family(), Family::new("shop.order.outbox"));
-    assert_eq!(et.type_name(), TypeName::new("TellRequested"));
-}
-
-// The grammar: last segment is the TypeName, everything before it is the family
-
-/// Given an event type of any shape, When it is projected to its canonical
-/// path, Then the path holds the family's segments followed by exactly one more
-/// — the type name.
-///
-/// This is the whole of the grammar: a path carries no segment beyond the type
-/// name, so a reader splitting on the last segment recovers the one declaration
-/// the path was written for.
-#[test]
-fn a_canonical_path_is_the_family_segments_followed_by_the_type_name_alone() {
-    for et in every_shape() {
-        let rendered = et.to_path().to_string();
-        let segments: Vec<&str> = rendered.split('.').collect();
-
-        let family = et.family().as_str();
-        let expected_family_segments = if family.is_empty() {
-            Vec::new()
-        } else {
-            family.split('.').collect::<Vec<_>>()
-        };
-
-        assert_eq!(
-            segments.len(),
-            expected_family_segments.len() + 1,
-            "a canonical path holds the family's segments and the type name, and {rendered:?} \
-             holds a different number — a further segment would leave the path readable as more \
-             than one declaration"
-        );
-        assert_eq!(
-            &segments[..expected_family_segments.len()],
-            &expected_family_segments[..],
-            "the leading segments of {rendered:?} are the family"
-        );
-        assert_eq!(
-            segments[segments.len() - 1],
-            et.type_name().as_str(),
-            "the last segment of {rendered:?} is the type name"
-        );
+fn a_declaration_is_a_static_view_built_in_every_const_context() {
+    for declared in [DECLARED_CONST, DECLARED_STATIC, Scheduled::EVENT_TYPE] {
+        assert_eq!(declared.as_str(), "shop.order.outbox.Scheduled");
     }
 }
 
-/// Given two event types whose canonical paths are equal, When they are
-/// compared, Then they are the same event type.
-///
-/// One path answers for one declaration. A family that swallows what another
-/// declaration reads as its type name would break this, and it is what the
-/// registry's collision check refuses at build time.
+// Accessors: as_str, family, type_name, segments
+
+/// Given a path, When `as_str` is read, Then it is the canonical path itself,
+/// byte for byte.
 #[test]
-fn one_canonical_path_decomposes_into_one_pair_of_components() {
-    let declared = EventType::new(Family::new("a.b"), TypeName::new("C"));
-
-    let path: MaterializedPath = declared
-        .to_path()
-        .to_string()
-        .parse()
-        .expect("a canonical path re-parses");
-    let parsed = ParsedEventType::from_path(path);
-
-    assert_eq!(parsed.family, "a.b");
-    assert_eq!(parsed.type_name, "C");
+fn as_str_is_the_canonical_path() {
     assert_eq!(
-        parsed,
-        ParsedEventType::from(declared),
-        "decomposing the path a declaration is written down as recovers that declaration's own \
-         components, with no second reading to choose between"
+        EventType::new("shop.order.outbox.TellRequested").as_str(),
+        "shop.order.outbox.TellRequested"
     );
+    assert_eq!(view("Incremented").as_str(), "Incremented");
 }
 
-// Eq / Hash — both components participate
-
-/// Given two EventTypes with identical components, When compared, Then they are
-/// equal and hash equally.
+/// Given a path of every shape, When it is split, Then the last segment is the
+/// type name and everything before it is the family.
 #[test]
-fn equality_holds_when_both_components_match() {
-    let a = EventType::new(Family::new("saga.upstream"), TypeName::new("OrderEvent"));
-    let b = EventType::new(Family::new("saga.upstream"), TypeName::new("OrderEvent"));
-
-    assert_eq!(a, b);
-    assert_eq!(hash_of(&a), hash_of(&b));
-}
-
-/// Given two EventTypes differing in type_name, When compared, Then they are
-/// not equal.
-#[test]
-fn inequality_holds_when_type_name_differs() {
-    let a = EventType::new(Family::new("saga.upstream"), TypeName::new("OrderEvent"));
-    let b = EventType::new(Family::new("saga.upstream"), TypeName::new("PaymentEvent"));
-
-    assert_ne!(a, b);
-}
-
-/// Given two EventTypes differing in family, When compared, Then they are not
-/// equal.
-#[test]
-fn inequality_holds_when_family_differs() {
-    let a = EventType::new(Family::new("saga.upstream"), TypeName::new("OrderEvent"));
-    let b = EventType::new(Family::new("saga.downstream"), TypeName::new("OrderEvent"));
-
-    assert_ne!(a, b);
-}
-
-/// Given distinct EventTypes, When inserted into a HashSet, Then each is a
-/// distinct member (Hash mirrors Eq over both components).
-#[test]
-fn hash_set_distinguishes_event_types() {
-    let mut set = HashSet::new();
-    for et in every_shape() {
-        set.insert(et);
+fn the_last_segment_is_the_type_name_and_the_rest_is_the_family() {
+    for (path, family, type_name) in [
+        (
+            "shop.order.outbox.TellRequested",
+            "shop.order.outbox",
+            "TellRequested",
+        ),
+        ("shop.Opened", "shop", "Opened"),
+        ("a.b.C", "a.b", "C"),
+    ] {
+        let et = view(path);
+        assert_eq!(et.family().as_str(), family, "the family of {path:?}");
+        assert_eq!(
+            et.type_name().as_str(),
+            type_name,
+            "the type name of {path:?}"
+        );
     }
+}
+
+/// Given a single-segment path, When it is split, Then the family is empty and
+/// the one segment is the type name — an empty family contributes no segment.
+#[test]
+fn a_single_segment_path_has_an_empty_family() {
+    let bare = EventType::new("Opened");
+
+    assert_eq!(bare.family().as_str(), "");
+    assert_eq!(bare.type_name().as_str(), "Opened");
+}
+
+/// Given a family and a type name read from a path, When they are displayed,
+/// Then each renders as the text it was read as.
+#[test]
+fn family_and_type_name_display_as_their_text() {
+    let et = EventType::new("shop.order.Placed");
+
+    assert_eq!(et.family().to_string(), "shop.order");
+    assert_eq!(et.type_name().to_string(), "Placed");
+}
+
+/// Given a path of every shape, When its family and type name are rejoined,
+/// Then the original path comes back — the split loses nothing and adds
+/// nothing.
+#[test]
+fn family_and_type_name_rejoin_into_the_path() {
+    for et in EVERY_SHAPE {
+        let family = et.family().as_str();
+        let rejoined = if family.is_empty() {
+            et.type_name().as_str().to_owned()
+        } else {
+            format!("{family}.{}", et.type_name().as_str())
+        };
+        assert_eq!(rejoined, et.as_str());
+    }
+}
+
+/// Given a path, When its segments are listed, Then they are the `.`-separated
+/// pieces in order, and a single-segment path has exactly one.
+#[test]
+fn segments_are_the_dot_separated_pieces_in_order() {
+    let deep: Vec<&str> = EventType::new("shop.order.Placed").segments().collect();
+    assert_eq!(deep, ["shop", "order", "Placed"]);
+
+    let bare: Vec<&str> = EventType::new("Opened").segments().collect();
+    assert_eq!(bare, ["Opened"]);
+}
+
+// is_within — prefix on `.` segment boundaries
+
+/// Given a path beneath an ancestor on a segment boundary, When asked, Then it
+/// is within that ancestor.
+#[test]
+fn is_within_is_true_for_a_descendant_on_a_segment_boundary() {
+    assert!(view("shop.order").is_within(view("shop")));
+    assert!(EventType::new("shop.order.outbox.TellRequested").is_within(view("shop.order")));
+}
+
+/// Given a path equal to the ancestor, When asked, Then it is within it — a
+/// path contains itself.
+#[test]
+fn is_within_is_true_for_the_path_itself() {
+    let et = EventType::new("shop.order.Placed");
+    assert!(et.is_within(et));
+}
+
+/// Given a path that shares a raw string prefix with the ancestor but crosses
+/// no segment boundary, When asked, Then it is NOT within (`shop.orders` is not
+/// under `shop.order`).
+#[test]
+fn is_within_is_false_for_a_raw_prefix_without_a_segment_boundary() {
+    assert!(!view("shop.orders").is_within(view("shop.order")));
+    assert!(!view("shop.orders.Placed").is_within(view("shop.order")));
+}
+
+/// Given an ancestor deeper than the path, When asked, Then the shallower path
+/// is NOT within the deeper one — direction matters.
+#[test]
+fn is_within_is_false_when_the_ancestor_is_deeper() {
+    assert!(!view("shop.order").is_within(view("shop.order.Placed")));
+}
+
+/// Given two unrelated paths, When asked, Then neither is within the other.
+#[test]
+fn is_within_is_false_for_unrelated_paths() {
+    assert!(!view("shop.order").is_within(view("shop.projection")));
+    assert!(!view("shop.projection").is_within(view("shop.order")));
+}
+
+// Family::is_within keeps its segment-boundary answer on the view
+
+/// Given the families of two paths, When one is asked whether it lies within
+/// the other, Then the answer is decided on segment boundaries, as before.
+#[test]
+fn family_is_within_is_decided_on_segment_boundaries() {
+    let outbox = EventType::new("shop.order.outbox.Told");
+    let order = EventType::new("shop.order.Placed");
+    let orderx = EventType::new("shop.orderx.Placed");
+    let projection = EventType::new("shop.projection.Moved");
+
+    assert!(outbox.family().is_within(order.family()));
+    assert!(order.family().is_within(order.family()));
+    assert!(!orderx.family().is_within(order.family()));
+    assert!(!order.family().is_within(outbox.family()));
+    assert!(!order.family().is_within(projection.family()));
+}
+
+// Eq / Hash / Ord — on the canonical bytes
+
+/// Given the same path reached through two entrances, one a `'static` literal
+/// and one a runtime `String`, When compared, Then they are equal and hash
+/// equally — equality is on the bytes, not on where they live.
+#[test]
+fn equality_and_hash_are_on_the_bytes_not_the_address() {
+    let runtime = String::from("saga.upstream.OrderEvent");
+    let declared = EventType::new("saga.upstream.OrderEvent");
+    let parsed = view(&runtime);
+
+    assert_eq!(declared, parsed);
+    assert_eq!(hash_of(declared), hash_of(parsed));
+}
+
+/// Given two paths differing only in the type name, or only in the family, When
+/// compared, Then they are not equal.
+#[test]
+fn paths_differing_in_either_part_are_not_equal() {
+    let order_event = EventType::new("saga.upstream.OrderEvent");
+
+    assert_ne!(order_event, EventType::new("saga.upstream.PaymentEvent"));
+    assert_ne!(order_event, EventType::new("saga.downstream.OrderEvent"));
+}
+
+/// Given distinct paths, When inserted into a `HashSet`, Then each is a
+/// distinct member, and inserting one again adds nothing.
+#[test]
+fn a_hash_set_distinguishes_paths() {
+    let mut set: HashSet<&EventType> = EVERY_SHAPE.into_iter().collect();
+    set.insert(view("shop.Opened"));
 
     assert_eq!(set.len(), 3);
 }
 
-// Display — `family.TypeName`, one way
-
-/// Given an EventType with a non-empty family, When formatted, Then it renders
-/// `family.TypeName`.
+/// Given a set of paths, When sorted as `EventType`s and as `str`s, Then the
+/// two orders agree — ordering is the canonical bytes' ordering.
 #[test]
-fn display_renders_family_and_type_name() {
-    let et = EventType::new(
-        Family::new("shop.order.outbox"),
-        TypeName::new("TellRequested"),
+fn ordering_is_the_ordering_of_the_canonical_text() {
+    let texts = [
+        "shop.order.b",
+        "shop.Order.a",
+        "shop.order",
+        "a.Z",
+        "a.a",
+        "Z",
+    ];
+
+    let mut as_views: Vec<&EventType> = texts.iter().copied().map(view).collect();
+    as_views.sort();
+    let mut as_text = texts.to_vec();
+    as_text.sort();
+
+    let sorted_views: Vec<&str> = as_views.iter().map(|et| et.as_str()).collect();
+    assert_eq!(sorted_views, as_text);
+}
+
+// Display / Debug — the path, one way
+
+/// Given a path of every shape, When displayed, Then it renders as the
+/// canonical path, with no prefix for an empty family.
+#[test]
+fn display_renders_the_canonical_path() {
+    assert_eq!(
+        EventType::new("shop.order.outbox.TellRequested").to_string(),
+        "shop.order.outbox.TellRequested"
     );
-    assert_eq!(et.to_string(), "shop.order.outbox.TellRequested");
-}
-
-/// Given an EventType with an empty family, When formatted, Then the family
-/// prefix (and its dot) is omitted.
-#[test]
-fn display_omits_prefix_for_empty_family() {
-    let et = EventType::new(Family::new(""), TypeName::new("Incremented"));
-    assert_eq!(et.to_string(), "Incremented");
-}
-
-// const usability & Copy — required for `const EVENT_TYPE` definitions
-
-const CONST_EVENT: EventType =
-    EventType::new(Family::new("shop.order.outbox"), TypeName::new("Scheduled"));
-
-/// Given an EventType built in const context, When used at runtime, Then its
-/// const constructor produced the expected components (const fn contract).
-#[test]
-fn const_constructors_are_usable_in_const_context() {
-    assert_eq!(CONST_EVENT.type_name(), TypeName::new("Scheduled"));
-    assert_eq!(CONST_EVENT.family(), Family::new("shop.order.outbox"));
-}
-
-// Component constructor invariants — invalid inputs must be rejected
-
-/// Given a TypeName containing a dot, When constructed, Then it panics.
-///
-/// A dotted type name is what would make the grammar ambiguous: the reader
-/// splits on the last segment, so a type name spanning two segments could be
-/// read as a deeper family and a shorter name.
-#[test]
-#[should_panic]
-fn type_name_with_dot_panics() {
-    let _ = TypeName::new("Order.Event");
-}
-
-/// Given an empty TypeName, When constructed, Then it panics because an empty
-/// segment would break the round-trip contract.
-#[test]
-#[should_panic]
-fn type_name_empty_panics() {
-    let _ = TypeName::new("");
-}
-
-/// Given a Family with consecutive dots (empty segment), When constructed, Then
-/// it panics because every segment must be non-empty.
-#[test]
-#[should_panic]
-fn family_with_consecutive_dots_panics() {
-    let _ = Family::new("a..b");
-}
-
-/// Given a Family with a leading dot, When constructed, Then it panics because
-/// the first segment would be empty.
-#[test]
-#[should_panic]
-fn family_with_leading_dot_panics() {
-    let _ = Family::new(".a");
-}
-
-/// Given a Family with a trailing dot, When constructed, Then it panics because
-/// the last segment would be empty.
-#[test]
-#[should_panic]
-fn family_with_trailing_dot_panics() {
-    let _ = Family::new("a.");
-}
-
-// Round-trip via MaterializedPath
-
-/// Pinned contract: EventType round-trips as a Materialized Path.
-///
-/// - **Serialise**: `event_type.to_path().to_string()` → canonical wire string.
-/// - **Parse**: `wire.parse::<MaterializedPath>()` → owned path.
-/// - **Round-trip**: reparsed path equals the projected path (Eq).
-#[test]
-fn event_type_round_trips_as_materialized_path() {
-    for et in every_shape() {
-        let path = et.to_path();
-        let wire = path.to_string();
-        // wire string must equal Display rendering
-        assert_eq!(wire, et.to_string(), "wire != Display for {et:?}");
-        // re-parsing the wire string recovers the same MaterializedPath
-        let reparsed = wire
-            .parse::<MaterializedPath>()
-            .unwrap_or_else(|_| panic!("must re-parse `{wire}`"));
-        assert_eq!(reparsed, path, "round-trip failed for {et:?}");
+    assert_eq!(EventType::new("Incremented").to_string(), "Incremented");
+    for et in EVERY_SHAPE {
+        assert_eq!(et.to_string(), et.as_str());
     }
 }
 
-// ParsedEventType — component-level round-trip
-
-/// Given an EventType of any shape, When its canonical wire string is parsed
-/// back via `ParsedEventType::from_path`, Then the recovered components equal
-/// the ones the EventType was declared with.
+/// Given a path, When debug-formatted, Then the output shows the path — a
+/// failing assertion names the event type as it is written down.
 #[test]
-fn parsed_event_type_round_trips_every_shape() {
-    for et in every_shape() {
-        let expected = ParsedEventType::from(et);
+fn debug_shows_the_path() {
+    let debugged = format!("{:?}", EventType::new("shop.order.Placed"));
 
-        let wire = et.to_path().to_string();
-        let path: MaterializedPath = wire.parse().expect("canonical wire string must parse");
-        let parsed = ParsedEventType::from_path(path);
+    assert!(
+        debugged.contains("shop.order.Placed"),
+        "Debug must print the path, and it printed {debugged:?}"
+    );
+}
 
-        assert_eq!(parsed, expected, "component round-trip failed for {wire:?}");
-        assert_eq!(parsed.family, et.family().as_str());
-        assert_eq!(parsed.type_name, et.type_name().as_str());
+// The shape rule, through the runtime view entrance
+
+/// Shapes every entrance accepts: one segment, several segments, and names
+/// that only look like the reserved root (the runtime entrance does not refuse
+/// the namespace, so a reserved path is accepted here too).
+const ACCEPTED: &[&str] = &[
+    "a",
+    "Opened",
+    "a.b",
+    "shop.order.Placed",
+    "shop.order.outbox.TellRequested",
+    "nitinolx.Opened",
+    "nitinol.saga.Outbox",
+];
+
+/// Shapes every entrance refuses, with the position of the first empty
+/// segment (`None` for the empty string).
+const REFUSED: &[(&str, Option<usize>)] = &[
+    ("", None),
+    (".", Some(0)),
+    (".a", Some(0)),
+    ("a.", Some(1)),
+    ("a..b", Some(1)),
+    ("a.b..c", Some(2)),
+    ("..", Some(0)),
+];
+
+/// Given every accepted shape, When it goes through `try_from_str`, Then it is
+/// accepted and the view reads back exactly the input.
+#[test]
+fn try_from_str_accepts_every_well_formed_path_unchanged() {
+    for input in ACCEPTED {
+        let et = EventType::try_from_str(input)
+            .unwrap_or_else(|refused| panic!("{input:?} is well formed: {refused}"));
+        assert_eq!(et.as_str(), *input);
     }
 }
 
-/// Given a single-segment path (an event type with no family), When it is
-/// decomposed, Then the family is empty and the one segment is the type name.
+/// Given every refused shape, When it goes through `try_from_str`, Then it is
+/// refused as `Empty` (empty input) or as `EmptySegment` carrying the input and
+/// the position of its first empty segment.
 #[test]
-fn a_single_segment_path_decomposes_to_an_empty_family() {
-    let path: MaterializedPath = "Bare".parse().expect("a single segment parses");
-    let parsed = ParsedEventType::from_path(path);
+fn try_from_str_refuses_every_malformed_path_with_its_reason() {
+    for (input, position) in REFUSED {
+        let refused = EventType::try_from_str(input)
+            .expect_err("a path that is empty or has an empty segment is not canonical");
 
-    assert_eq!(parsed.family, "");
-    assert_eq!(parsed.type_name, "Bare");
+        match (&refused, position) {
+            (EventTypeParseError::Empty, None) => {}
+            (
+                EventTypeParseError::EmptySegment {
+                    input: carried,
+                    index,
+                },
+                Some(position),
+            ) => {
+                assert_eq!(carried, input, "the refusal carries the input it refused");
+                assert_eq!(index, position, "{input:?} is empty at segment {position}");
+            }
+            (other, expected) => panic!(
+                "{input:?} must be refused as {} and was refused as {other:?}",
+                if expected.is_some() {
+                    "EmptySegment"
+                } else {
+                    "Empty"
+                }
+            ),
+        }
+    }
 }
 
-/// Given a ParsedEventType, When formatted, Then its Display matches the
-/// original EventType's Display (canonical string form is identical).
+/// Given a path built at run time from a runtime `String`, When it goes through
+/// `try_from_str`, Then the view borrows from that string — no `'static` input
+/// is needed on the runtime entrance.
 #[test]
-fn parsed_event_type_display_matches_event_type_display() {
-    for et in every_shape() {
-        let parsed = ParsedEventType::from(et);
-        assert_eq!(parsed.to_string(), et.to_string(), "Display mismatch");
+fn try_from_str_borrows_a_runtime_string() {
+    let owned = format!("{}.{}", "shop.order", "Placed");
+    let et = EventType::try_from_str(&owned).expect("a runtime string forms a valid path");
+
+    assert_eq!(et, EventType::new("shop.order.Placed"));
+}
+
+// The shape rule, through the `const` entrance: a refusal is a panic
+
+/// Given every shape `try_from_str` accepts outside the reserved namespace,
+/// When it is passed to `new`, Then `new` accepts it unchanged — the two
+/// entrances share one shape rule.
+#[test]
+fn new_accepts_every_well_formed_path_outside_the_reserved_namespace() {
+    const OUTSIDE: &[&str] = &[
+        "a",
+        "Opened",
+        "a.b",
+        "shop.order.Placed",
+        "shop.order.outbox.TellRequested",
+        "nitinolx.Opened",
+    ];
+    for input in OUTSIDE {
+        assert_eq!(EventType::new(input).as_str(), *input);
     }
+}
+
+/// Given every shape `try_from_str` refuses, When it is passed to `new` at run
+/// time, Then `new` panics — the shape rule is the same on every entrance.
+#[test]
+fn new_panics_on_every_malformed_path() {
+    for (input, _) in REFUSED {
+        let refused = std::panic::catch_unwind(|| EventType::new(input));
+        assert!(
+            refused.is_err(),
+            "{input:?} is not a canonical path, and `new` accepted it"
+        );
+    }
+}
+
+/// Given a path with consecutive dots, When `new` is called with it at run
+/// time, Then it panics at run time rather than producing a view of a
+/// malformed path.
+#[test]
+#[should_panic]
+fn new_with_consecutive_dots_panics_at_run_time() {
+    let _ = EventType::new("a..b");
+}
+
+/// Given an empty path, When `new` is called with it at run time, Then it
+/// panics: an empty path has no type name.
+#[test]
+#[should_panic]
+fn new_with_an_empty_path_panics_at_run_time() {
+    let _ = EventType::new("");
 }

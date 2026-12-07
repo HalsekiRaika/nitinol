@@ -77,6 +77,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   content type and revision a row was appended with come back unchanged — and
   `ENV-2`, run by `snapshot::verify` — the snapshot type, content type and
   revision a snapshot was saved with come back unchanged from `load_latest`.
+- (`nitinol-contract`): `EventType::try_from_str(&str)`, the view of a runtime
+  string when it is a canonical path, refused as an `EventTypeParseError`
+  otherwise. It applies the same shape rule as `EventType::new` and
+  `MaterializedPath`'s `FromStr`, and does not refuse the reserved namespace.
+- (`nitinol-contract`): `MaterializedPath` is the owned form of an
+  `EventType`: `Deref<Target = EventType>`, `Borrow<EventType>`,
+  `AsRef<EventType>`, `From<&EventType>`, and `ToOwned` on `EventType`
+  (`EVENT_TYPE.to_owned()`). Both compare, hash and order as the path's text
+  does, so a map keyed by either is looked up with the other without
+  allocating, and a row is matched to a declaration with `==`.
+- (`nitinol-contract`): `EventType::as_str`, `is_within` (on segment
+  boundaries) and `segments`, also reached from a `MaterializedPath` through
+  `Deref`.
 
 ### Changed
 
@@ -150,6 +163,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `revision` filled per `event_type`; `application/octet-stream` at revision 1
   is the value for a row whose format nobody can state, and reading such a row
   stops with `ContentTypeMismatch`.
+- **BREAKING** (`nitinol-contract`, `nitinol-eventsource`): `EventType` is an
+  unsized view of a canonical path, `#[repr(transparent)] struct
+  EventType(str)`, and a declaration is a `&'static EventType`: `Event::EVENT_TYPE`,
+  `Snapshot::SNAPSHOT_TYPE` and `SystemEvent::EVENT_TYPE` are
+  `&'static EventType`. It is built from one literal,
+  `EventType::new("shop.order.Placed")`, which refuses a malformed path and
+  the `nitinol` reserved namespace while the constant is evaluated; called at
+  run time it panics instead, and a runtime string is read with
+  `EventType::try_from_str` or parsed into a `MaterializedPath`.
+  `family()` and `type_name()` return the `&Family` and `&TypeName` views the
+  path divides into.
+- **BREAKING** (`nitinol-contract`): `Family::new`, `TypeName::new`,
+  `ParsedEventType`, `MatchesEventType`, `MaterializedPath::matches_type` and
+  `MaterializedPath::matches` are removed. Compare a row with a declaration
+  with `row.event_type == E::EVENT_TYPE`, and read the components of a path
+  with `family()` and `type_name()`.
+- **BREAKING** (`nitinol-contract`): `MaterializedPathParseError` is renamed
+  `EventTypeParseError`; its variants and messages are unchanged.
+- **BREAKING** (`nitinol-contract`): `EventRegistryEntry::event` and
+  `EventRegistryEntry::snapshot` take `path: &'static EventType`, and
+  `EventRegistryEntry::path()` returns one.
+- **BREAKING** (`nitinol-persistence`): `AppendingEvent.event_type` is a
+  `&'static EventType`, `AppendObserver::appended` takes
+  `types: &[&'static EventType]`, `EventRegistry::lookup` takes the path as
+  `&EventType` (a declaration, or `&*row.event_type`), and
+  `LoadQuery::by_event_type` takes `&EventType`.
 
 ## [0.10.0] - 2026-12-03
 

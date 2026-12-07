@@ -369,7 +369,7 @@ where
                 sequence: self.sequence,
                 payload,
                 created_at: jiff::Timestamp::now(),
-                snapshot_type: <A::Snapshot as Snapshot>::SNAPSHOT_TYPE.to_path(),
+                snapshot_type: <A::Snapshot as Snapshot>::SNAPSHOT_TYPE.to_owned(),
                 content_type: <<A::Snapshot as Snapshot>::Codec as Format>::CONTENT_TYPE
                     .as_str()
                     .to_owned(),

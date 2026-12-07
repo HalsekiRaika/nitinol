@@ -19,11 +19,9 @@
 //! [`MaterializedPath::is_within`]: nitinol_persistence::MaterializedPath::is_within
 
 use nitinol_persistence::__private::{
-    event_registry_from_entries, reserved_event_registry_entry, reserved_family,
+    event_registry_from_entries, reserved_event_registry_entry, reserved_event_type,
 };
-use nitinol_persistence::{
-    AggregateId, DeclarationKind, EventRegistryEntry, EventType, Family, MediaType, TypeName,
-};
+use nitinol_persistence::{AggregateId, DeclarationKind, EventRegistryEntry, EventType, MediaType};
 
 /// The format these hand-placed entries name; nothing here encodes a payload.
 const OCTETS: MediaType = MediaType::new("application/octet-stream");
@@ -85,8 +83,7 @@ fn id_constructors_accept_every_name_outside_the_reserved_namespace() {
 // surface: it exists so the records nitinol writes can carry the names nitinol
 // reserved, and for nothing else.
 
-const FRAMEWORK_FAMILY: Family = reserved_family("nitinol.saga");
-const FRAMEWORK_MARKER: EventType = EventType::new(FRAMEWORK_FAMILY, TypeName::new("outbox"));
+const FRAMEWORK_MARKER: &EventType = reserved_event_type("nitinol.saga.outbox");
 
 static FRAMEWORK_ENTRY: EventRegistryEntry = reserved_event_registry_entry(
     "reserved_namespace::OutboxEvent",
@@ -105,7 +102,7 @@ fn an_entry_built_by_the_framework_constructor_is_found_in_a_registry() {
         .lookup(
             DeclarationKind::Event,
             &"nitinol.saga.outbox"
-                .parse()
+                .parse::<nitinol_persistence::MaterializedPath>()
                 .expect("a framework record's path parses as a materialized path"),
         )
         .map(EventRegistryEntry::path);

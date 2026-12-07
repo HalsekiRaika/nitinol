@@ -49,7 +49,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{Aggregate, AggregateProxy, Decider, Decision, Event, Never, Query};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::InMemoryStore;
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaDelivery, SagaDeliveryError, SagaEffect, SagaId, SagaSubscribe,
@@ -83,10 +83,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.host.delivers"),
-        TypeName::new("OrderPlaced"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.host.delivers.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -97,10 +94,8 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.host.delivers"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType =
+        EventType::new("saga.host.delivers.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -110,8 +105,7 @@ struct Reserved {
 }
 
 impl Event for Reserved {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga.host.delivers"), TypeName::new("Reserved"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.host.delivers.Reserved");
     type Codec = JsonCodec;
 }
 

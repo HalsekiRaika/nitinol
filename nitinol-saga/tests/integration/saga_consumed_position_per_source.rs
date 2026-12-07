@@ -58,9 +58,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription};
 
@@ -109,7 +107,7 @@ fn encode_consumed_position(source: &str, sequence: u64, source_event_type: &str
 }
 
 fn consumed_position_of(event: &LoadedEvent) -> Option<PerSourceConsumedPayload> {
-    if !event.event_type.matches_type(CONSUMED_MARKER) {
+    if event.event_type != CONSUMED_MARKER {
         return None;
     }
     <PerSourceConsumedMarker as prost::Message>::decode(&event.payload[..])
@@ -119,7 +117,7 @@ fn consumed_position_of(event: &LoadedEvent) -> Option<PerSourceConsumedPayload>
 }
 
 /// The canonical path string a declared source is named by on the wire.
-fn source_path(event_type: EventType) -> String {
+fn source_path(event_type: &'static EventType) -> String {
     event_type.to_path().to_string()
 }
 
@@ -131,8 +129,7 @@ struct Alpha {
 }
 
 impl Event for Alpha {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("per_source_position"), TypeName::new("Alpha"));
+    const EVENT_TYPE: &'static EventType = EventType::new("per_source_position.Alpha");
     type Codec = JsonCodec;
 }
 
@@ -142,8 +139,7 @@ struct Beta {
 }
 
 impl Event for Beta {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("per_source_position"), TypeName::new("Beta"));
+    const EVENT_TYPE: &'static EventType = EventType::new("per_source_position.Beta");
     type Codec = JsonCodec;
 }
 
@@ -153,8 +149,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("per_source_position"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("per_source_position.Noted");
     type Codec = JsonCodec;
 }
 
@@ -216,7 +211,7 @@ async fn append_raw(
     store: &Journal,
     stream_key: &str,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
     content_type: MediaType,
     revision: u32,
     payload: Bytes,

@@ -73,13 +73,9 @@ use serde::{Deserialize, Serialize};
 use nitinol::saga::SagaSubscribe;
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
-use nitinol_persistence::__private::reserved_family;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, ParsedEventType,
-    TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription};
 
@@ -91,8 +87,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("decode_skip"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("decode_skip.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -102,8 +97,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("decode_skip"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("decode_skip.Noted");
     type Codec = JsonCodec;
 }
 
@@ -219,12 +213,10 @@ fn positions(events: &[LoadedEvent]) -> Vec<ConsumedFactPayload> {
 /// written under a new name, or alongside the position of a record that *was*
 /// readable, is what this is here to catch.
 fn unexpected_framework_rows(events: &[LoadedEvent]) -> Vec<String> {
-    let reserved = reserved_family("nitinol.saga");
     events
         .iter()
         .filter(|e| {
-            ParsedEventType::from_path(e.event_type.clone()).family == reserved.as_str()
-                && !e.event_type.matches_type(CONSUMED_MARKER)
+            e.event_type.family().as_str() == "nitinol.saga" && e.event_type != CONSUMED_MARKER
         })
         .map(|e| format!("{}@{}", e.event_type, e.sequence))
         .collect()

@@ -178,7 +178,7 @@ where
             return BatchRecord::Skipped { position };
         }
 
-        match self.handlers.get(&loaded.event_type) {
+        match self.handlers.get(&*loaded.event_type) {
             Some(handler) => BatchRecord::ToProject {
                 position,
                 item: (Arc::clone(handler), loaded),
@@ -367,7 +367,7 @@ mod tests {
     use async_trait::async_trait;
     use bytes::Bytes;
     use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore};
-    use nitinol_persistence::{EventType, Family, TypeName};
+    use nitinol_persistence::EventType;
     use nitinol_runtime::{ProcessSystem, Props};
 
     use crate::codec::{Codec, Format, MediaType};
@@ -397,10 +397,7 @@ mod tests {
     }
 
     impl Event for Noted {
-        const EVENT_TYPE: EventType = EventType::new(
-            Family::new("projector.process.test"),
-            TypeName::new("Noted"),
-        );
+        const EVENT_TYPE: &'static EventType = EventType::new("projector.process.test.Noted");
 
         type Codec = UnitCodec;
     }
@@ -476,7 +473,7 @@ mod tests {
             stream_key: stream.as_str().to_owned(),
             sequence: 3,
             global_sequence: 3,
-            event_type: Noted::EVENT_TYPE.to_path(),
+            event_type: Noted::EVENT_TYPE.to_owned(),
             content_type: UnitCodec::CONTENT_TYPE.as_str().to_owned(),
             revision: Noted::REVISION,
             payload: Bytes::new(),

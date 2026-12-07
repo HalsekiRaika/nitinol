@@ -1,8 +1,5 @@
 use bytes::{BufMut, Bytes, BytesMut};
-use nitinol_contract::{Codec, Event, EventType, Family, Format, MediaType, TypeName};
-
-const FAMILY: Family = Family::new("conformance.ledger");
-const TYPE_NAME: TypeName = TypeName::new("fact");
+use nitinol_contract::{Codec, Event, EventType, Format, MediaType};
 
 /// What happened to the ledger.
 ///
@@ -29,7 +26,7 @@ pub enum LedgerEvent {
 }
 
 impl Event for LedgerEvent {
-    const EVENT_TYPE: EventType = EventType::new(FAMILY, TYPE_NAME);
+    const EVENT_TYPE: &'static EventType = EventType::new("conformance.ledger.fact");
 
     type Codec = LedgerCodec;
 }
