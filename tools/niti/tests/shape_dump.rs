@@ -1,0 +1,728 @@
+//! `niti shape dump` run against the fixture workspace in `tests/fixture`.
+//!
+//! Each test edits the shared fixture copy and compares the documents written
+//! before and after the edit, or reads one run's documents against the
+//! normalisation rules.
+
+#[path = "common/fixture.rs"]
+mod fixture;
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+
+use fixture::{before_info, info_lines, shape_body, Fixture, TOOLCHAIN};
+use sha2::{Digest, Sha256};
+
+const ACCOUNT_OPENED: &str = "event.fixture.account.opened.shape";
+const LEDGER_MOVED: &str = "event.fixture.ledger.moved.shape";
+const ENVELOPE: &str = "event.fixture.Envelope.shape";
+const BALANCE: &str = "snapshot.fixture.Balance.shape";
+
+const ACCOUNT_RS: &str = "src/account.rs";
+const LIB_RS: &str = "src/lib.rs";
+const SHARED_LIB_RS: &str = "shared/src/lib.rs";
+
+const ACCOUNT_OPENED_SHAPE: &str = concat!(
+    "  struct\n",
+    "    field holder\n",
+    "      type alloc::string::String\n",
+    "    field balance\n",
+    "      prim u64\n",
+);
+
+fn document<'a>(documents: &'a std::collections::BTreeMap<String, String>, name: &str) -> &'a str {
+    documents.get(name).unwrap_or_else(|| {
+        panic!(
+            "no document {name}; written: {:?}",
+            documents.keys().collect::<Vec<_>>()
+        )
+    })
+}
+
+fn header(document: &str) -> Vec<&str> {
+    document.lines().take(3).collect()
+}
+
+/// Given the fixture's two members, one with a library and a binary of the
+/// same crate name, When the shapes are dumped, Then there is one file per
+/// declaration of a member, named `<kind>.<path>.shape`, and none for the
+/// declarations of the crates the members depend on.
+#[test]
+fn writes_one_document_per_member_declaration_named_by_kind_and_path() {
+    let fixture = Fixture::acquire();
+
+    let documents = fixture.dump_to_files();
+
+    assert_eq!(
+        documents.keys().map(String::as_str).collect::<Vec<_>>(),
+        vec![ENVELOPE, ACCOUNT_OPENED, LEDGER_MOVED, BALANCE],
+    );
+}
+
+/// The header states the kind and path, the revision the impl resolves to
+/// (the trait default when the impl omits it), and the content type of the
+/// declaration's own codec.
+#[test]
+fn header_states_kind_path_revision_and_codec_content_type() {
+    let fixture = Fixture::acquire();
+
+    let documents = fixture.dump_to_files();
+
+    assert_eq!(
+        header(document(&documents, ACCOUNT_OPENED)),
+        vec![
+            "event fixture.account.opened",
+            "revision: 1",
+            "content_type: application/x-niti-fixture",
+        ],
+    );
+    assert_eq!(
+        header(document(&documents, LEDGER_MOVED)),
+        vec![
+            "event fixture.ledger.moved",
+            "revision: 2",
+            "content_type: text/plain",
+        ],
+    );
+    assert_eq!(
+        header(document(&documents, BALANCE)),
+        vec![
+            "snapshot fixture.Balance",
+            "revision: 1",
+            "content_type: application/x-niti-shared",
+        ],
+    );
+}
+
+/// A struct is written without its name, its fields in declaration order, and
+/// a type from outside the workspace by its defining crate's path.
+#[test]
+fn struct_shape_lists_fields_in_declaration_order() {
+    let fixture = Fixture::acquire();
+
+    let documents = fixture.dump_to_files();
+
+    assert_eq!(
+        shape_body(document(&documents, ACCOUNT_OPENED)),
+        ACCOUNT_OPENED_SHAPE
+    );
+}
+
+/// A type of another workspace member is expanded like a local one; a type
+/// from outside the workspace is named, with its generic arguments beneath it.
+#[test]
+fn member_type_is_expanded_and_outside_type_is_named_with_its_arguments() {
+    let fixture = Fixture::acquire();
+
+    let documents = fixture.dump_to_files();
+
+    assert_eq!(
+        shape_body(document(&documents, LEDGER_MOVED)),
+        concat!(
+            "  struct\n",
+            "    field amount\n",
+            "      struct\n",
+            "        field 0\n",
+            "          prim u64\n",
+            "    field memo\n",
+            "      type core::option::Option\n",
+            "        arg 0\n",
+            "          prim u64\n",
+        ),
+    );
+}
+
+/// A generic declaration's type parameter is written by position.
+#[test]
+fn generic_parameter_is_written_by_position() {
+    let fixture = Fixture::acquire();
+
+    let documents = fixture.dump_to_files();
+
+    assert_eq!(
+        shape_body(document(&documents, ENVELOPE)),
+        concat!("  struct\n", "    field body\n", "      param 0\n"),
+    );
+}
+
+/// `shape_sha256` is the SHA-256 of the bytes from the line after `shape:` up
+/// to the `info:` line.
+#[test]
+fn shape_sha256_is_the_digest_of_the_shape_body() {
+    let fixture = Fixture::acquire();
+
+    let documents = fixture.dump_to_files();
+
+    for (name, document) in &documents {
+        let mut expected = String::new();
+        for byte in Sha256::digest(shape_body(document).as_bytes()) {
+            write!(expected, "{byte:02x}").expect("write to a String");
+        }
+        let stated = document
+            .lines()
+            .find_map(|line| line.strip_prefix("shape_sha256: "))
+            .unwrap_or_else(|| panic!("{name} has no shape_sha256 line"));
+        assert!(
+            stated.eq_ignore_ascii_case(&expected),
+            "{name}: stated {stated}, computed {expected}"
+        );
+    }
+}
+
+/// Every document is LF-separated, indented by two spaces per level, without
+/// trailing whitespace, and laid out as header, `shape:`, `info:`.
+#[test]
+fn documents_are_laid_out_with_lf_two_space_indent_and_no_trailing_whitespace() {
+    let fixture = Fixture::acquire();
+
+    let documents = fixture.dump_to_files();
+
+    for (name, document) in &documents {
+        assert!(!document.contains('\r'), "{name} contains a CR");
+        for line in document.lines() {
+            assert_eq!(line, line.trim_end(), "{name}: trailing whitespace");
+            let indent = line.len() - line.trim_start_matches(' ').len();
+            assert_eq!(indent % 2, 0, "{name}: odd indentation in `{line}`");
+            assert!(
+                !line.trim_start_matches(' ').starts_with('\t'),
+                "{name}: tab indentation in `{line}`"
+            );
+        }
+        let lines: Vec<&str> = document.lines().collect();
+        assert!(lines[1].starts_with("revision: "), "{name}: {lines:?}");
+        assert!(lines[2].starts_with("content_type: "), "{name}: {lines:?}");
+        assert!(lines[3].starts_with("shape_sha256: "), "{name}: {lines:?}");
+        assert_eq!(lines[4], "shape:", "{name}: {lines:?}");
+        assert!(lines.contains(&"info:"), "{name}: {lines:?}");
+    }
+}
+
+/// `info:` names the Rust type, the codec type and the declaring crate.
+#[test]
+fn info_names_the_rust_type_the_codec_and_the_crate() {
+    let fixture = Fixture::acquire();
+
+    let documents = fixture.dump_to_files();
+
+    let info = info_lines(document(&documents, ACCOUNT_OPENED));
+    for expected in [
+        "  type: niti_fixture::account::AccountOpened",
+        "  codec: niti_fixture::FixtureCodec",
+        "  crate: niti_fixture",
+    ] {
+        assert!(info.contains(&expected), "missing `{expected}` in {info:?}");
+    }
+}
+
+/// (1) A doc comment on a field does not change the document.
+#[test]
+fn doc_comment_on_a_field_leaves_the_document_unchanged() {
+    let fixture = Fixture::acquire();
+    let before = fixture.dump_to_files();
+
+    fixture.edit(
+        ACCOUNT_RS,
+        "    pub holder: String,\n",
+        "    /// Who the account was opened for.\n    pub holder: String,\n",
+    );
+    let after = fixture.dump_to_files();
+
+    assert_eq!(
+        document(&before, ACCOUNT_OPENED),
+        document(&after, ACCOUNT_OPENED)
+    );
+    assert_eq!(
+        shape_body(document(&after, ACCOUNT_OPENED)),
+        ACCOUNT_OPENED_SHAPE
+    );
+}
+
+/// (2) Renaming the type leaves everything but `info:` unchanged.
+#[test]
+fn renaming_the_type_leaves_the_document_before_info_unchanged() {
+    let fixture = Fixture::acquire();
+    let before = fixture.dump_to_files();
+
+    fixture.edit(
+        ACCOUNT_RS,
+        "pub struct AccountOpened {",
+        "pub struct AccountStarted {",
+    );
+    fixture.edit(
+        ACCOUNT_RS,
+        "impl Event for AccountOpened {",
+        "impl Event for AccountStarted {",
+    );
+    let after = fixture.dump_to_files();
+
+    let after_document = document(&after, ACCOUNT_OPENED);
+    assert!(
+        info_lines(after_document).contains(&"  type: niti_fixture::account::AccountStarted"),
+        "the second run must have read the renamed type:\n{after_document}"
+    );
+    assert_eq!(
+        before_info(document(&before, ACCOUNT_OPENED)),
+        before_info(after_document)
+    );
+}
+
+/// (2) Moving the type to another module leaves everything but `info:`
+/// unchanged.
+#[test]
+fn moving_the_type_to_another_module_leaves_the_document_before_info_unchanged() {
+    let fixture = Fixture::acquire();
+    let before = fixture.dump_to_files();
+
+    fixture.edit(
+        LIB_RS,
+        "pub mod account;",
+        "pub mod books {\n    pub mod account;\n}",
+    );
+    fixture.move_file(ACCOUNT_RS, "src/books/account.rs");
+    let after = fixture.dump_to_files();
+
+    let after_document = document(&after, ACCOUNT_OPENED);
+    assert!(
+        info_lines(after_document).contains(&"  type: niti_fixture::books::account::AccountOpened"),
+        "the second run must have read the moved type:\n{after_document}"
+    );
+    assert_eq!(
+        before_info(document(&before, ACCOUNT_OPENED)),
+        before_info(after_document)
+    );
+}
+
+/// (3) Renaming a field changes the shape, by the field's name only.
+#[test]
+fn renaming_a_field_changes_the_shape() {
+    let fixture = Fixture::acquire();
+    let before = fixture.dump_to_files();
+
+    fixture.edit(
+        ACCOUNT_RS,
+        "    pub holder: String,\n",
+        "    pub owner: String,\n",
+    );
+    let after = fixture.dump_to_files();
+
+    assert_ne!(
+        before_info(document(&before, ACCOUNT_OPENED)),
+        before_info(document(&after, ACCOUNT_OPENED))
+    );
+    assert_eq!(
+        shape_body(document(&after, ACCOUNT_OPENED)),
+        ACCOUNT_OPENED_SHAPE.replace("field holder", "field owner"),
+    );
+}
+
+/// (4) Adding `#[serde(rename = "…")]` to a field adds exactly one
+/// `@serde(rename = "…")` line to the shape.
+#[test]
+fn serde_rename_adds_one_attribute_line() {
+    let fixture = Fixture::acquire();
+    let before = fixture.dump_to_files();
+
+    fixture.edit(
+        ACCOUNT_RS,
+        "    pub holder: String,\n",
+        "    #[serde(rename = \"owner\")]\n    pub holder: String,\n",
+    );
+    let after = fixture.dump_to_files();
+
+    let before_shape: Vec<&str> = shape_body(document(&before, ACCOUNT_OPENED))
+        .lines()
+        .collect();
+    let mut after_shape: Vec<&str> = shape_body(document(&after, ACCOUNT_OPENED))
+        .lines()
+        .collect();
+    let attribute_lines: Vec<usize> = after_shape
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.trim_start() == r#"@serde(rename = "owner")"#)
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(
+        attribute_lines.len(),
+        1,
+        "one `@serde(rename = \"owner\")` line in {after_shape:#?}"
+    );
+    after_shape.remove(attribute_lines[0]);
+    assert_eq!(before_shape, after_shape);
+}
+
+/// (4) Adding `#[serde(rename = "…")]` to the struct itself adds exactly one
+/// `@serde(rename = "…")` line, beneath `struct` and ahead of the fields.
+#[test]
+fn serde_rename_on_a_struct_adds_one_attribute_line() {
+    let fixture = Fixture::acquire();
+
+    fixture.edit(
+        ACCOUNT_RS,
+        "pub struct AccountOpened {",
+        "#[serde(rename = \"Renamed\")]\npub struct AccountOpened {",
+    );
+    let after = fixture.dump_to_files();
+
+    assert_eq!(
+        shape_body(document(&after, ACCOUNT_OPENED)),
+        ACCOUNT_OPENED_SHAPE.replace("  struct\n", "  struct\n    @serde(rename = \"Renamed\")\n"),
+    );
+}
+
+const AMOUNT_NEWTYPE: &str =
+    "#[derive(Clone, Serialize, Deserialize)]\npub struct Amount(pub u64);\n\nimpl Event for AccountOpened {";
+
+/// (5) Giving a field a newtype in place of its type changes the shape, and
+/// the newtype is expanded.
+#[test]
+fn wrapping_a_field_in_a_newtype_changes_the_shape() {
+    let fixture = Fixture::acquire();
+    let before = fixture.dump_to_files();
+
+    fixture.edit(ACCOUNT_RS, "impl Event for AccountOpened {", AMOUNT_NEWTYPE);
+    fixture.edit(
+        ACCOUNT_RS,
+        "    pub balance: u64,\n",
+        "    pub balance: Amount,\n",
+    );
+    let after = fixture.dump_to_files();
+
+    assert_ne!(
+        before_info(document(&before, ACCOUNT_OPENED)),
+        before_info(document(&after, ACCOUNT_OPENED))
+    );
+    assert_eq!(
+        shape_body(document(&after, ACCOUNT_OPENED)),
+        concat!(
+            "  struct\n",
+            "    field holder\n",
+            "      type alloc::string::String\n",
+            "    field balance\n",
+            "      struct\n",
+            "        field 0\n",
+            "          prim u64\n",
+        ),
+    );
+}
+
+/// (5) Changing the type inside the newtype changes the declaration's shape
+/// although the declaration itself is untouched.
+#[test]
+fn changing_the_type_inside_a_newtype_changes_the_declaration_shape() {
+    let fixture = Fixture::acquire();
+    fixture.edit(ACCOUNT_RS, "impl Event for AccountOpened {", AMOUNT_NEWTYPE);
+    fixture.edit(
+        ACCOUNT_RS,
+        "    pub balance: u64,\n",
+        "    pub balance: Amount,\n",
+    );
+    let before = fixture.dump_to_files();
+
+    fixture.edit(
+        ACCOUNT_RS,
+        "pub struct Amount(pub u64);",
+        "pub struct Amount(pub u32);",
+    );
+    let after = fixture.dump_to_files();
+
+    assert_ne!(
+        before_info(document(&before, ACCOUNT_OPENED)),
+        before_info(document(&after, ACCOUNT_OPENED))
+    );
+    assert_eq!(
+        shape_body(document(&after, ACCOUNT_OPENED)),
+        concat!(
+            "  struct\n",
+            "    field holder\n",
+            "      type alloc::string::String\n",
+            "    field balance\n",
+            "      struct\n",
+            "        field 0\n",
+            "          prim u32\n",
+        ),
+    );
+}
+
+const WRAPPED_AMOUNT: &str = "#[derive(Clone, Serialize, Deserialize)]\npub struct Wrap<T>(pub T);\n\npub type Amount = Wrap<Wrap<u64>>;\n\nimpl Event for AccountOpened {";
+
+/// (5) One generic ADT nested in itself with other arguments is two levels of
+/// expansion, not a recursion: the type at the bottom is written, and changing
+/// it changes the shape.
+#[test]
+fn a_generic_type_nested_in_itself_is_expanded_not_taken_for_recursion() {
+    let fixture = Fixture::acquire();
+    fixture.edit(ACCOUNT_RS, "impl Event for AccountOpened {", WRAPPED_AMOUNT);
+    fixture.edit(
+        ACCOUNT_RS,
+        "    pub balance: u64,\n",
+        "    pub balance: Amount,\n",
+    );
+    let before = fixture.dump_to_files();
+
+    fixture.edit(ACCOUNT_RS, "Wrap<Wrap<u64>>", "Wrap<Wrap<u32>>");
+    let after = fixture.dump_to_files();
+
+    let shape = |bottom: &str| {
+        format!(
+            concat!(
+                "  struct\n",
+                "    field holder\n",
+                "      type alloc::string::String\n",
+                "    field balance\n",
+                "      struct\n",
+                "        field 0\n",
+                "          struct\n",
+                "            field 0\n",
+                "              prim {}\n",
+            ),
+            bottom
+        )
+    };
+    assert_eq!(shape_body(document(&before, ACCOUNT_OPENED)), shape("u64"));
+    assert_eq!(shape_body(document(&after, ACCOUNT_OPENED)), shape("u32"));
+    assert_ne!(
+        before_info(document(&before, ACCOUNT_OPENED)),
+        before_info(document(&after, ACCOUNT_OPENED))
+    );
+}
+
+/// A path with a control character is refused, naming the declaration, with
+/// exit code 2.
+#[test]
+fn a_path_with_a_control_character_exits_2_naming_the_declaration() {
+    let fixture = Fixture::acquire();
+    fixture.edit(
+        LIB_RS,
+        "EventType::new(\"fixture.ledger.moved\")",
+        "EventType::new(\"fixture.ledger.moved\\r\\n\")",
+    );
+
+    let output = fixture.niti(&[]).output().expect("start niti");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "stderr:\n{stderr}");
+    assert!(
+        stderr.contains("invalid declaration identity: ")
+            && stderr.contains("LedgerMoved: path contains a control character"),
+        "stderr:\n{stderr}"
+    );
+}
+
+/// (7) A field of `Box<T>` is written as a field of `T`.
+#[test]
+fn boxed_field_is_documented_as_the_unboxed_field() {
+    let fixture = Fixture::acquire();
+    let before = fixture.dump_to_files();
+
+    fixture.edit(
+        ACCOUNT_RS,
+        "    pub balance: u64,\n",
+        "    pub balance: Box<u64>,\n",
+    );
+    let after = fixture.dump_to_files();
+
+    assert_eq!(
+        document(&before, ACCOUNT_OPENED),
+        document(&after, ACCOUNT_OPENED)
+    );
+    assert_eq!(
+        shape_body(document(&after, ACCOUNT_OPENED)),
+        ACCOUNT_OPENED_SHAPE
+    );
+}
+
+/// An enum is written by its variants with their `repr`, a type that contains
+/// itself as `recursive`, arrays, slices and tuples by their own lines, and
+/// references, `Arc` and `Cow` as what they point to. Doc comments and lint
+/// attributes are not recorded.
+#[test]
+fn enums_recursion_and_containers_are_written_by_their_own_rules() {
+    let fixture = Fixture::acquire();
+    fixture.edit(
+        LIB_RS,
+        "impl Event for LedgerMoved {",
+        concat!(
+            "#[derive(Clone)]\n",
+            "#[repr(u8)]\n",
+            "pub enum Direction {\n",
+            "    /// Into the ledger.\n",
+            "    In,\n",
+            "    Out {\n",
+            "        #[allow(dead_code)]\n",
+            "        at: u32,\n",
+            "    },\n",
+            "}\n",
+            "\n",
+            "#[derive(Clone)]\n",
+            "pub struct Chain {\n",
+            "    pub next: Option<Box<Chain>>,\n",
+            "}\n",
+            "\n",
+            "impl Event for LedgerMoved {",
+        ),
+    );
+    fixture.edit(
+        LIB_RS,
+        "    pub memo: Option<u64>,\n",
+        concat!(
+            "    pub memo: Option<u64>,\n",
+            "    pub direction: Direction,\n",
+            "    pub chain: Chain,\n",
+            "    pub tags: [u8; 4],\n",
+            "    pub refs: &'static [u16],\n",
+            "    pub pair: (bool, char),\n",
+            "    pub shared: std::sync::Arc<str>,\n",
+            "    pub text: std::borrow::Cow<'static, str>,\n",
+        ),
+    );
+
+    let documents = fixture.dump_to_files();
+
+    assert_eq!(
+        shape_body(document(&documents, LEDGER_MOVED)),
+        concat!(
+            "  struct\n",
+            "    field amount\n",
+            "      struct\n",
+            "        field 0\n",
+            "          prim u64\n",
+            "    field memo\n",
+            "      type core::option::Option\n",
+            "        arg 0\n",
+            "          prim u64\n",
+            "    field direction\n",
+            "      enum\n",
+            "        @repr(u8)\n",
+            "        variant In\n",
+            "        variant Out\n",
+            "          field at\n",
+            "            prim u32\n",
+            "    field chain\n",
+            "      struct\n",
+            "        field next\n",
+            "          type core::option::Option\n",
+            "            arg 0\n",
+            "              recursive 1\n",
+            "    field tags\n",
+            "      array 4\n",
+            "        prim u8\n",
+            "    field refs\n",
+            "      slice\n",
+            "        prim u16\n",
+            "    field pair\n",
+            "      tuple 2\n",
+            "        prim bool\n",
+            "        prim char\n",
+            "    field shared\n",
+            "      prim str\n",
+            "    field text\n",
+            "      prim str\n",
+        ),
+    );
+}
+
+/// Two runs over unchanged sources write the same bytes, and the second run
+/// still sees every declaration although nothing was edited in between.
+#[test]
+fn two_runs_over_unchanged_sources_write_identical_bytes() {
+    let fixture = Fixture::acquire();
+
+    let first = fixture.dump_to_stdout();
+    let second = fixture.dump_to_stdout();
+
+    assert!(
+        first.contains("event fixture.account.opened\n"),
+        "the first run wrote:\n{first}"
+    );
+    assert_eq!(first, second);
+}
+
+/// Without `--out` the documents `--out` would write are concatenated on
+/// stdout, with nothing else on it.
+#[test]
+fn stdout_carries_the_documents_out_writes_and_nothing_else() {
+    let fixture = Fixture::acquire();
+
+    let files = fixture.dump_to_files();
+    let stdout = fixture.dump_to_stdout();
+
+    let mut rest = stdout.clone();
+    for (name, document) in &files {
+        assert_eq!(
+            rest.matches(document.as_str()).count(),
+            1,
+            "{name} must appear once on stdout:\n{stdout}"
+        );
+        rest = rest.replacen(document.as_str(), "", 1);
+    }
+    assert!(
+        rest.trim().is_empty(),
+        "stdout carries more than the documents: {rest:?}"
+    );
+}
+
+/// A crate whose last declaration is removed has no document left on the next
+/// run, although an earlier run wrote one.
+#[test]
+fn removing_the_last_declaration_of_a_crate_drops_its_document() {
+    let fixture = Fixture::acquire();
+    let before = fixture.dump_to_files();
+    assert!(before.contains_key(BALANCE), "{:?}", before.keys());
+
+    fixture.edit(
+        SHARED_LIB_RS,
+        "#[derive(Clone, Snapshot)]\n#[snapshot(family = \"fixture\", codec = SharedCodec)]\npub struct Balance(pub u64);",
+        "#[derive(Clone)]\npub struct Balance(pub u64);",
+    );
+    let after = fixture.dump_to_files();
+
+    assert_eq!(
+        after.keys().map(String::as_str).collect::<Vec<_>>(),
+        vec![ENVELOPE, ACCOUNT_OPENED, LEDGER_MOVED],
+    );
+}
+
+/// A workspace that does not compile is reported with rustc's own diagnostic
+/// and exit code 2.
+#[test]
+fn failing_cargo_check_exits_2_with_the_rustc_diagnostic() {
+    let fixture = Fixture::acquire();
+    fixture.edit(
+        LIB_RS,
+        "pub mod account;",
+        "pub mod account;\n\npub const BROKEN: u32 = \"not a number\";",
+    );
+
+    let output = fixture.niti(&[]).output().expect("start niti");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "stderr:\n{stderr}");
+    assert!(stderr.contains("error[E0308]"), "stderr:\n{stderr}");
+}
+
+/// Without the toolchain installed, niti names the command that installs it
+/// and exits with code 2.
+#[test]
+fn missing_toolchain_exits_2_with_the_install_command() {
+    let fixture = Fixture::acquire();
+    let rustup_home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("empty-rustup-home");
+    if rustup_home.exists() {
+        fs::remove_dir_all(&rustup_home).expect("remove the previous empty rustup home");
+    }
+    fs::create_dir_all(&rustup_home).expect("create an empty rustup home");
+
+    let output = fixture
+        .niti(&[])
+        .env("RUSTUP_HOME", &rustup_home)
+        .env("RUSTUP_AUTO_INSTALL", "0")
+        .output()
+        .expect("start niti");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "stderr:\n{stderr}");
+    let install = format!("rustup toolchain install {TOOLCHAIN}");
+    assert!(stderr.contains(&install), "stderr:\n{stderr}");
+    assert!(stderr.contains("rustc-dev"), "stderr:\n{stderr}");
+    assert!(stderr.contains("llvm-tools"), "stderr:\n{stderr}");
+}

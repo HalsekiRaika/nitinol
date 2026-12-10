@@ -1,0 +1,9 @@
+[package]
+name = "niti-fixture-shared"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+nitinol.workspace = true
+bytes.workspace = true
