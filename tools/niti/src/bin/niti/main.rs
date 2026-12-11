@@ -34,9 +34,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clap::Parser;
 use niti::{read_shapes, Declaration};
 
-use crate::args::Command;
+use crate::args::{Cli, Command, LockCommand, ShapeCommand};
 use crate::cargo::{DriverRun, Workspace};
 use crate::error::NitiError;
 
@@ -66,7 +67,7 @@ struct Toolchain {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    match run(Cli::parse().command) {
         Ok(Outcome::Clean) => ExitCode::SUCCESS,
         Ok(Outcome::Mismatch) => ExitCode::from(1),
         Err(error) => {
@@ -76,9 +77,9 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<Outcome, NitiError> {
-    match args::parse(std::env::args_os().skip(1))? {
-        Command::ShapeDump { manifest_path, out } => {
+fn run(command: Command) -> Result<Outcome, NitiError> {
+    match command {
+        Command::Shape(ShapeCommand::Dump { manifest_path, out }) => {
             let toolchain = toolchain()?;
             let manifest_path = manifest_path.as_deref();
             let workspace = cargo::workspace(manifest_path)?;
@@ -89,20 +90,20 @@ fn run() -> Result<Outcome, NitiError> {
             }
             Ok(Outcome::Clean)
         }
-        Command::ShapeShow {
+        Command::Shape(ShapeCommand::Show {
             path,
             manifest_path,
-        } => {
+        }) => {
             let workspace = cargo::workspace(manifest_path.as_deref())?;
             lock::show(&lock_dir(&workspace.root), &path)?;
             Ok(Outcome::Clean)
         }
-        Command::LockUpdate { manifest_path } => {
+        Command::Lock(LockCommand::Update { manifest_path }) => {
             let run = lock_run(manifest_path.as_deref())?;
             lock::update(&run.lock_dir, &run.declarations, &run.unlocked)?;
             Ok(Outcome::Clean)
         }
-        Command::LockCheck { manifest_path } => {
+        Command::Lock(LockCommand::Check { manifest_path }) => {
             let run = lock_run(manifest_path.as_deref())?;
             let mismatches = lock::check(&run.lock_dir, &run.declarations, &run.unlocked)?;
             Ok(if mismatches == 0 {

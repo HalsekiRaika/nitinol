@@ -11,7 +11,6 @@ use niti::{ShapesError, TOOLCHAIN};
 
 #[derive(Debug)]
 pub enum NitiError {
-    Usage(String),
     /// `rustc +<toolchain>` could not be run, so the toolchain is taken to be
     /// missing.
     Toolchain {
@@ -58,16 +57,9 @@ pub enum NitiError {
     NotLocked(String),
 }
 
-const USAGE: &str = "usage:
-    niti shape dump [--manifest-path <Cargo.toml>] [--out <dir>]
-    niti shape show <path> [--manifest-path <Cargo.toml>]
-    niti lock update [--manifest-path <Cargo.toml>]
-    niti lock check [--manifest-path <Cargo.toml>]";
-
 impl fmt::Display for NitiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            NitiError::Usage(message) => write!(f, "{message}\n{USAGE}"),
             NitiError::Toolchain { detail } => write!(
                 f,
                 "the {TOOLCHAIN} toolchain could not be run: {detail}\n\
@@ -119,8 +111,7 @@ impl std::error::Error for NitiError {
             NitiError::Metadata(source) | NitiError::LockFile { source, .. } => Some(source),
             NitiError::Shapes(source) => Some(source),
             NitiError::Config { source, .. } => Some(source),
-            NitiError::Usage(_)
-            | NitiError::Toolchain { .. }
+            NitiError::Toolchain { .. }
             | NitiError::Cargo { .. }
             | NitiError::DriverMissing(_)
             | NitiError::UnsafeFileName(_)
