@@ -1,0 +1,26 @@
+{
+  "kind": "snapshot",
+  "path": "snapshot.counter.CounterSnapshot",
+  "revision": 1,
+  "content_type": "application/octet-stream",
+  "shape_sha256": "d1845c8b62f5a80369ebedd06e592d957d8745723145e28e82e53e9efdb74d48",
+  "shape": {
+    "node": "struct",
+    "fields": [
+      {
+        "name": 0,
+        "type": {
+          "node": "prim",
+          "name": "u64"
+        }
+      }
+    ]
+  },
+  "info": {
+    "type": "eventsource_snapshot::counter::CounterSnapshot",
+    "codec": "eventsource_snapshot::codec::SnapshotCodec",
+    "crate": "eventsource_snapshot",
+    "serialize": "absent",
+    "deserialize": "absent"
+  }
+}

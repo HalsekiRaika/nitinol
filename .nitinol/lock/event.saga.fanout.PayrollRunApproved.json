@@ -1,0 +1,43 @@
+{
+  "kind": "event",
+  "path": "saga.fanout.PayrollRunApproved",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "484b06c24ac28faa1ed4f7c803efafec618300859c6e588218b8adbb9b2770be",
+  "shape": {
+    "node": "struct",
+    "fields": [
+      {
+        "name": "payroll_run",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      },
+      {
+        "name": "employee_ids",
+        "type": {
+          "node": "type",
+          "path": "alloc::vec::Vec",
+          "args": [
+            {
+              "node": "type",
+              "path": "alloc::string::String"
+            },
+            {
+              "node": "type",
+              "path": "alloc::alloc::Global"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "info": {
+    "type": "saga_fanout_pattern::payroll_run::PayrollRunApproved",
+    "codec": "saga_fanout_pattern::codec::JsonCodec",
+    "crate": "saga_fanout_pattern",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "kind": "event",
+  "path": "saga.idempotent.OrderPlaced",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "ed96893874a5186b654a91655a0c66828637b8c6876b441ca6947418ab188f38",
+  "shape": {
+    "node": "struct",
+    "fields": [
+      {
+        "name": "order_id",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      },
+      {
+        "name": "sku",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      },
+      {
+        "name": "quantity",
+        "type": {
+          "node": "prim",
+          "name": "u64"
+        }
+      }
+    ]
+  },
+  "info": {
+    "type": "saga_idempotent_receive::order::OrderPlaced",
+    "codec": "saga_idempotent_receive::codec::JsonCodec",
+    "crate": "saga_idempotent_receive",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

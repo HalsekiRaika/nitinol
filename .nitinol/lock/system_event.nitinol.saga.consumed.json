@@ -1,0 +1,56 @@
+{
+  "kind": "system_event",
+  "path": "nitinol.saga.consumed",
+  "revision": 1,
+  "content_type": "application/protobuf",
+  "shape_sha256": "807889f17005ae5915c9cb6748df3ec290a66117a22ef41091f616cc230a7fda",
+  "shape": {
+    "node": "struct",
+    "fields": [
+      {
+        "name": "source",
+        "type": {
+          "node": "struct",
+          "fields": [
+            {
+              "name": 0,
+              "type": {
+                "node": "type",
+                "path": "alloc::string::String"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "source_event_type",
+        "type": {
+          "node": "struct",
+          "fields": [
+            {
+              "name": 0,
+              "type": {
+                "node": "type",
+                "path": "alloc::string::String"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "sequence",
+        "type": {
+          "node": "prim",
+          "name": "u64"
+        }
+      }
+    ]
+  },
+  "info": {
+    "type": "nitinol_saga::consumed::ConsumedPositionEvent",
+    "codec": "nitinol_saga::consumed::ConsumedPositionEvent",
+    "crate": "nitinol_saga",
+    "serialize": "absent",
+    "deserialize": "absent"
+  }
+}

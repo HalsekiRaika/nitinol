@@ -9,28 +9,31 @@ use rustc_attr_ir::{AttrArgs, AttrItem, Attribute};
 use rustc_middle::ty::{AdtDef, TyCtxt};
 use rustc_span::def_id::DefId;
 
+use niti::single_line;
+
 /// The derive helpers of nitinol's own derives, which state the declaration
 /// rather than its wire shape.
 const OWN_DERIVE_HELPERS: [&str; 2] = ["event", "snapshot"];
 
-/// The `@<tokens>` lines of an ADT's own attributes, sorted.
-pub fn adt_lines(tcx: TyCtxt<'_>, adt: AdtDef<'_>) -> Vec<String> {
-    let mut lines = derive_helper_lines(tcx, adt.did());
-    if let Some(repr) = repr_line(&adt.repr()) {
-        lines.push(repr);
+/// An ADT's own attributes, each as its tokens on one line, sorted.
+pub fn adt_attrs(tcx: TyCtxt<'_>, adt: AdtDef<'_>) -> Vec<String> {
+    let mut attrs = derive_helpers(tcx, adt.did());
+    if let Some(repr) = repr(&adt.repr()) {
+        attrs.push(repr);
     }
-    lines.sort();
-    lines
+    attrs.sort();
+    attrs
 }
 
-/// The `@<tokens>` lines of a variant's or a field's attributes, sorted.
-pub fn member_lines(tcx: TyCtxt<'_>, did: DefId) -> Vec<String> {
-    let mut lines = derive_helper_lines(tcx, did);
-    lines.sort();
-    lines
+/// A variant's or a field's attributes, each as its tokens on one line,
+/// sorted.
+pub fn member_attrs(tcx: TyCtxt<'_>, did: DefId) -> Vec<String> {
+    let mut attrs = derive_helpers(tcx, did);
+    attrs.sort();
+    attrs
 }
 
-fn derive_helper_lines(tcx: TyCtxt<'_>, did: DefId) -> Vec<String> {
+fn derive_helpers(tcx: TyCtxt<'_>, did: DefId) -> Vec<String> {
     // The compiler keeps derive helper attributes, and writes them into the
     // crate metadata, only as raw attributes, which this is the way to read.
     #[allow(deprecated)]
@@ -39,7 +42,7 @@ fn derive_helper_lines(tcx: TyCtxt<'_>, did: DefId) -> Vec<String> {
         .iter()
         .filter_map(|attr| match attr {
             Attribute::DeriveHelper(item) if !is_own_derive_helper(item) => {
-                Some(format!("@{}", item_tokens(item)))
+                Some(single_line(&item_tokens(item)))
             }
             _ => None,
         })
@@ -75,10 +78,10 @@ fn item_tokens(item: &AttrItem) -> String {
     }
 }
 
-/// `@repr(...)` from the representation the compiler settled on, which is
+/// `repr(...)` from the representation the compiler settled on, which is
 /// what a crate depending on the ADT's crate sees as well: the `repr`
 /// attribute itself is not kept in the crate metadata.
-fn repr_line(repr: &ReprOptions) -> Option<String> {
+fn repr(repr: &ReprOptions) -> Option<String> {
     let mut hints = Vec::new();
     if repr.c() {
         hints.push("C".to_owned());
@@ -101,7 +104,7 @@ fn repr_line(repr: &ReprOptions) -> Option<String> {
     if hints.is_empty() {
         None
     } else {
-        Some(format!("@repr({})", hints.join(", ")))
+        Some(format!("repr({})", hints.join(", ")))
     }
 }
 

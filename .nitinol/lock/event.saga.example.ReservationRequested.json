@@ -1,0 +1,40 @@
+{
+  "kind": "event",
+  "path": "saga.example.ReservationRequested",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "33d602f5a21e307d8242680d446e78bc32cbecfa7115ed1567e8be52322e298a",
+  "shape": {
+    "node": "struct",
+    "fields": [
+      {
+        "name": "inventory",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      },
+      {
+        "name": "sku",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      },
+      {
+        "name": "reservation",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      }
+    ]
+  },
+  "info": {
+    "type": "saga_basic_saga::saga::ReservationRequested",
+    "codec": "saga_basic_saga::codec::JsonCodec",
+    "crate": "saga_basic_saga",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

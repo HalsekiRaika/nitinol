@@ -6,24 +6,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
-use crate::document::Kind;
-
-/// A rendered document, with the kind and path it is filed under.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ShapeFile {
-    pub kind: Kind,
-    pub path: String,
-    pub document: String,
-}
-
-impl ShapeFile {
-    /// `<kind>.<path>.shape`.
-    pub fn file_name(&self) -> String {
-        format!("{}.{}.shape", self.kind, self.path)
-    }
-}
+use crate::document::Declaration;
 
 #[derive(Debug)]
 pub enum ShapesError {
@@ -79,10 +62,10 @@ impl std::error::Error for ShapesError {
 pub fn write_crate_shapes(
     dir: &Path,
     crate_name: &str,
-    files: &[ShapeFile],
+    declarations: &[Declaration],
 ) -> Result<(), ShapesError> {
     let path = dir.join(format!("{crate_name}.json"));
-    let json = serde_json::to_vec(files).map_err(|source| ShapesError::Json {
+    let json = serde_json::to_vec(declarations).map_err(|source| ShapesError::Json {
         path: path.clone(),
         source,
     })?;
@@ -104,8 +87,8 @@ pub fn write_crate_shapes(
         .map_err(|source| ShapesError::Io { path, source })
 }
 
-/// Every document written into `dir`, ordered by file name.
-pub fn read_shapes(dir: &Path) -> Result<Vec<ShapeFile>, ShapesError> {
+/// Every declaration written into `dir`, ordered by file name.
+pub fn read_shapes(dir: &Path) -> Result<Vec<Declaration>, ShapesError> {
     let io_error = |path: &Path| {
         let path = path.to_path_buf();
         move |source| ShapesError::Io { path, source }
@@ -114,14 +97,14 @@ pub fn read_shapes(dir: &Path) -> Result<Vec<ShapeFile>, ShapesError> {
     for entry in fs::read_dir(dir).map_err(io_error(dir))? {
         let path = entry.map_err(io_error(dir))?.path();
         let json = fs::read(&path).map_err(io_error(&path))?;
-        let files: Vec<ShapeFile> =
+        let declarations: Vec<Declaration> =
             serde_json::from_slice(&json).map_err(|source| ShapesError::Json {
                 path: path.clone(),
                 source,
             })?;
-        for file in files {
-            let file_name = file.file_name();
-            if by_name.insert(file_name.clone(), file).is_some() {
+        for declaration in declarations {
+            let file_name = declaration.file_name();
+            if by_name.insert(file_name.clone(), declaration).is_some() {
                 return Err(ShapesError::DuplicateDeclaration { file_name });
             }
         }
@@ -132,13 +115,26 @@ pub fn read_shapes(dir: &Path) -> Result<Vec<ShapeFile>, ShapesError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::{Info, Kind};
+    use crate::shape::ShapeNode;
 
-    fn shape_file(path: &str) -> ShapeFile {
-        ShapeFile {
-            kind: Kind::Event,
-            path: path.to_owned(),
-            document: format!("event {path}\n"),
-        }
+    fn declaration(path: &str) -> Declaration {
+        Declaration::new(
+            Kind::Event,
+            path.to_owned(),
+            1,
+            "text/plain".to_owned(),
+            ShapeNode::Prim {
+                name: "u8".to_owned(),
+            },
+            Info {
+                type_path: "x::Y".to_owned(),
+                codec: "x::C".to_owned(),
+                crate_name: "x".to_owned(),
+                serialize: "absent".to_owned(),
+                deserialize: "absent".to_owned(),
+            },
+        )
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -153,18 +149,18 @@ mod tests {
     #[test]
     fn documents_of_every_crate_are_read_back_ordered_by_file_name() {
         let dir = scratch("ordered");
-        write_crate_shapes(&dir, "b", &[shape_file("z.y.X"), shape_file("a.b.C")])
+        write_crate_shapes(&dir, "b", &[declaration("z.y.X"), declaration("a.b.C")])
             .expect("write b");
-        write_crate_shapes(&dir, "a", &[shape_file("m.n.O")]).expect("write a");
+        write_crate_shapes(&dir, "a", &[declaration("m.n.O")]).expect("write a");
 
         let read = read_shapes(&dir).expect("read");
 
         assert_eq!(
             read,
             vec![
-                shape_file("a.b.C"),
-                shape_file("m.n.O"),
-                shape_file("z.y.X")
+                declaration("a.b.C"),
+                declaration("m.n.O"),
+                declaration("z.y.X")
             ]
         );
         fs::remove_dir_all(&dir).expect("remove the scratch directory");
@@ -173,9 +169,9 @@ mod tests {
     #[test]
     fn a_crate_name_written_twice_is_refused() {
         let dir = scratch("twice");
-        write_crate_shapes(&dir, "a", &[shape_file("a.b.C")]).expect("write a");
+        write_crate_shapes(&dir, "a", &[declaration("a.b.C")]).expect("write a");
 
-        let second = write_crate_shapes(&dir, "a", &[shape_file("d.e.F")]);
+        let second = write_crate_shapes(&dir, "a", &[declaration("d.e.F")]);
 
         assert!(matches!(second, Err(ShapesError::CrateWrittenTwice { .. })));
         fs::remove_dir_all(&dir).expect("remove the scratch directory");
@@ -184,14 +180,14 @@ mod tests {
     #[test]
     fn one_file_name_from_two_crates_is_refused() {
         let dir = scratch("duplicate");
-        write_crate_shapes(&dir, "a", &[shape_file("a.b.C")]).expect("write a");
-        write_crate_shapes(&dir, "b", &[shape_file("a.b.C")]).expect("write b");
+        write_crate_shapes(&dir, "a", &[declaration("a.b.C")]).expect("write a");
+        write_crate_shapes(&dir, "b", &[declaration("a.b.C")]).expect("write b");
 
         let read = read_shapes(&dir);
 
         assert!(matches!(
             read,
-            Err(ShapesError::DuplicateDeclaration { file_name }) if file_name == "event.a.b.C.shape"
+            Err(ShapesError::DuplicateDeclaration { file_name }) if file_name == "event.a.b.C.json"
         ));
         fs::remove_dir_all(&dir).expect("remove the scratch directory");
     }

@@ -7,7 +7,7 @@ use rustc_attr_ir::find_attr;
 use rustc_middle::ty::{self, Ty, TyCtxt};
 use rustc_span::def_id::{CrateNum, DefId, LOCAL_CRATE};
 
-use niti::{check_identity, Declaration, Kind};
+use niti::{check_identity, Declaration, Info, Kind};
 
 use crate::consts;
 use crate::paths::def_path;
@@ -143,19 +143,13 @@ fn declaration(
 
     let shape = Walker::new(tcx, typing_env, workspace_crates, impl_did).shape(self_ty)?;
     let self_adt = self_ty.ty_adt_def().map(|adt| adt.did());
-    let info = vec![
-        ("type", type_path(tcx, self_ty)),
-        ("codec", type_path(tcx, codec)),
-        ("crate", tcx.crate_name(LOCAL_CRATE).to_string()),
-        (
-            "serialize",
-            serde_impl(tcx, "Serialize", self_adt).to_owned(),
-        ),
-        (
-            "deserialize",
-            serde_impl(tcx, "Deserialize", self_adt).to_owned(),
-        ),
-    ];
+    let info = Info {
+        type_path: type_path(tcx, self_ty),
+        codec: type_path(tcx, codec),
+        crate_name: tcx.crate_name(LOCAL_CRATE).to_string(),
+        serialize: serde_impl(tcx, "Serialize", self_adt).to_owned(),
+        deserialize: serde_impl(tcx, "Deserialize", self_adt).to_owned(),
+    };
     Ok(Declaration::new(
         declaring.kind,
         path,

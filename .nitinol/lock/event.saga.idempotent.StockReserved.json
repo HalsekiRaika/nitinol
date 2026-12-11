@@ -1,0 +1,33 @@
+{
+  "kind": "event",
+  "path": "saga.idempotent.StockReserved",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "c209f455b3f7c789d4962e9e0818a4dcd937fec3f3c9e0279399ccbfbfd37114",
+  "shape": {
+    "node": "struct",
+    "fields": [
+      {
+        "name": "reservation",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      },
+      {
+        "name": "quantity",
+        "type": {
+          "node": "prim",
+          "name": "u64"
+        }
+      }
+    ]
+  },
+  "info": {
+    "type": "saga_idempotent_receive::stock_item::StockReserved",
+    "codec": "saga_idempotent_receive::codec::JsonCodec",
+    "crate": "saga_idempotent_receive",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

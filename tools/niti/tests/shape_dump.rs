@@ -2,22 +2,29 @@
 //!
 //! Each test edits the shared fixture copy and compares the documents written
 //! before and after the edit, or reads one run's documents against the
-//! normalisation rules.
+//! normalisation rules. A shape is compared as JSON, or as its text tree
+//! written one level below a `shape:` line.
 
+#[path = "common/digest.rs"]
+mod digest;
+// Each test binary uses a part of the shared helpers.
+#[allow(dead_code)]
 #[path = "common/fixture.rs"]
 mod fixture;
 
-use std::fmt::Write as _;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use fixture::{before_info, info_lines, shape_body, Fixture, TOOLCHAIN};
-use sha2::{Digest, Sha256};
+use digest::{canonical_json, sha256_hex};
+use fixture::{Fixture, TOOLCHAIN};
+use niti::{Declaration, ShapeNode};
+use serde_json::{json, Value};
 
-const ACCOUNT_OPENED: &str = "event.fixture.account.opened.shape";
-const LEDGER_MOVED: &str = "event.fixture.ledger.moved.shape";
-const ENVELOPE: &str = "event.fixture.Envelope.shape";
-const BALANCE: &str = "snapshot.fixture.Balance.shape";
+const ACCOUNT_OPENED: &str = "event.fixture.account.opened.json";
+const LEDGER_MOVED: &str = "event.fixture.ledger.moved.json";
+const ENVELOPE: &str = "event.fixture.Envelope.json";
+const BALANCE: &str = "snapshot.fixture.Balance.json";
 
 const ACCOUNT_RS: &str = "src/account.rs";
 const LIB_RS: &str = "src/lib.rs";
@@ -31,7 +38,19 @@ const ACCOUNT_OPENED_SHAPE: &str = concat!(
     "      prim u64\n",
 );
 
-fn document<'a>(documents: &'a std::collections::BTreeMap<String, String>, name: &str) -> &'a str {
+const TOP_LEVEL_KEYS: [&str; 7] = [
+    "kind",
+    "path",
+    "revision",
+    "content_type",
+    "shape_sha256",
+    "shape",
+    "info",
+];
+
+const INFO_KEYS: [&str; 5] = ["type", "codec", "crate", "serialize", "deserialize"];
+
+fn document<'a>(documents: &'a BTreeMap<String, String>, name: &str) -> &'a str {
     documents.get(name).unwrap_or_else(|| {
         panic!(
             "no document {name}; written: {:?}",
@@ -40,13 +59,70 @@ fn document<'a>(documents: &'a std::collections::BTreeMap<String, String>, name:
     })
 }
 
-fn header(document: &str) -> Vec<&str> {
-    document.lines().take(3).collect()
+fn parse(document: &str) -> Value {
+    serde_json::from_str(document)
+        .unwrap_or_else(|error| panic!("a document is JSON: {error}\n{document}"))
+}
+
+/// The keys the document's identity is compared by.
+fn header(document: &str) -> Value {
+    let value = parse(document);
+    json!({
+        "kind": value["kind"],
+        "path": value["path"],
+        "revision": value["revision"],
+        "content_type": value["content_type"],
+    })
+}
+
+/// The shape's text tree, each line one level below `shape:`.
+fn shape_text(document: &str) -> String {
+    let node: ShapeNode = serde_json::from_value(parse(document)["shape"].clone())
+        .unwrap_or_else(|error| panic!("the shape is a ShapeNode: {error}\n{document}"));
+    node.to_text()
+        .lines()
+        .map(|line| format!("  {line}\n"))
+        .collect()
+}
+
+/// Everything but `info`, which is the part compared between two runs.
+fn without_info(document: &str) -> Value {
+    let mut value = parse(document);
+    value
+        .as_object_mut()
+        .expect("a document is a JSON object")
+        .remove("info")
+        .expect("a document has info");
+    value
+}
+
+fn info(document: &str) -> Value {
+    parse(document)["info"].clone()
+}
+
+/// The keys of the object whose members are indented by `indent` spaces,
+/// from its opening line `opening` to its closing brace.
+fn keys_of<'a>(document: &'a str, opening: Option<&str>, indent: usize) -> Vec<&'a str> {
+    let mut lines = document.lines();
+    if let Some(opening) = opening {
+        lines
+            .by_ref()
+            .find(|line| *line == opening)
+            .unwrap_or_else(|| panic!("no `{opening}` line in\n{document}"));
+    }
+    let member = " ".repeat(indent);
+    let closing = format!("{}}}", " ".repeat(indent - 2));
+    lines
+        .take_while(|line| !line.starts_with(&closing))
+        .filter_map(|line| line.strip_prefix(&member))
+        .filter_map(|line| line.strip_prefix('"'))
+        .map(|line| line.split('"').next().expect("a key ends with a quote"))
+        .collect()
 }
 
 /// Given the fixture's two members, one with a library and a binary of the
 /// same crate name, When the shapes are dumped, Then there is one file per
-/// declaration of a member, named `<kind>.<path>.shape`, and none for the
+/// declaration of a member, named `<kind>.<path>.json`, and none for the
 /// declarations of the crates the members depend on.
 #[test]
 fn writes_one_document_per_member_declaration_named_by_kind_and_path() {
@@ -60,7 +136,7 @@ fn writes_one_document_per_member_declaration_named_by_kind_and_path() {
     );
 }
 
-/// The header states the kind and path, the revision the impl resolves to
+/// The document states the kind and path, the revision the impl resolves to
 /// (the trait default when the impl omits it), and the content type of the
 /// declaration's own codec.
 #[test]
@@ -71,27 +147,30 @@ fn header_states_kind_path_revision_and_codec_content_type() {
 
     assert_eq!(
         header(document(&documents, ACCOUNT_OPENED)),
-        vec![
-            "event fixture.account.opened",
-            "revision: 1",
-            "content_type: application/x-niti-fixture",
-        ],
+        json!({
+            "kind": "event",
+            "path": "fixture.account.opened",
+            "revision": 1,
+            "content_type": "application/x-niti-fixture",
+        }),
     );
     assert_eq!(
         header(document(&documents, LEDGER_MOVED)),
-        vec![
-            "event fixture.ledger.moved",
-            "revision: 2",
-            "content_type: text/plain",
-        ],
+        json!({
+            "kind": "event",
+            "path": "fixture.ledger.moved",
+            "revision": 2,
+            "content_type": "text/plain",
+        }),
     );
     assert_eq!(
         header(document(&documents, BALANCE)),
-        vec![
-            "snapshot fixture.Balance",
-            "revision: 1",
-            "content_type: application/x-niti-shared",
-        ],
+        json!({
+            "kind": "snapshot",
+            "path": "fixture.Balance",
+            "revision": 1,
+            "content_type": "application/x-niti-shared",
+        }),
     );
 }
 
@@ -104,7 +183,7 @@ fn struct_shape_lists_fields_in_declaration_order() {
     let documents = fixture.dump_to_files();
 
     assert_eq!(
-        shape_body(document(&documents, ACCOUNT_OPENED)),
+        shape_text(document(&documents, ACCOUNT_OPENED)),
         ACCOUNT_OPENED_SHAPE
     );
 }
@@ -118,7 +197,7 @@ fn member_type_is_expanded_and_outside_type_is_named_with_its_arguments() {
     let documents = fixture.dump_to_files();
 
     assert_eq!(
-        shape_body(document(&documents, LEDGER_MOVED)),
+        shape_text(document(&documents, LEDGER_MOVED)),
         concat!(
             "  struct\n",
             "    field amount\n",
@@ -141,28 +220,25 @@ fn generic_parameter_is_written_by_position() {
     let documents = fixture.dump_to_files();
 
     assert_eq!(
-        shape_body(document(&documents, ENVELOPE)),
+        shape_text(document(&documents, ENVELOPE)),
         concat!("  struct\n", "    field body\n", "      param 0\n"),
     );
 }
 
-/// `shape_sha256` is the SHA-256 of the bytes from the line after `shape:` up
-/// to the `info:` line.
+/// `shape_sha256` is the SHA-256 of `shape` written as compact JSON with
+/// every object's keys sorted, whatever the layout of the file.
 #[test]
-fn shape_sha256_is_the_digest_of_the_shape_body() {
+fn shape_sha256_is_the_digest_of_the_key_sorted_compact_shape() {
     let fixture = Fixture::acquire();
 
     let documents = fixture.dump_to_files();
 
     for (name, document) in &documents {
-        let mut expected = String::new();
-        for byte in Sha256::digest(shape_body(document).as_bytes()) {
-            write!(expected, "{byte:02x}").expect("write to a String");
-        }
-        let stated = document
-            .lines()
-            .find_map(|line| line.strip_prefix("shape_sha256: "))
-            .unwrap_or_else(|| panic!("{name} has no shape_sha256 line"));
+        let value = parse(document);
+        let expected = sha256_hex(canonical_json(&value["shape"]).as_bytes());
+        let stated = value["shape_sha256"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name} has no shape_sha256 string"));
         assert!(
             stated.eq_ignore_ascii_case(&expected),
             "{name}: stated {stated}, computed {expected}"
@@ -170,49 +246,41 @@ fn shape_sha256_is_the_digest_of_the_shape_body() {
     }
 }
 
-/// Every document is LF-separated, indented by two spaces per level, without
-/// trailing whitespace, and laid out as header, `shape:`, `info:`.
+/// Every document is serde_json's pretty print of the declaration followed by
+/// one LF: two spaces per level, the top-level keys and those of `info` in
+/// their fixed order.
 #[test]
-fn documents_are_laid_out_with_lf_two_space_indent_and_no_trailing_whitespace() {
+fn documents_are_pretty_printed_json_with_keys_in_their_fixed_order() {
     let fixture = Fixture::acquire();
 
     let documents = fixture.dump_to_files();
 
     for (name, document) in &documents {
         assert!(!document.contains('\r'), "{name} contains a CR");
-        for line in document.lines() {
-            assert_eq!(line, line.trim_end(), "{name}: trailing whitespace");
-            let indent = line.len() - line.trim_start_matches(' ').len();
-            assert_eq!(indent % 2, 0, "{name}: odd indentation in `{line}`");
-            assert!(
-                !line.trim_start_matches(' ').starts_with('\t'),
-                "{name}: tab indentation in `{line}`"
-            );
-        }
-        let lines: Vec<&str> = document.lines().collect();
-        assert!(lines[1].starts_with("revision: "), "{name}: {lines:?}");
-        assert!(lines[2].starts_with("content_type: "), "{name}: {lines:?}");
-        assert!(lines[3].starts_with("shape_sha256: "), "{name}: {lines:?}");
-        assert_eq!(lines[4], "shape:", "{name}: {lines:?}");
-        assert!(lines.contains(&"info:"), "{name}: {lines:?}");
+        let declaration: Declaration = serde_json::from_str(document)
+            .unwrap_or_else(|error| panic!("{name} is a declaration: {error}"));
+        let pretty = serde_json::to_string_pretty(&declaration).expect("serialize a declaration");
+        assert_eq!(document, &format!("{pretty}\n"), "{name}");
+        assert_eq!(keys_of(document, None, 2), TOP_LEVEL_KEYS, "{name}");
+        assert_eq!(
+            keys_of(document, Some("  \"info\": {"), 4),
+            INFO_KEYS,
+            "{name}"
+        );
     }
 }
 
-/// `info:` names the Rust type, the codec type and the declaring crate.
+/// `info` names the Rust type, the codec type and the declaring crate.
 #[test]
 fn info_names_the_rust_type_the_codec_and_the_crate() {
     let fixture = Fixture::acquire();
 
     let documents = fixture.dump_to_files();
 
-    let info = info_lines(document(&documents, ACCOUNT_OPENED));
-    for expected in [
-        "  type: niti_fixture::account::AccountOpened",
-        "  codec: niti_fixture::FixtureCodec",
-        "  crate: niti_fixture",
-    ] {
-        assert!(info.contains(&expected), "missing `{expected}` in {info:?}");
-    }
+    let info = info(document(&documents, ACCOUNT_OPENED));
+    assert_eq!(info["type"], "niti_fixture::account::AccountOpened");
+    assert_eq!(info["codec"], "niti_fixture::FixtureCodec");
+    assert_eq!(info["crate"], "niti_fixture");
 }
 
 /// (1) A doc comment on a field does not change the document.
@@ -233,14 +301,14 @@ fn doc_comment_on_a_field_leaves_the_document_unchanged() {
         document(&after, ACCOUNT_OPENED)
     );
     assert_eq!(
-        shape_body(document(&after, ACCOUNT_OPENED)),
+        shape_text(document(&after, ACCOUNT_OPENED)),
         ACCOUNT_OPENED_SHAPE
     );
 }
 
-/// (2) Renaming the type leaves everything but `info:` unchanged.
+/// (2) Renaming the type leaves everything but `info` unchanged.
 #[test]
-fn renaming_the_type_leaves_the_document_before_info_unchanged() {
+fn renaming_the_type_leaves_the_document_but_info_unchanged() {
     let fixture = Fixture::acquire();
     let before = fixture.dump_to_files();
 
@@ -257,20 +325,21 @@ fn renaming_the_type_leaves_the_document_before_info_unchanged() {
     let after = fixture.dump_to_files();
 
     let after_document = document(&after, ACCOUNT_OPENED);
-    assert!(
-        info_lines(after_document).contains(&"  type: niti_fixture::account::AccountStarted"),
+    assert_eq!(
+        info(after_document)["type"],
+        "niti_fixture::account::AccountStarted",
         "the second run must have read the renamed type:\n{after_document}"
     );
     assert_eq!(
-        before_info(document(&before, ACCOUNT_OPENED)),
-        before_info(after_document)
+        without_info(document(&before, ACCOUNT_OPENED)),
+        without_info(after_document)
     );
 }
 
-/// (2) Moving the type to another module leaves everything but `info:`
+/// (2) Moving the type to another module leaves everything but `info`
 /// unchanged.
 #[test]
-fn moving_the_type_to_another_module_leaves_the_document_before_info_unchanged() {
+fn moving_the_type_to_another_module_leaves_the_document_but_info_unchanged() {
     let fixture = Fixture::acquire();
     let before = fixture.dump_to_files();
 
@@ -283,13 +352,14 @@ fn moving_the_type_to_another_module_leaves_the_document_before_info_unchanged()
     let after = fixture.dump_to_files();
 
     let after_document = document(&after, ACCOUNT_OPENED);
-    assert!(
-        info_lines(after_document).contains(&"  type: niti_fixture::books::account::AccountOpened"),
+    assert_eq!(
+        info(after_document)["type"],
+        "niti_fixture::books::account::AccountOpened",
         "the second run must have read the moved type:\n{after_document}"
     );
     assert_eq!(
-        before_info(document(&before, ACCOUNT_OPENED)),
-        before_info(after_document)
+        without_info(document(&before, ACCOUNT_OPENED)),
+        without_info(after_document)
     );
 }
 
@@ -307,11 +377,11 @@ fn renaming_a_field_changes_the_shape() {
     let after = fixture.dump_to_files();
 
     assert_ne!(
-        before_info(document(&before, ACCOUNT_OPENED)),
-        before_info(document(&after, ACCOUNT_OPENED))
+        without_info(document(&before, ACCOUNT_OPENED)),
+        without_info(document(&after, ACCOUNT_OPENED))
     );
     assert_eq!(
-        shape_body(document(&after, ACCOUNT_OPENED)),
+        shape_text(document(&after, ACCOUNT_OPENED)),
         ACCOUNT_OPENED_SHAPE.replace("field holder", "field owner"),
     );
 }
@@ -330,12 +400,10 @@ fn serde_rename_adds_one_attribute_line() {
     );
     let after = fixture.dump_to_files();
 
-    let before_shape: Vec<&str> = shape_body(document(&before, ACCOUNT_OPENED))
-        .lines()
-        .collect();
-    let mut after_shape: Vec<&str> = shape_body(document(&after, ACCOUNT_OPENED))
-        .lines()
-        .collect();
+    let before_text = shape_text(document(&before, ACCOUNT_OPENED));
+    let after_text = shape_text(document(&after, ACCOUNT_OPENED));
+    let before_shape: Vec<&str> = before_text.lines().collect();
+    let mut after_shape: Vec<&str> = after_text.lines().collect();
     let attribute_lines: Vec<usize> = after_shape
         .iter()
         .enumerate()
@@ -365,7 +433,7 @@ fn serde_rename_on_a_struct_adds_one_attribute_line() {
     let after = fixture.dump_to_files();
 
     assert_eq!(
-        shape_body(document(&after, ACCOUNT_OPENED)),
+        shape_text(document(&after, ACCOUNT_OPENED)),
         ACCOUNT_OPENED_SHAPE.replace("  struct\n", "  struct\n    @serde(rename = \"Renamed\")\n"),
     );
 }
@@ -389,11 +457,11 @@ fn wrapping_a_field_in_a_newtype_changes_the_shape() {
     let after = fixture.dump_to_files();
 
     assert_ne!(
-        before_info(document(&before, ACCOUNT_OPENED)),
-        before_info(document(&after, ACCOUNT_OPENED))
+        without_info(document(&before, ACCOUNT_OPENED)),
+        without_info(document(&after, ACCOUNT_OPENED))
     );
     assert_eq!(
-        shape_body(document(&after, ACCOUNT_OPENED)),
+        shape_text(document(&after, ACCOUNT_OPENED)),
         concat!(
             "  struct\n",
             "    field holder\n",
@@ -427,11 +495,11 @@ fn changing_the_type_inside_a_newtype_changes_the_declaration_shape() {
     let after = fixture.dump_to_files();
 
     assert_ne!(
-        before_info(document(&before, ACCOUNT_OPENED)),
-        before_info(document(&after, ACCOUNT_OPENED))
+        without_info(document(&before, ACCOUNT_OPENED)),
+        without_info(document(&after, ACCOUNT_OPENED))
     );
     assert_eq!(
-        shape_body(document(&after, ACCOUNT_OPENED)),
+        shape_text(document(&after, ACCOUNT_OPENED)),
         concat!(
             "  struct\n",
             "    field holder\n",
@@ -479,11 +547,11 @@ fn a_generic_type_nested_in_itself_is_expanded_not_taken_for_recursion() {
             bottom
         )
     };
-    assert_eq!(shape_body(document(&before, ACCOUNT_OPENED)), shape("u64"));
-    assert_eq!(shape_body(document(&after, ACCOUNT_OPENED)), shape("u32"));
+    assert_eq!(shape_text(document(&before, ACCOUNT_OPENED)), shape("u64"));
+    assert_eq!(shape_text(document(&after, ACCOUNT_OPENED)), shape("u32"));
     assert_ne!(
-        before_info(document(&before, ACCOUNT_OPENED)),
-        before_info(document(&after, ACCOUNT_OPENED))
+        without_info(document(&before, ACCOUNT_OPENED)),
+        without_info(document(&after, ACCOUNT_OPENED))
     );
 }
 
@@ -498,7 +566,10 @@ fn a_path_with_a_control_character_exits_2_naming_the_declaration() {
         "EventType::new(\"fixture.ledger.moved\\r\\n\")",
     );
 
-    let output = fixture.niti(&[]).output().expect("start niti");
+    let output = fixture
+        .niti(&["shape", "dump"])
+        .output()
+        .expect("start niti");
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "stderr:\n{stderr}");
@@ -527,7 +598,7 @@ fn boxed_field_is_documented_as_the_unboxed_field() {
         document(&after, ACCOUNT_OPENED)
     );
     assert_eq!(
-        shape_body(document(&after, ACCOUNT_OPENED)),
+        shape_text(document(&after, ACCOUNT_OPENED)),
         ACCOUNT_OPENED_SHAPE
     );
 }
@@ -580,7 +651,7 @@ fn enums_recursion_and_containers_are_written_by_their_own_rules() {
     let documents = fixture.dump_to_files();
 
     assert_eq!(
-        shape_body(document(&documents, LEDGER_MOVED)),
+        shape_text(document(&documents, LEDGER_MOVED)),
         concat!(
             "  struct\n",
             "    field amount\n",
@@ -632,7 +703,7 @@ fn two_runs_over_unchanged_sources_write_identical_bytes() {
     let second = fixture.dump_to_stdout();
 
     assert!(
-        first.contains("event fixture.account.opened\n"),
+        first.contains("\"path\": \"fixture.account.opened\""),
         "the first run wrote:\n{first}"
     );
     assert_eq!(first, second);
@@ -694,7 +765,10 @@ fn failing_cargo_check_exits_2_with_the_rustc_diagnostic() {
         "pub mod account;\n\npub const BROKEN: u32 = \"not a number\";",
     );
 
-    let output = fixture.niti(&[]).output().expect("start niti");
+    let output = fixture
+        .niti(&["shape", "dump"])
+        .output()
+        .expect("start niti");
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "stderr:\n{stderr}");
@@ -713,7 +787,7 @@ fn missing_toolchain_exits_2_with_the_install_command() {
     fs::create_dir_all(&rustup_home).expect("create an empty rustup home");
 
     let output = fixture
-        .niti(&[])
+        .niti(&["shape", "dump"])
         .env("RUSTUP_HOME", &rustup_home)
         .env("RUSTUP_AUTO_INSTALL", "0")
         .output()

@@ -1,0 +1,197 @@
+{
+  "kind": "system_event",
+  "path": "nitinol.saga.schedule",
+  "revision": 1,
+  "content_type": "application/protobuf",
+  "shape_sha256": "066ad5ec298f4af837763bfb978481bbe4b3aeb7d0b18c5a1d0dc6266a71825f",
+  "shape": {
+    "node": "enum",
+    "variants": [
+      {
+        "name": "Scheduled",
+        "fields": [
+          {
+            "name": "token",
+            "type": {
+              "node": "struct",
+              "fields": [
+                {
+                  "name": "saga_id",
+                  "type": {
+                    "node": "struct",
+                    "fields": [
+                      {
+                        "name": 0,
+                        "type": {
+                          "node": "type",
+                          "path": "alloc::string::String"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "name": "name",
+                  "type": {
+                    "node": "struct",
+                    "fields": [
+                      {
+                        "name": 0,
+                        "type": {
+                          "node": "type",
+                          "path": "alloc::string::String"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "after",
+            "type": {
+              "node": "type",
+              "path": "core::time::Duration"
+            }
+          },
+          {
+            "name": "message_type",
+            "type": {
+              "node": "type",
+              "path": "alloc::string::String"
+            }
+          },
+          {
+            "name": "message_codec",
+            "type": {
+              "node": "type",
+              "path": "alloc::string::String"
+            }
+          },
+          {
+            "name": "payload",
+            "type": {
+              "node": "type",
+              "path": "bytes::bytes::Bytes"
+            }
+          },
+          {
+            "name": "scheduled_at_unix_millis",
+            "type": {
+              "node": "prim",
+              "name": "i64"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Cancelled",
+        "fields": [
+          {
+            "name": "token",
+            "type": {
+              "node": "struct",
+              "fields": [
+                {
+                  "name": "saga_id",
+                  "type": {
+                    "node": "struct",
+                    "fields": [
+                      {
+                        "name": 0,
+                        "type": {
+                          "node": "type",
+                          "path": "alloc::string::String"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "name": "name",
+                  "type": {
+                    "node": "struct",
+                    "fields": [
+                      {
+                        "name": 0,
+                        "type": {
+                          "node": "type",
+                          "path": "alloc::string::String"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "cancelled_at_unix_millis",
+            "type": {
+              "node": "prim",
+              "name": "i64"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Fired",
+        "fields": [
+          {
+            "name": "token",
+            "type": {
+              "node": "struct",
+              "fields": [
+                {
+                  "name": "saga_id",
+                  "type": {
+                    "node": "struct",
+                    "fields": [
+                      {
+                        "name": 0,
+                        "type": {
+                          "node": "type",
+                          "path": "alloc::string::String"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "name": "name",
+                  "type": {
+                    "node": "struct",
+                    "fields": [
+                      {
+                        "name": 0,
+                        "type": {
+                          "node": "type",
+                          "path": "alloc::string::String"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "fired_at_unix_millis",
+            "type": {
+              "node": "prim",
+              "name": "i64"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "info": {
+    "type": "nitinol_saga::scheduler::event::ScheduleEvent",
+    "codec": "nitinol_saga::scheduler::event::ScheduleEvent",
+    "crate": "nitinol_saga",
+    "serialize": "absent",
+    "deserialize": "absent"
+  }
+}

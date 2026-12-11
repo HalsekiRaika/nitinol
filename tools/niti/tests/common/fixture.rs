@@ -1,5 +1,5 @@
 //! A copy of the fixture workspace under `CARGO_TARGET_TMPDIR`, edited and
-//! dumped by one test at a time.
+//! run `niti` against by one test at a time.
 //!
 //! The copy is shared rather than made per test so that the fixture's
 //! dependencies are compiled once: every run of `niti` cleans only the
@@ -60,13 +60,21 @@ impl Fixture {
         fs::rename(self.root.join(from), target).expect("move a fixture source");
     }
 
-    /// `niti shape dump --manifest-path <fixture> [extra…]`, not yet run.
-    pub fn niti(&self, extra: &[&Path]) -> Command {
+    /// Writes `contents` to `file`, creating the directories it is in.
+    pub fn write(&self, file: &str, contents: &str) {
+        let path = self.root.join(file);
+        fs::create_dir_all(path.parent().expect("a fixture file has a directory"))
+            .expect("create the directory of a fixture file");
+        fs::write(&path, contents).expect("write a fixture file");
+    }
+
+    /// `niti <words…> --manifest-path <fixture>`, not yet run.
+    pub fn niti(&self, words: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_niti"));
         command
-            .args(["shape", "dump", "--manifest-path"])
+            .args(words)
+            .arg("--manifest-path")
             .arg(self.root.join("Cargo.toml"))
-            .args(extra)
             .current_dir(env!("CARGO_TARGET_TMPDIR"))
             .env("LD_LIBRARY_PATH", library_path());
         command
@@ -79,7 +87,9 @@ impl Fixture {
             fs::remove_dir_all(&self.out).expect("remove the previous output directory");
         }
         let output = self
-            .niti(&[Path::new("--out"), self.out.as_path()])
+            .niti(&["shape", "dump"])
+            .arg("--out")
+            .arg(&self.out)
             .output()
             .expect("start niti");
         assert_succeeded(&output);
@@ -88,58 +98,41 @@ impl Fixture {
             "with --out nothing is written to stdout, got:\n{}",
             String::from_utf8_lossy(&output.stdout)
         );
-        fs::read_dir(&self.out)
-            .expect("read the output directory")
-            .map(|entry| {
-                let entry = entry.expect("read an output directory entry");
-                let name = entry
-                    .file_name()
-                    .into_string()
-                    .expect("an output file name is UTF-8");
-                let document = fs::read_to_string(entry.path()).expect("a document is UTF-8");
-                (name, document)
-            })
-            .collect()
+        read_documents(&self.out)
     }
 
     /// Runs `niti shape dump` without `--out` and returns its stdout.
     pub fn dump_to_stdout(&self) -> String {
-        let output = self.niti(&[]).output().expect("start niti");
+        let output = self.niti(&["shape", "dump"]).output().expect("start niti");
         assert_succeeded(&output);
         String::from_utf8(output.stdout).expect("stdout is UTF-8")
     }
-}
 
-/// The document's `shape:` body: from the line after `shape:` up to the
-/// `info:` line, with the line feeds in between.
-pub fn shape_body(document: &str) -> &str {
-    let start = line_offset(document, "shape:") + "shape:\n".len();
-    &document[start..line_offset(document, "info:")]
-}
-
-/// Everything before the `info:` line, which is the part compared between
-/// two runs.
-pub fn before_info(document: &str) -> &str {
-    &document[..line_offset(document, "info:")]
-}
-
-/// The lines of the `info:` block.
-pub fn info_lines(document: &str) -> Vec<&str> {
-    document[line_offset(document, "info:")..]
-        .lines()
-        .skip(1)
-        .collect()
-}
-
-fn line_offset(document: &str, line: &str) -> usize {
-    let mut offset = 0;
-    for candidate in document.split_inclusive('\n') {
-        if candidate.strip_suffix('\n') == Some(line) {
-            return offset;
-        }
-        offset += candidate.len();
+    /// The lock directory of the fixture workspace.
+    pub fn lock_dir(&self) -> PathBuf {
+        self.root.join(".nitinol").join("lock")
     }
-    panic!("the document has no `{line}` line:\n{document}")
+
+    /// Every file in the lock directory, by file name.
+    pub fn lock_files(&self) -> BTreeMap<String, String> {
+        read_documents(&self.lock_dir())
+    }
+}
+
+/// Every file in `dir`, by file name.
+fn read_documents(dir: &Path) -> BTreeMap<String, String> {
+    fs::read_dir(dir)
+        .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
+        .map(|entry| {
+            let entry = entry.expect("read a directory entry");
+            let name = entry
+                .file_name()
+                .into_string()
+                .expect("a document file name is UTF-8");
+            let document = fs::read_to_string(entry.path()).expect("a document is UTF-8");
+            (name, document)
+        })
+        .collect()
 }
 
 pub fn assert_succeeded(output: &Output) {

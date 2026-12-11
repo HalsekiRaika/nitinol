@@ -1,0 +1,43 @@
+{
+  "kind": "event",
+  "path": "saga.fanout.FanOutStarted",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "c6b9f2d46e778af577c6f336633585d2ca3c46d095ae229d746d04636f4c4c08",
+  "shape": {
+    "node": "struct",
+    "fields": [
+      {
+        "name": "payroll_run",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      },
+      {
+        "name": "payslips",
+        "type": {
+          "node": "type",
+          "path": "alloc::vec::Vec",
+          "args": [
+            {
+              "node": "type",
+              "path": "alloc::string::String"
+            },
+            {
+              "node": "type",
+              "path": "alloc::alloc::Global"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "info": {
+    "type": "saga_fanout_pattern::saga::FanOutStarted",
+    "codec": "saga_fanout_pattern::codec::JsonCodec",
+    "crate": "saga_fanout_pattern",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

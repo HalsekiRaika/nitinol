@@ -1,0 +1,26 @@
+{
+  "kind": "event",
+  "path": "agg_comm.counter.Incremented",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "99cb79e0580bbc8c2b5f2e202b226ffe0b63b31567abf257c4422af3a2d642fe",
+  "shape": {
+    "node": "struct",
+    "fields": [
+      {
+        "name": "operation",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      }
+    ]
+  },
+  "info": {
+    "type": "eventsource_aggregate_communication::counter::Incremented",
+    "codec": "eventsource_aggregate_communication::codec::JsonCodec",
+    "crate": "eventsource_aggregate_communication",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

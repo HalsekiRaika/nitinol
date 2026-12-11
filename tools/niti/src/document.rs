@@ -1,14 +1,17 @@
-//! The shape document of one declaration.
+//! The document of one declaration: what `niti shape dump` writes and a lock
+//! file holds.
 
 use std::fmt;
-use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-use crate::shapes::ShapeFile;
+use crate::shape::ShapeNode;
 
-/// Which trait a declaration implements, named as its document's first word.
+/// The extension of a document's file name.
+pub const FILE_EXTENSION: &str = ".json";
+
+/// Which trait a declaration implements, named as the first word of its
+/// document's file name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -18,6 +21,8 @@ pub enum Kind {
 }
 
 impl Kind {
+    const ALL: [Kind; 3] = [Kind::Event, Kind::Snapshot, Kind::SystemEvent];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Event => "event",
@@ -33,45 +38,94 @@ impl fmt::Display for Kind {
     }
 }
 
-/// One line of a `shape:` block, `depth` levels below `shape:`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShapeLine {
-    depth: usize,
-    text: String,
-}
-
-impl ShapeLine {
-    /// A line whose runs of whitespace are each written as one space, with
-    /// none at either end, so that a line never spans two lines of the
-    /// document nor ends in whitespace.
-    pub fn new(depth: usize, text: &str) -> ShapeLine {
-        ShapeLine {
-            depth,
-            text: collapse_whitespace(text),
-        }
-    }
-}
-
-/// Everything a declaration's document states.
-#[derive(Debug, Clone)]
+/// Everything a declaration's document states. Its JSON form also states
+/// `shape_sha256`, the digest of `shape`, which is checked when the document
+/// is read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "DocumentJson", into = "DocumentJson")]
 pub struct Declaration {
     kind: Kind,
     path: String,
     revision: u32,
     content_type: String,
-    shape: Vec<ShapeLine>,
-    info: Vec<(&'static str, String)>,
+    shape: ShapeNode,
+    info: Info,
+}
+
+/// What a document states for a reviewer to tell which Rust type a path is,
+/// and which no comparison of documents looks at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Info {
+    #[serde(rename = "type")]
+    pub type_path: String,
+    pub codec: String,
+    #[serde(rename = "crate")]
+    pub crate_name: String,
+    /// `derived`, `manual` or `absent`: how the declaring crate implements
+    /// serde's `Serialize` for the type.
+    pub serialize: String,
+    /// As `serialize`, for `Deserialize`.
+    pub deserialize: String,
+}
+
+/// The JSON form of a document, its keys in the order they are written.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DocumentJson {
+    kind: Kind,
+    path: String,
+    revision: u32,
+    content_type: String,
+    shape_sha256: String,
+    shape: ShapeNode,
+    info: Info,
+}
+
+impl From<Declaration> for DocumentJson {
+    fn from(declaration: Declaration) -> DocumentJson {
+        DocumentJson {
+            kind: declaration.kind,
+            path: declaration.path,
+            revision: declaration.revision,
+            content_type: declaration.content_type,
+            shape_sha256: declaration.shape.sha256(),
+            shape: declaration.shape,
+            info: declaration.info,
+        }
+    }
+}
+
+impl TryFrom<DocumentJson> for Declaration {
+    type Error = String;
+
+    fn try_from(json: DocumentJson) -> Result<Declaration, String> {
+        let digest = json.shape.sha256();
+        if json.shape_sha256 != digest {
+            return Err(format!(
+                "shape_sha256 {} is not the digest of shape, {digest}",
+                json.shape_sha256
+            ));
+        }
+        Ok(Declaration {
+            kind: json.kind,
+            path: json.path,
+            revision: json.revision,
+            content_type: json.content_type,
+            shape: json.shape,
+            info: json.info,
+        })
+    }
 }
 
 impl Declaration {
-    /// `info` is written in the order given, one `<key>: <value>` line each.
     pub fn new(
         kind: Kind,
         path: String,
         revision: u32,
         content_type: String,
-        shape: Vec<ShapeLine>,
-        info: Vec<(&'static str, String)>,
+        shape: ShapeNode,
+        info: Info,
     ) -> Declaration {
         Declaration {
             kind,
@@ -83,64 +137,59 @@ impl Declaration {
         }
     }
 
-    /// The document, laid out as a header, the `shape:` block and the `info:`
-    /// block: UTF-8, lines separated by LF, two spaces per indentation level.
-    ///
-    /// `shape_sha256` is the SHA-256 of the `shape:` block's body, from the
-    /// line after `shape:` up to the `info:` line, line feeds included.
-    pub fn render(&self) -> String {
-        let mut body = String::new();
-        for line in &self.shape {
-            push_line(&mut body, line.depth + 1, &line.text);
-        }
-
-        let mut document = String::new();
-        push_line(&mut document, 0, &format!("{} {}", self.kind, self.path));
-        push_line(&mut document, 0, &format!("revision: {}", self.revision));
-        push_line(
-            &mut document,
-            0,
-            &format!("content_type: {}", self.content_type),
-        );
-        push_line(
-            &mut document,
-            0,
-            &format!("shape_sha256: {}", sha256_hex(body.as_bytes())),
-        );
-        push_line(&mut document, 0, "shape:");
-        document.push_str(&body);
-        push_line(&mut document, 0, "info:");
-        for (key, value) in &self.info {
-            push_line(
-                &mut document,
-                1,
-                &format!("{key}: {}", collapse_whitespace(value)),
-            );
-        }
-        document
+    pub fn kind(&self) -> Kind {
+        self.kind
     }
 
     pub fn path(&self) -> &str {
         &self.path
     }
 
+    pub fn revision(&self) -> u32 {
+        self.revision
+    }
+
     pub fn content_type(&self) -> &str {
         &self.content_type
     }
 
-    pub fn shape_file(&self) -> ShapeFile {
-        ShapeFile {
-            kind: self.kind,
-            path: self.path.clone(),
-            document: self.render(),
-        }
+    pub fn shape(&self) -> &ShapeNode {
+        &self.shape
+    }
+
+    pub fn info(&self) -> &Info {
+        &self.info
+    }
+
+    /// `<kind>.<path>.json`.
+    pub fn file_name(&self) -> String {
+        format!("{}.{}{FILE_EXTENSION}", self.kind, self.path)
+    }
+
+    /// The document as serde_json pretty-prints it, two spaces per level,
+    /// followed by one LF.
+    pub fn to_json(&self) -> String {
+        let mut json = serde_json::to_string_pretty(self)
+            .expect("a document has string keys only, so it serializes");
+        json.push('\n');
+        json
     }
 }
 
-/// Why `path` or `content_type` cannot stand in the document's header as it
-/// is: a control character would break the line, and whitespace at either end
-/// would be a line ending in whitespace. Neither is rewritten, as two
-/// identifiers must not be written as one.
+/// The kind and path a document's file name states, or `None` for a name
+/// that is not `<kind>.<path>.json`.
+pub fn split_file_name(file_name: &str) -> Option<(Kind, &str)> {
+    let stem = file_name.strip_suffix(FILE_EXTENSION)?;
+    Kind::ALL.into_iter().find_map(|kind| {
+        let path = stem.strip_prefix(kind.as_str())?.strip_prefix('.')?;
+        (!path.is_empty()).then_some((kind, path))
+    })
+}
+
+/// Why `path` or `content_type` cannot stand in a document as it is: a
+/// control character would break a line of the text a reviewer reads, and
+/// whitespace at either end would hide a difference between two identifiers.
+/// Neither is rewritten, as two identifiers must not be written as one.
 pub fn check_identity(path: &str, content_type: &str) -> Result<(), String> {
     for (name, value) in [("path", path), ("content_type", content_type)] {
         if value.chars().any(|c| c.is_ascii_control()) {
@@ -153,74 +202,27 @@ pub fn check_identity(path: &str, content_type: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn push_line(document: &mut String, depth: usize, text: &str) {
-    for _ in 0..depth {
-        document.push_str("  ");
-    }
-    document.push_str(text);
-    document.push('\n');
-}
-
-fn collapse_whitespace(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut hex = String::with_capacity(64);
-    for byte in Sha256::digest(bytes) {
-        write!(hex, "{byte:02x}").expect("writing to a String does not fail");
-    }
-    hex
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn declaration(shape: Vec<ShapeLine>) -> Declaration {
+    fn declaration(kind: Kind, path: &str) -> Declaration {
         Declaration::new(
-            Kind::SystemEvent,
-            "a.b.c".to_owned(),
+            kind,
+            path.to_owned(),
             3,
             "application/json".to_owned(),
-            shape,
-            vec![("type", "x::Y".to_owned()), ("crate", "x".to_owned())],
+            ShapeNode::Prim {
+                name: "u8".to_owned(),
+            },
+            Info {
+                type_path: "x::Y".to_owned(),
+                codec: "x::C".to_owned(),
+                crate_name: "x".to_owned(),
+                serialize: "absent".to_owned(),
+                deserialize: "absent".to_owned(),
+            },
         )
-    }
-
-    #[test]
-    fn document_is_header_shape_and_info_with_the_digest_of_the_shape_body() {
-        let document = declaration(vec![
-            ShapeLine::new(0, "struct"),
-            ShapeLine::new(1, "field a"),
-            ShapeLine::new(2, "prim u8"),
-        ])
-        .render();
-
-        let body = "  struct\n    field a\n      prim u8\n";
-        assert_eq!(
-            document,
-            format!(
-                "system_event a.b.c\nrevision: 3\ncontent_type: application/json\n\
-                 shape_sha256: {}\nshape:\n{body}info:\n  type: x::Y\n  crate: x\n",
-                sha256_hex(body.as_bytes())
-            )
-        );
-    }
-
-    #[test]
-    fn digest_is_lowercase_hex_sha256() {
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-    }
-
-    #[test]
-    fn whitespace_in_a_line_is_collapsed_and_trimmed() {
-        let line = ShapeLine::new(0, " @serde(rename =\n\t \"a\")  ");
-
-        assert_eq!(line.text, "@serde(rename = \"a\")");
     }
 
     #[test]
@@ -251,10 +253,43 @@ mod tests {
     }
 
     #[test]
-    fn file_is_named_by_kind_and_path() {
-        assert_eq!(
-            declaration(Vec::new()).shape_file().file_name(),
-            "system_event.a.b.c.shape"
+    fn file_name_is_kind_and_path_and_splits_back_into_them() {
+        for kind in Kind::ALL {
+            let file_name = declaration(kind, "a.b.c").file_name();
+
+            assert_eq!(file_name, format!("{kind}.a.b.c.json"));
+            assert_eq!(split_file_name(&file_name), Some((kind, "a.b.c")));
+        }
+    }
+
+    #[test]
+    fn a_name_without_a_kind_a_path_or_the_extension_does_not_split() {
+        for name in [
+            "a.b.c.json",
+            "event.json",
+            "event..json",
+            "eventa.b.json",
+            "event.a.b.shape",
+        ] {
+            assert_eq!(split_file_name(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_document_stating_another_digest_than_its_shape_s_is_refused() {
+        let json = declaration(Kind::Event, "a.b.c").to_json();
+        let digest = ShapeNode::Prim {
+            name: "u8".to_owned(),
+        }
+        .sha256();
+        let tampered = json.replace(&digest, &"0".repeat(64));
+
+        let read = serde_json::from_str::<Declaration>(&tampered);
+
+        assert!(
+            read.is_err_and(|error| error.to_string().contains("shape_sha256")),
+            "{tampered}"
         );
+        assert!(serde_json::from_str::<Declaration>(&json).is_ok());
     }
 }

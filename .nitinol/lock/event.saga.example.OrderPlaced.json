@@ -1,0 +1,26 @@
+{
+  "kind": "event",
+  "path": "saga.example.OrderPlaced",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "3f6e95649e698a949a1fcf1969da509423cf49859173c02ae3556da019f2b616",
+  "shape": {
+    "node": "struct",
+    "fields": [
+      {
+        "name": "sku",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      }
+    ]
+  },
+  "info": {
+    "type": "saga_basic_saga::order::OrderPlaced",
+    "codec": "saga_basic_saga::codec::JsonCodec",
+    "crate": "saga_basic_saga",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

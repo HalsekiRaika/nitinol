@@ -1,7 +1,7 @@
 //! The compiler `niti` runs on each workspace member, as
 //! `RUSTC_WORKSPACE_WRAPPER`: it compiles the crate as `rustc` would, and
-//! after analysis writes the shape documents of the crate's own declarations
-//! to `<NITI_SHAPES_DIR>/<crate>.json`.
+//! after analysis writes the crate's own declarations to
+//! `<NITI_SHAPES_DIR>/<crate>.json`.
 //!
 //! A declaration that cannot be read is reported as a compiler error, which
 //! fails the `cargo check` `niti` runs.
@@ -35,7 +35,7 @@ use rustc_middle::ty::TyCtxt;
 use rustc_span::def_id::LOCAL_CRATE;
 
 use niti::{
-    write_crate_shapes, ShapeFile, SHAPES_DIR_ENV, SYSROOT_ENV, WORKSPACE_CRATES_ENV,
+    write_crate_shapes, SHAPES_DIR_ENV, SYSROOT_ENV, WORKSPACE_CRATES_ENV,
     WORKSPACE_CRATES_SEPARATOR,
 };
 
@@ -68,12 +68,8 @@ fn dump(tcx: TyCtxt<'_>, settings: &Settings) -> Result<(), String> {
         // its library's crate name does not hide the library's file.
         return Ok(());
     }
-    let files: Vec<ShapeFile> = declarations
-        .iter()
-        .map(|declaration| declaration.shape_file())
-        .collect();
     let crate_name = tcx.crate_name(LOCAL_CRATE);
-    write_crate_shapes(&settings.shapes_dir, crate_name.as_str(), &files)
+    write_crate_shapes(&settings.shapes_dir, crate_name.as_str(), &declarations)
         .map_err(|error| error.to_string())
 }
 

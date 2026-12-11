@@ -1,0 +1,18 @@
+{
+  "kind": "event",
+  "path": "saga.fanout.PayslipIssued",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "224d50b0c5a284481e526e012b9283d3b97303596cdaee468fb38fd02f515052",
+  "shape": {
+    "node": "struct",
+    "fields": []
+  },
+  "info": {
+    "type": "saga_fanout_pattern::payslip::PayslipIssued",
+    "codec": "saga_fanout_pattern::codec::JsonCodec",
+    "crate": "saga_fanout_pattern",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

@@ -1,16 +1,19 @@
-//! The parts of `niti` that do not need the compiler: the shape document a
-//! declaration is written as, and the per-crate files `niti-driver` hands
-//! those documents to `niti` in.
+//! The parts of `niti` that do not need the compiler: the shape tree of a
+//! declaration's type, the document a declaration is written, dumped and
+//! locked as, and the per-crate files `niti-driver` hands those declarations
+//! to `niti` in.
 //!
 //! Both binaries link this library. Only `niti-driver` links the compiler's
 //! own crates, so that `niti` starts, and can say which toolchain is missing,
 //! on a machine where that toolchain is not installed.
 
 mod document;
+mod shape;
 mod shapes;
 
-pub use document::{check_identity, Declaration, Kind, ShapeLine};
-pub use shapes::{read_shapes, write_crate_shapes, ShapeFile, ShapesError};
+pub use document::{check_identity, split_file_name, Declaration, Info, Kind, FILE_EXTENSION};
+pub use shape::{single_line, ArrayLen, Field, FieldName, ShapeNode, Variant};
+pub use shapes::{read_shapes, write_crate_shapes, ShapesError};
 
 /// The toolchain `niti` drives `cargo` with and `niti-driver` is built by.
 pub const TOOLCHAIN: &str = "nightly-2026-10-30";

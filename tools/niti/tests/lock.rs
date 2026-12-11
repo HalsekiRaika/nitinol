@@ -1,0 +1,782 @@
+//! `niti lock update`, `niti lock check` and `niti shape show` run against the
+//! fixture workspace in `tests/fixture`, whose lock directory is
+//! `.nitinol/lock/` under the workspace root.
+//!
+//! Each test locks the fixture as committed, edits its sources or its lock
+//! files, and reads what the next command reports and leaves behind.
+
+#[path = "common/digest.rs"]
+mod digest;
+// Each test binary uses a part of the shared helpers.
+#[allow(dead_code)]
+#[path = "common/fixture.rs"]
+mod fixture;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::process::Output;
+use std::time::SystemTime;
+
+use digest::{canonical_json, sha256_hex};
+use fixture::{Fixture, TOOLCHAIN};
+use serde_json::Value;
+
+const ACCOUNT_OPENED: &str = "fixture.account.opened";
+const LEDGER_MOVED: &str = "fixture.ledger.moved";
+const ENVELOPE: &str = "fixture.Envelope";
+const BALANCE: &str = "fixture.Balance";
+const ACCOUNT_CLOSED: &str = "fixture.account.closed";
+
+const ACCOUNT_OPENED_FILE: &str = "event.fixture.account.opened.json";
+const BALANCE_FILE: &str = "snapshot.fixture.Balance.json";
+
+/// The lock files of the committed fixture, in file name order.
+const LOCK_FILES: [&str; 4] = [
+    "event.fixture.Envelope.json",
+    ACCOUNT_OPENED_FILE,
+    "event.fixture.ledger.moved.json",
+    BALANCE_FILE,
+];
+
+const PATHS: [&str; 4] = [ACCOUNT_OPENED, LEDGER_MOVED, ENVELOPE, BALANCE];
+
+const ACCOUNT_RS: &str = "src/account.rs";
+const LIB_RS: &str = "src/lib.rs";
+const SHARED_LIB_RS: &str = "shared/src/lib.rs";
+const NITI_TOML: &str = ".nitinol/niti.toml";
+
+/// The text tree of `AccountOpened` as committed, its root unindented.
+const ACCOUNT_OPENED_TREE: &str = concat!(
+    "struct\n",
+    "  field holder\n",
+    "    type alloc::string::String\n",
+    "  field balance\n",
+    "    prim u64\n",
+);
+
+const BALANCE_SNAPSHOT: &str = "#[derive(Clone, Snapshot)]\n#[snapshot(family = \"fixture\", codec = SharedCodec)]\npub struct Balance(pub u64);";
+
+/// One run of `niti`.
+struct Run {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Run {
+    fn of(output: Output) -> Run {
+        Run {
+            code: output.status.code(),
+            stdout: String::from_utf8(output.stdout).expect("stdout is UTF-8"),
+            stderr: String::from_utf8(output.stderr).expect("stderr is UTF-8"),
+        }
+    }
+
+    fn lines(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.stdout.lines().chain(self.stderr.lines())
+    }
+
+    fn has_line_containing(&self, text: &str) -> bool {
+        self.lines().any(|line| line.contains(text))
+    }
+
+    /// The lines that name the declaration `path`.
+    fn lines_naming(&self, path: &str) -> Vec<&str> {
+        self.lines()
+            .filter(|line| {
+                line.split(|c: char| c.is_whitespace() || c == ':' || c == '(')
+                    .any(|word| word == path)
+            })
+            .collect()
+    }
+
+    /// The fields of the last summary line, `locked: N, …`, by name.
+    fn summary(&self) -> BTreeMap<String, String> {
+        let line = self
+            .lines()
+            .rfind(|line| line.trim_start().starts_with("locked: "))
+            .unwrap_or_else(|| panic!("no summary line in\n{self}"));
+        line.trim()
+            .split(", ")
+            .map(|field| {
+                let (name, value) = field.rsplit_once(": ").unwrap_or_else(|| {
+                    panic!("`{field}` of the summary `{line}` is not `name: N`")
+                });
+                (name.to_owned(), value.to_owned())
+            })
+            .collect()
+    }
+
+    /// The lines after the first one containing `text`, in the stream that
+    /// line was written to.
+    fn lines_after(&self, text: &str) -> Vec<&str> {
+        for stream in [&self.stdout, &self.stderr] {
+            let mut lines = stream.lines();
+            if lines.by_ref().any(|line| line.contains(text)) {
+                return lines.collect();
+            }
+        }
+        panic!("no line containing `{text}` in\n{self}")
+    }
+}
+
+impl std::fmt::Display for Run {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "exit code {:?}\nstdout:\n{}\nstderr:\n{}",
+            self.code, self.stdout, self.stderr
+        )
+    }
+}
+
+fn run(fixture: &Fixture, words: &[&str]) -> Run {
+    Run::of(fixture.niti(words).output().expect("start niti"))
+}
+
+fn update(fixture: &Fixture) -> Run {
+    run(fixture, &["lock", "update"])
+}
+
+fn check(fixture: &Fixture) -> Run {
+    run(fixture, &["lock", "check"])
+}
+
+/// Locks the committed fixture, which must succeed.
+fn lock_committed(fixture: &Fixture) -> BTreeMap<String, String> {
+    let run = update(fixture);
+    assert_eq!(run.code, Some(0), "{run}");
+    fixture.lock_files()
+}
+
+fn assert_summary(run: &Run, expected: &[(&str, &str)]) {
+    let summary = run.summary();
+    for (name, value) in expected {
+        assert_eq!(
+            summary.get(*name).map(String::as_str),
+            Some(*value),
+            "`{name}` of the summary in\n{run}"
+        );
+    }
+}
+
+fn narrow_balance(fixture: &Fixture) {
+    fixture.edit(
+        ACCOUNT_RS,
+        "    pub balance: u64,\n",
+        "    pub balance: u32,\n",
+    );
+}
+
+fn remove_balance_snapshot(fixture: &Fixture) {
+    fixture.edit(
+        SHARED_LIB_RS,
+        BALANCE_SNAPSHOT,
+        "#[derive(Clone)]\npub struct Balance(pub u64);",
+    );
+}
+
+fn modified(path: &Path) -> SystemTime {
+    fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+/// The tree `tree` stands in `text` as consecutive lines, all indented by the
+/// same number of spaces.
+fn contains_tree(text: &str, tree: &str) -> bool {
+    let text: String = text.lines().map(|line| format!("\n{line}")).collect();
+    (0..=8).step_by(2).any(|indent| {
+        let indented: String = tree
+            .lines()
+            .map(|line| format!("\n{}{line}", " ".repeat(indent)))
+            .collect();
+        format!("{text}\n").contains(&format!("{indented}\n"))
+    })
+}
+
+/// The lines of a unified diff marked by `sign`, without the sign and the
+/// indentation, leaving out the file header that starts with `header`.
+fn changed_lines<'a>(lines: &[&'a str], sign: char, header: &str) -> Vec<&'a str> {
+    lines
+        .iter()
+        .filter(|line| !line.starts_with(header))
+        .filter_map(|line| line.strip_prefix(sign))
+        .map(str::trim)
+        .collect()
+}
+
+/// `json` with every space, tab, CR and LF outside its strings removed.
+fn minify(json: &str) -> String {
+    let mut minified = String::with_capacity(json.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in json.chars() {
+        if in_string {
+            minified.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+            minified.push(c);
+        } else if !matches!(c, ' ' | '\t' | '\r' | '\n') {
+            minified.push(c);
+        }
+    }
+    minified
+}
+
+/// `json`, as serde_json pretty-prints it, indented by four spaces per level
+/// and with CRLF line ends.
+fn reindent_crlf(json: &str) -> String {
+    json.lines()
+        .map(|line| {
+            let content = line.trim_start_matches(' ');
+            let indent = line.len() - content.len();
+            format!("{}{content}\r\n", " ".repeat(indent * 2))
+        })
+        .collect()
+}
+
+/// (1) Given the committed fixture, When it is locked, Then there is one lock
+/// file per declaration, the summary counts every declaration as locked and
+/// written, and a check right after finds nothing to report and exits 0.
+#[test]
+fn update_locks_every_declaration_and_check_then_exits_0() {
+    let fixture = Fixture::acquire();
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_summary(
+        &updated,
+        &[
+            ("locked", "4"),
+            ("unlocked (opted out)", "0"),
+            ("written", "4"),
+            ("removed", "0"),
+        ],
+    );
+    assert_eq!(
+        fixture
+            .lock_files()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        LOCK_FILES,
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_summary(
+        &checked,
+        &[
+            ("locked", "4"),
+            ("unlocked (opted out)", "0"),
+            ("mismatches", "0"),
+        ],
+    );
+    for path in PATHS {
+        assert_eq!(
+            checked.lines_naming(path),
+            Vec::<&str>::new(),
+            "a matching declaration is not reported:\n{checked}"
+        );
+    }
+}
+
+/// A lock file holds the document `niti shape dump` writes for the
+/// declaration, byte for byte.
+#[test]
+fn lock_files_are_the_documents_shape_dump_writes() {
+    let fixture = Fixture::acquire();
+
+    let locked = lock_committed(&fixture);
+    let dumped = fixture.dump_to_files();
+
+    assert_eq!(locked, dumped);
+}
+
+/// A second update over unchanged sources writes no file: each lock file
+/// keeps its bytes and its modification time.
+#[test]
+fn second_update_over_unchanged_sources_writes_nothing() {
+    let fixture = Fixture::acquire();
+    let first = lock_committed(&fixture);
+    let times: Vec<SystemTime> = LOCK_FILES
+        .iter()
+        .map(|name| modified(&fixture.lock_dir().join(name)))
+        .collect();
+
+    let second = update(&fixture);
+
+    assert_eq!(second.code, Some(0), "{second}");
+    assert_summary(
+        &second,
+        &[("locked", "4"), ("written", "0"), ("removed", "0")],
+    );
+    assert_eq!(fixture.lock_files(), first);
+    for (name, time) in LOCK_FILES.iter().zip(times) {
+        assert_eq!(
+            modified(&fixture.lock_dir().join(name)),
+            time,
+            "{name} was written again"
+        );
+    }
+}
+
+/// (2) A field's type changed while `REVISION` stays fails the check with
+/// exit code 1, names the declaration and its revision, and shows the change
+/// as a unified diff of the text trees: the old line removed, the new line
+/// added, and the unchanged lines as context only.
+#[test]
+fn shape_change_without_revision_bump_fails_check_with_a_tree_diff() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    narrow_balance(&fixture);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(1), "{checked}");
+    let header = "shape changed without a REVISION bump: fixture.account.opened (revision 1)";
+    assert!(checked.has_line_containing(header), "{checked}");
+    let after = checked.lines_after(header);
+    assert!(
+        after.iter().any(|line| line.starts_with("---")),
+        "no `---` line of a unified diff in\n{checked}"
+    );
+    assert!(
+        after.iter().any(|line| line.starts_with("+++")),
+        "no `+++` line of a unified diff in\n{checked}"
+    );
+    assert!(
+        after.iter().any(|line| line.starts_with("@@")),
+        "no hunk of a unified diff in\n{checked}"
+    );
+    let removed = changed_lines(&after, '-', "---");
+    let added = changed_lines(&after, '+', "+++");
+    assert_eq!(removed, ["prim u64"], "{checked}");
+    assert_eq!(added, ["prim u32"], "{checked}");
+    assert!(
+        after.iter().any(|line| line.contains("niti lock update")),
+        "no hint to run `niti lock update` after the change in\n{checked}"
+    );
+    assert_summary(&checked, &[("mismatches", "1")]);
+}
+
+/// (3) The same change with `REVISION = 2` is reported as a lock out of date
+/// and nothing else for that declaration; after an update the check exits 0.
+#[test]
+fn shape_change_with_revision_bump_is_a_lock_out_of_date_until_update() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    narrow_balance(&fixture);
+    fixture.edit(
+        ACCOUNT_RS,
+        "    type Codec = crate::FixtureCodec;\n",
+        "    const REVISION: u32 = 2;\n\n    type Codec = crate::FixtureCodec;\n",
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(1), "{checked}");
+    let reports = checked.lines_naming(ACCOUNT_OPENED);
+    assert_eq!(
+        reports.len(),
+        1,
+        "one report of {ACCOUNT_OPENED} in\n{checked}"
+    );
+    assert!(
+        reports[0].contains(
+            "lock out of date: fixture.account.opened (revision 1 -> 2) — run niti lock update"
+        ),
+        "{checked}"
+    );
+    assert_summary(&checked, &[("mismatches", "1")]);
+
+    let updated = update(&fixture);
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_summary(&updated, &[("written", "1"), ("removed", "0")]);
+
+    let rechecked = check(&fixture);
+    assert_eq!(rechecked.code, Some(0), "{rechecked}");
+    assert_summary(&rechecked, &[("mismatches", "0")]);
+}
+
+/// (4) A declaration removed from the sources leaves a stale lock, which the
+/// check reports with exit code 1; the update deletes its file, says so on
+/// stderr, and the check after it exits 0.
+#[test]
+fn removed_declaration_is_a_stale_lock_that_update_deletes() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    remove_balance_snapshot(&fixture);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(1), "{checked}");
+    assert!(
+        checked.has_line_containing(
+            "stale lock: fixture.Balance — declaration removed; run niti lock update if intended"
+        ),
+        "{checked}"
+    );
+    assert_summary(&checked, &[("mismatches", "1")]);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert!(
+        updated
+            .stderr
+            .lines()
+            .any(|line| line.contains("removed: fixture.Balance")),
+        "no `removed:` line on stderr in\n{updated}"
+    );
+    assert_summary(
+        &updated,
+        &[("locked", "3"), ("written", "0"), ("removed", "1")],
+    );
+    assert!(
+        !fixture.lock_files().contains_key(BALANCE_FILE),
+        "{BALANCE_FILE} is still there"
+    );
+
+    let rechecked = check(&fixture);
+    assert_eq!(rechecked.code, Some(0), "{rechecked}");
+}
+
+/// (5) A declaration opted out in `niti.toml` is counted in the summary as
+/// unlocked, and a change to its shape is neither reported nor counted as a
+/// mismatch.
+#[test]
+fn opted_out_declaration_is_counted_as_unlocked_and_not_checked() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    fixture.write(
+        NITI_TOML,
+        "[lock]\nunlocked = [\"fixture.account.opened\"]\n",
+    );
+    narrow_balance(&fixture);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_summary(
+        &checked,
+        &[
+            ("locked", "3"),
+            ("unlocked (opted out)", "1"),
+            ("mismatches", "0"),
+        ],
+    );
+    assert_eq!(
+        checked.lines_naming(ACCOUNT_OPENED),
+        Vec::<&str>::new(),
+        "{checked}"
+    );
+}
+
+/// (5) An update neither writes nor deletes the lock file of an opted-out
+/// declaration, although its shape changed and the file is no longer
+/// written for it.
+#[test]
+fn update_leaves_the_lock_file_of_an_opted_out_declaration_alone() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    fixture.write(
+        NITI_TOML,
+        "[lock]\nunlocked = [\"fixture.account.opened\"]\n",
+    );
+    narrow_balance(&fixture);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_summary(
+        &updated,
+        &[
+            ("locked", "3"),
+            ("unlocked (opted out)", "1"),
+            ("written", "0"),
+            ("removed", "0"),
+        ],
+    );
+    assert_eq!(
+        fixture.lock_files().get(ACCOUNT_OPENED_FILE),
+        locked.get(ACCOUNT_OPENED_FILE),
+    );
+}
+
+/// (5) A declaration opted out before the first update gets no lock file.
+#[test]
+fn update_writes_no_lock_file_for_an_opted_out_declaration() {
+    let fixture = Fixture::acquire();
+    fixture.write(
+        NITI_TOML,
+        "[lock]\nunlocked = [\"fixture.account.opened\"]\n",
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_summary(
+        &updated,
+        &[
+            ("locked", "3"),
+            ("unlocked (opted out)", "1"),
+            ("written", "3"),
+            ("removed", "0"),
+        ],
+    );
+    assert!(
+        !fixture.lock_files().contains_key(ACCOUNT_OPENED_FILE),
+        "{ACCOUNT_OPENED_FILE} was written"
+    );
+}
+
+/// A `niti.toml` that does not state `unlocked` as a list of paths fails the
+/// check with exit code 2 rather than locking everything.
+#[test]
+fn malformed_niti_toml_exits_2() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    fixture.write(NITI_TOML, "[lock]\nunlocked = \"fixture.account.opened\"\n");
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+}
+
+/// (6) A new declaration without a lock file fails the check with exit code
+/// 1 as unlocked.
+#[test]
+fn new_declaration_without_a_lock_file_fails_check_as_unlocked() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    fixture.edit(
+        ACCOUNT_RS,
+        "impl Event for AccountOpened {",
+        concat!(
+            "#[derive(Clone)]\n",
+            "pub struct AccountClosed {\n",
+            "    pub reason: String,\n",
+            "}\n",
+            "\n",
+            "impl Event for AccountClosed {\n",
+            "    const EVENT_TYPE: &'static EventType = EventType::new(\"fixture.account.closed\");\n",
+            "\n",
+            "    type Codec = crate::FixtureCodec;\n",
+            "}\n",
+            "\n",
+            "impl Event for AccountOpened {",
+        ),
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(1), "{checked}");
+    assert!(
+        checked.has_line_containing("unlocked: fixture.account.closed — run niti lock update"),
+        "{checked}"
+    );
+    assert_eq!(checked.lines_naming(ACCOUNT_CLOSED).len(), 1, "{checked}");
+    assert_summary(&checked, &[("mismatches", "1")]);
+}
+
+/// The check reports every mismatch it finds before it exits.
+#[test]
+fn check_reports_every_mismatch_before_exiting() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    narrow_balance(&fixture);
+    remove_balance_snapshot(&fixture);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(1), "{checked}");
+    assert!(
+        checked.has_line_containing(
+            "shape changed without a REVISION bump: fixture.account.opened (revision 1)"
+        ),
+        "{checked}"
+    );
+    assert!(
+        checked.has_line_containing("stale lock: fixture.Balance"),
+        "{checked}"
+    );
+    assert_summary(&checked, &[("mismatches", "2")]);
+}
+
+/// Lock files laid out anew, by spaces and line ends only, still check clean,
+/// and the digest each states is still that of its shape.
+#[test]
+fn relaid_lock_files_still_check_clean_and_keep_their_digest() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    for (index, (name, document)) in locked.iter().enumerate() {
+        let relaid = if index == 0 {
+            minify(document)
+        } else {
+            reindent_crlf(document)
+        };
+        assert_ne!(&relaid, document, "{name} was not laid out anew");
+        let original: Value = serde_json::from_str(document).expect("a lock file is JSON");
+        let reread: Value = serde_json::from_str(&relaid).expect("a relaid lock file is JSON");
+        assert_eq!(original, reread, "{name} must keep its value");
+        fs::write(fixture.lock_dir().join(name), relaid).expect("write a relaid lock file");
+    }
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_summary(&checked, &[("mismatches", "0")]);
+    for path in PATHS {
+        assert_eq!(checked.lines_naming(path), Vec::<&str>::new(), "{checked}");
+    }
+    for (name, document) in fixture.lock_files() {
+        let value: Value = serde_json::from_str(&document).expect("a lock file is JSON");
+        let stated = value["shape_sha256"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name} has no shape_sha256 string"));
+        assert!(
+            stated.eq_ignore_ascii_case(&sha256_hex(canonical_json(&value["shape"]).as_bytes())),
+            "{name}: the digest is not that of the relaid shape"
+        );
+    }
+}
+
+/// A type moved to another module changes only `info`: the check notes the
+/// declaration as info stale, exits 0 and leaves the file alone; the update
+/// then writes the new `info.type`, after which nothing is noted.
+#[test]
+fn info_only_change_is_noted_as_info_stale_and_rewritten_by_update() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    fixture.edit(
+        LIB_RS,
+        "pub mod account;",
+        "pub mod books {\n    pub mod account;\n}",
+    );
+    fixture.move_file(ACCOUNT_RS, "src/books/account.rs");
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert!(
+        checked.has_line_containing("info stale: fixture.account.opened"),
+        "{checked}"
+    );
+    assert_summary(&checked, &[("mismatches", "0")]);
+    assert_eq!(fixture.lock_files(), locked, "check wrote a lock file");
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_summary(&updated, &[("written", "1"), ("removed", "0")]);
+    let rewritten: Value = serde_json::from_str(&fixture.lock_files()[ACCOUNT_OPENED_FILE])
+        .expect("a lock file is JSON");
+    assert_eq!(
+        rewritten["info"]["type"],
+        "niti_fixture::books::account::AccountOpened"
+    );
+
+    let rechecked = check(&fixture);
+    assert_eq!(rechecked.code, Some(0), "{rechecked}");
+    assert!(
+        !rechecked.lines().any(|line| line.contains("info stale")),
+        "{rechecked}"
+    );
+}
+
+/// `niti shape show` prints the locked shape of one declaration as its text
+/// tree: what the lock holds, not what the sources say now.
+#[test]
+fn show_prints_the_locked_shape_as_a_text_tree() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    narrow_balance(&fixture);
+
+    let shown = run(&fixture, &["shape", "show", ACCOUNT_OPENED]);
+
+    assert_eq!(shown.code, Some(0), "{shown}");
+    assert!(
+        contains_tree(&shown.stdout, ACCOUNT_OPENED_TREE),
+        "the locked tree is not on stdout:\n{shown}"
+    );
+    assert!(
+        !shown.stdout.lines().any(|line| line.trim() == "prim u32"),
+        "the current shape was shown:\n{shown}"
+    );
+}
+
+/// `niti shape show` of a declaration without a lock file exits 2.
+#[test]
+fn show_without_a_lock_file_exits_2() {
+    let fixture = Fixture::acquire();
+
+    let shown = run(&fixture, &["shape", "show", ACCOUNT_OPENED]);
+
+    assert_eq!(shown.code, Some(2), "{shown}");
+}
+
+/// A workspace that does not compile makes both lock commands exit 2 with
+/// rustc's diagnostic, not 1, and the update leaves every lock file as it
+/// was.
+#[test]
+fn failing_cargo_check_exits_2_and_leaves_the_lock_files_alone() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    fixture.edit(
+        LIB_RS,
+        "pub mod account;",
+        "pub mod account;\n\npub const BROKEN: u32 = \"not a number\";",
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(2), "{updated}");
+    assert!(updated.stderr.contains("error[E0308]"), "{updated}");
+    assert_eq!(fixture.lock_files(), locked);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+    assert!(checked.stderr.contains("error[E0308]"), "{checked}");
+}
+
+/// Without the toolchain installed, `niti lock check` names the command that
+/// installs it and exits 2.
+#[test]
+fn lock_check_without_the_toolchain_exits_2_with_the_install_command() {
+    let fixture = Fixture::acquire();
+    let rustup_home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("empty-rustup-home-lock");
+    if rustup_home.exists() {
+        fs::remove_dir_all(&rustup_home).expect("remove the previous empty rustup home");
+    }
+    fs::create_dir_all(&rustup_home).expect("create an empty rustup home");
+
+    let checked = Run::of(
+        fixture
+            .niti(&["lock", "check"])
+            .env("RUSTUP_HOME", &rustup_home)
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .output()
+            .expect("start niti"),
+    );
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+    assert!(
+        checked
+            .stderr
+            .contains(&format!("rustup toolchain install {TOOLCHAIN}")),
+        "{checked}"
+    );
+}
