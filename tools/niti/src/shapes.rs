@@ -28,9 +28,9 @@ pub enum ShapesError {
     CrateWrittenTwice {
         path: PathBuf,
     },
-    /// Two declarations are filed under one name.
+    /// Two declarations of one kind and path.
     DuplicateDeclaration {
-        file_name: String,
+        identity: String,
     },
 }
 
@@ -44,8 +44,8 @@ impl fmt::Display for ShapesError {
                 "{} was already written by another compilation of the same crate name",
                 path.display()
             ),
-            ShapesError::DuplicateDeclaration { file_name } => {
-                write!(f, "two declarations are both written as {file_name}")
+            ShapesError::DuplicateDeclaration { identity } => {
+                write!(f, "two declarations are both {identity}")
             }
         }
     }
@@ -121,18 +121,22 @@ fn write_new<T: Serialize + ?Sized>(path: PathBuf, value: &T) -> Result<(), Shap
         .map_err(|source| ShapesError::Io { path, source })
 }
 
-/// Every declaration written into `dir`, ordered by file name.
+/// Every declaration written into `dir`, ordered by kind and then by file
+/// name: the order of `<kind>.<path>.json`, as no kind's name followed by `.`
+/// starts another's.
 pub fn read_shapes(dir: &Path) -> Result<Vec<Declaration>, ShapesError> {
-    let mut by_name = BTreeMap::new();
+    let mut by_kind_and_name = BTreeMap::new();
     for path in files(dir)? {
         for declaration in read_json::<Vec<Declaration>>(&path)? {
-            let file_name = declaration.file_name();
-            if by_name.insert(file_name.clone(), declaration).is_some() {
-                return Err(ShapesError::DuplicateDeclaration { file_name });
+            let key = (declaration.kind(), declaration.file_name());
+            if let Some(other) = by_kind_and_name.insert(key, declaration) {
+                return Err(ShapesError::DuplicateDeclaration {
+                    identity: format!("{} {}", other.kind(), other.path()),
+                });
             }
         }
     }
-    Ok(by_name.into_values().collect())
+    Ok(by_kind_and_name.into_values().collect())
 }
 
 fn files(dir: &Path) -> Result<Vec<PathBuf>, ShapesError> {
@@ -190,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn documents_of_every_crate_are_read_back_ordered_by_file_name() {
+    fn documents_of_every_crate_are_read_back_ordered_by_path() {
         let dir = scratch("ordered");
         write_crate_shapes(&dir, "b", &[declaration("z.y.X"), declaration("a.b.C")])
             .expect("write b");
@@ -221,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn one_file_name_from_two_crates_is_refused() {
+    fn one_kind_and_path_from_two_crates_is_refused() {
         let dir = scratch("duplicate");
         write_crate_shapes(&dir, "a", &[declaration("a.b.C")]).expect("write a");
         write_crate_shapes(&dir, "b", &[declaration("a.b.C")]).expect("write b");
@@ -230,7 +234,7 @@ mod tests {
 
         assert!(matches!(
             read,
-            Err(ShapesError::DuplicateDeclaration { file_name }) if file_name == "event.a.b.C.json"
+            Err(ShapesError::DuplicateDeclaration { identity }) if identity == "event a.b.C"
         ));
         fs::remove_dir_all(&dir).expect("remove the scratch directory");
     }

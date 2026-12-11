@@ -1,6 +1,7 @@
 //! `niti lock update`, `niti lock check` and `niti shape show` run against the
 //! fixture workspace in `tests/fixture`, whose lock directory is
-//! `.nitinol/lock/` under the workspace root.
+//! `.nitinol/lock/` under the workspace root: a directory per crate, holding
+//! `<kind>/<path>.json` per declaration and the crate's `functions.json`.
 //!
 //! Each test locks the fixture as committed, edits its sources or its lock
 //! files, and reads what the next command reports and leaves behind.
@@ -28,14 +29,21 @@ const ENVELOPE: &str = "fixture.Envelope";
 const BALANCE: &str = "fixture.Balance";
 const ACCOUNT_CLOSED: &str = "fixture.account.closed";
 
-const ACCOUNT_OPENED_FILE: &str = "event.fixture.account.opened.json";
-const BALANCE_FILE: &str = "snapshot.fixture.Balance.json";
+/// The crate names the fixture's two members are compiled as, which name
+/// their directories in the lock rather than the packages' names.
+const ROOT_CRATE: &str = "niti_fixture";
+const SHARED_CRATE: &str = "niti_fixture_shared";
 
-/// The lock files of the committed fixture, in file name order.
+const ENVELOPE_FILE: &str = "niti_fixture/event/fixture.Envelope.json";
+const ACCOUNT_OPENED_FILE: &str = "niti_fixture/event/fixture.account.opened.json";
+const BALANCE_FILE: &str = "niti_fixture_shared/snapshot/fixture.Balance.json";
+
+/// The lock files of the committed fixture, ordered by their path under the
+/// lock directory.
 const LOCK_FILES: [&str; 4] = [
-    "event.fixture.Envelope.json",
+    ENVELOPE_FILE,
     ACCOUNT_OPENED_FILE,
-    "event.fixture.ledger.moved.json",
+    "niti_fixture/event/fixture.ledger.moved.json",
     BALANCE_FILE,
 ];
 
@@ -48,8 +56,9 @@ const NITI_TOML: &str = ".nitinol/niti.toml";
 const WIRE_RS: &str = "src/wire.rs";
 const MAIN_RS: &str = "src/main.rs";
 
-/// The lock file of the declared functions' hashes.
-const FUNCTIONS_FILE: &str = "functions.json";
+/// The lock files of the declared functions' hashes, one per crate.
+const FUNCTIONS_FILE: &str = "niti_fixture/functions.json";
+const SHARED_FUNCTIONS_FILE: &str = "niti_fixture_shared/functions.json";
 
 /// The functions of `src/wire.rs`, one of each form `[lock] functions` takes.
 const ENCODE_AMOUNT: &str = "niti_fixture::wire::encode_amount";
@@ -215,15 +224,19 @@ fn declare_functions(fixture: &Fixture, paths: &[&str]) {
     fixture.write(NITI_TOML, &toml);
 }
 
-/// The hashes `functions.json` holds, by path.
+/// The hashes the root crate's `functions.json` holds, by path.
 fn function_hashes(fixture: &Fixture) -> BTreeMap<String, String> {
+    function_hashes_in(fixture, FUNCTIONS_FILE)
+}
+
+/// The hashes the function lock `file` holds, by path.
+fn function_hashes_in(fixture: &Fixture, file: &str) -> BTreeMap<String, String> {
     let text = fixture
         .lock_files()
-        .remove(FUNCTIONS_FILE)
-        .unwrap_or_else(|| panic!("no {FUNCTIONS_FILE} in the lock directory"));
-    serde_json::from_str(&text).unwrap_or_else(|error| {
-        panic!("{FUNCTIONS_FILE} is not one object of strings: {error}\n{text}")
-    })
+        .remove(file)
+        .unwrap_or_else(|| panic!("no {file} in the lock directory"));
+    serde_json::from_str(&text)
+        .unwrap_or_else(|error| panic!("{file} is not one object of strings: {error}\n{text}"))
 }
 
 /// Declares `paths` and hashes them by an update, which must succeed.
@@ -261,6 +274,147 @@ fn remove_balance_snapshot(fixture: &Fixture) {
         SHARED_LIB_RS,
         BALANCE_SNAPSHOT,
         "#[derive(Clone)]\npub struct Balance(pub u64);",
+    );
+}
+
+const ENVELOPE_DECLARATION: &str = concat!(
+    "/// A generic declaration.\n",
+    "#[derive(Clone, Event)]\n",
+    "#[event(family = \"fixture\", codec = FixtureCodec)]\n",
+    "pub struct Envelope<T: Clone + Send + Sync + 'static> {\n",
+    "    pub body: T,\n",
+    "}\n",
+);
+
+const SHARED_FORMAT_DOC: &str = "/// The format of this member's declarations.";
+
+/// Moves `Envelope` from the root package to `shared`, with a codec of the
+/// same content type: its kind, path, revision, content type and shape stay
+/// as they were, and only `info` changes.
+fn move_envelope_to_shared(fixture: &Fixture) {
+    fixture.edit(LIB_RS, ENVELOPE_DECLARATION, "");
+    fixture.edit(
+        SHARED_LIB_RS,
+        "use nitinol::contract::{Codec, Format, MediaType, Snapshot};",
+        "use nitinol::contract::{Codec, Event, Format, MediaType, Snapshot};",
+    );
+    fixture.edit(
+        SHARED_LIB_RS,
+        SHARED_FORMAT_DOC,
+        concat!(
+            "/// A generic declaration, moved here from the other member.\n",
+            "#[derive(Clone, Event)]\n",
+            "#[event(family = \"fixture\", codec = EnvelopeCodec)]\n",
+            "pub struct Envelope<T: Clone + Send + Sync + 'static> {\n",
+            "    pub body: T,\n",
+            "}\n",
+            "\n",
+            "/// The format `Envelope` was written in by the other member.\n",
+            "pub struct EnvelopeCodec;\n",
+            "\n",
+            "impl Format for EnvelopeCodec {\n",
+            "    const CONTENT_TYPE: MediaType = MediaType::new(\"application/x-niti-fixture\");\n",
+            "}\n",
+            "\n",
+            "impl<T: Send + Sync + 'static> Codec<T> for EnvelopeCodec {\n",
+            "    type Error = std::fmt::Error;\n",
+            "\n",
+            "    fn encode(_value: &T) -> Result<Bytes, Self::Error> {\n",
+            "        Ok(Bytes::new())\n",
+            "    }\n",
+            "\n",
+            "    fn decode(_payload: &[u8]) -> Result<T, Self::Error> {\n",
+            "        Err(std::fmt::Error)\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "/// The format of this member's declarations.",
+        ),
+    );
+}
+
+/// Moves `Balance`, the only declaration of `shared`, to the root package
+/// with the same codec: only `info` changes.
+fn move_balance_to_root(fixture: &Fixture) {
+    remove_balance_snapshot(fixture);
+    fixture.edit(
+        LIB_RS,
+        "use nitinol::contract::{Codec, Event, EventType, Format, MediaType};",
+        "use nitinol::contract::{Codec, Event, EventType, Format, MediaType, Snapshot};",
+    );
+    fixture.edit(
+        LIB_RS,
+        "pub mod wire;\n",
+        concat!(
+            "pub mod wire;\n",
+            "\n",
+            "/// The balance an account is checkpointed as, moved here from the\n",
+            "/// other member.\n",
+            "#[derive(Clone, Snapshot)]\n",
+            "#[snapshot(family = \"fixture\", codec = niti_fixture_shared::SharedCodec)]\n",
+            "pub struct Balance(pub u64);\n",
+            "\n",
+            "impl Codec<Balance> for niti_fixture_shared::SharedCodec {\n",
+            "    type Error = std::convert::Infallible;\n",
+            "\n",
+            "    fn encode(value: &Balance) -> Result<Bytes, Self::Error> {\n",
+            "        Ok(Bytes::from(value.0.to_be_bytes().to_vec()))\n",
+            "    }\n",
+            "\n",
+            "    fn decode(_payload: &[u8]) -> Result<Balance, Self::Error> {\n",
+            "        Ok(Balance(0))\n",
+            "    }\n",
+            "}\n",
+        ),
+    );
+}
+
+/// The function of `shared` that `add_shared_function` adds.
+const SHARED_CHECKSUM: &str = "niti_fixture_shared::checksum";
+
+fn add_shared_function(fixture: &Fixture) {
+    fixture.edit(
+        SHARED_LIB_RS,
+        SHARED_FORMAT_DOC,
+        concat!(
+            "/// A function of this member whose body decides bytes.\n",
+            "pub fn checksum(value: u64) -> u64 {\n",
+            "    value ^ 0x5a\n",
+            "}\n",
+            "\n",
+            "/// The format of this member's declarations.",
+        ),
+    );
+}
+
+const LOCK_DIR: &str = ".nitinol/lock";
+
+/// Writes `contents` to `entry`, a path under the lock directory, creating
+/// the directories it is in.
+fn write_lock_entry(fixture: &Fixture, entry: &str, contents: &str) {
+    fixture.write(&format!("{LOCK_DIR}/{entry}"), contents);
+}
+
+/// Removes `entry`, a file or a directory under the lock directory.
+fn remove_lock_entry(fixture: &Fixture, entry: &str) {
+    let path = fixture.lock_dir().join(entry);
+    let removed = if path.is_dir() {
+        fs::remove_dir_all(&path)
+    } else {
+        fs::remove_file(&path)
+    };
+    removed.unwrap_or_else(|error| panic!("remove {}: {error}", path.display()));
+}
+
+/// The run stopped at `entry`, a path under the lock directory, as an entry
+/// the lock has no place for.
+fn assert_unexpected_entry(run: &Run, entry: &str) {
+    assert!(
+        run.stderr.lines().any(
+            |line| line.contains("unexpected entry in the lock directory: ")
+                && line.contains(entry)
+        ),
+        "{entry} is not named as an unexpected entry in\n{run}"
     );
 }
 
@@ -1317,4 +1471,332 @@ fn show_reads_past_the_functions_lock() {
         contains_tree(&shown.stdout, ACCOUNT_OPENED_TREE),
         "the locked tree is not on stdout:\n{shown}"
     );
+}
+
+/// Each crate's `functions.json` holds the hashes of that crate's functions
+/// only, and the check sums both crates up in one summary line. Once no
+/// function of a crate is declared, the update removes that crate's file and
+/// leaves the other's hashes and the crate's declarations as they were.
+#[test]
+fn function_hashes_are_locked_in_the_directory_of_their_crate() {
+    let fixture = Fixture::acquire();
+    add_shared_function(&fixture);
+    declare_functions(&fixture, &[ENCODE_AMOUNT, SHARED_CHECKSUM]);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    let root_hashes = function_hashes(&fixture);
+    assert_eq!(
+        root_hashes.keys().map(String::as_str).collect::<Vec<_>>(),
+        [ENCODE_AMOUNT],
+        "{FUNCTIONS_FILE} holds the hashes of {ROOT_CRATE} only"
+    );
+    assert_eq!(
+        function_hashes_in(&fixture, SHARED_FUNCTIONS_FILE)
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [SHARED_CHECKSUM],
+        "{SHARED_FUNCTIONS_FILE} holds the hashes of {SHARED_CRATE} only"
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_function_summary(&checked, &[("functions", "2"), ("mismatches", "0")]);
+
+    declare_functions(&fixture, &[ENCODE_AMOUNT]);
+    let dropped = update(&fixture);
+
+    assert_eq!(dropped.code, Some(0), "{dropped}");
+    let files = fixture.lock_files();
+    assert!(
+        !files.contains_key(SHARED_FUNCTIONS_FILE),
+        "{SHARED_FUNCTIONS_FILE} is still there"
+    );
+    assert!(
+        files.contains_key(BALANCE_FILE),
+        "{BALANCE_FILE} went with the function lock of its crate"
+    );
+    assert_eq!(function_hashes(&fixture), root_hashes);
+
+    let rechecked = check(&fixture);
+    assert_eq!(rechecked.code, Some(0), "{rechecked}");
+}
+
+/// (2) A declaration moved from the root package to `shared` differs from
+/// its lock file in `info` alone: the check notes it as moved between the two
+/// crates, counts no mismatch, exits 0 and writes nothing; the update then
+/// writes it under the new crate's directory and deletes the old file, after
+/// which nothing is noted.
+#[test]
+fn declaration_moved_to_another_crate_is_noted_and_moved_by_update() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    move_envelope_to_shared(&fixture);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_eq!(
+        checked.lines_naming(ENVELOPE),
+        [
+            "moved: event fixture.Envelope (niti_fixture -> niti_fixture_shared) — run niti lock update"
+        ],
+        "{checked}"
+    );
+    assert_summary(&checked, &[("locked", "4"), ("mismatches", "0")]);
+    assert_eq!(fixture.lock_files(), locked, "check wrote a lock file");
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_summary(
+        &updated,
+        &[("locked", "4"), ("written", "1"), ("removed", "0")],
+    );
+    assert!(
+        !updated
+            .stderr
+            .lines()
+            .any(|line| line.starts_with("removed:")),
+        "a moved declaration is not a removed one:\n{updated}"
+    );
+    let moved_file = "niti_fixture_shared/event/fixture.Envelope.json";
+    let files = fixture.lock_files();
+    assert_eq!(
+        files.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            ACCOUNT_OPENED_FILE,
+            "niti_fixture/event/fixture.ledger.moved.json",
+            moved_file,
+            BALANCE_FILE,
+        ],
+    );
+    let moved: Value = serde_json::from_str(&files[moved_file]).expect("a lock file is JSON");
+    assert_eq!(moved["info"]["crate"], SHARED_CRATE);
+
+    let rechecked = check(&fixture);
+
+    assert_eq!(rechecked.code, Some(0), "{rechecked}");
+    assert_eq!(
+        rechecked.lines_naming(ENVELOPE),
+        Vec::<&str>::new(),
+        "{rechecked}"
+    );
+    assert_summary(&rechecked, &[("mismatches", "0")]);
+}
+
+/// The last declaration of a crate moved to another crate leaves the old
+/// crate's directory empty, and the update removes that directory with the
+/// old file.
+#[test]
+fn moving_the_last_declaration_of_a_crate_removes_its_directory() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    move_balance_to_root(&fixture);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_eq!(
+        checked.lines_naming(BALANCE),
+        [
+            "moved: snapshot fixture.Balance (niti_fixture_shared -> niti_fixture) — run niti lock update"
+        ],
+        "{checked}"
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(
+        fixture
+            .lock_files()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [
+            ENVELOPE_FILE,
+            ACCOUNT_OPENED_FILE,
+            "niti_fixture/event/fixture.ledger.moved.json",
+            "niti_fixture/snapshot/fixture.Balance.json",
+        ],
+    );
+    let old_dir = fixture.lock_dir().join(SHARED_CRATE);
+    assert!(
+        !old_dir.exists(),
+        "{} is left behind although it is empty",
+        old_dir.display()
+    );
+}
+
+/// (3) The same document in two crates' directories stops the check with
+/// exit code 2 naming both files.
+#[test]
+fn one_document_in_two_crate_directories_exits_2_naming_both_files() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    let duplicate = "niti_fixture_shared/event/fixture.Envelope.json";
+    write_lock_entry(&fixture, duplicate, &locked[ENVELOPE_FILE]);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+    for file in [ENVELOPE_FILE, duplicate] {
+        assert!(
+            checked.stderr.contains(file),
+            "{file} is not named in\n{checked}"
+        );
+    }
+}
+
+/// (4) A file in the lock directory beside the crates' directories, and an
+/// unknown file in a crate's directory, each stop both lock commands with
+/// exit code 2 naming it, and the update writes nothing although a shape
+/// changed.
+#[test]
+fn unknown_file_in_the_lock_or_a_crate_directory_stops_both_commands_naming_it() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    narrow_balance(&fixture);
+
+    for entry in ["notes.txt", "niti_fixture/README.md"] {
+        write_lock_entry(&fixture, entry, "notes\n");
+        let before = fixture.lock_files();
+
+        let checked = check(&fixture);
+        let updated = update(&fixture);
+
+        assert_eq!(checked.code, Some(2), "check with {entry}:\n{checked}");
+        assert_unexpected_entry(&checked, entry);
+        assert_eq!(updated.code, Some(2), "update with {entry}:\n{updated}");
+        assert_unexpected_entry(&updated, entry);
+        assert_eq!(fixture.lock_files(), before, "update wrote with {entry}");
+
+        remove_lock_entry(&fixture, entry);
+    }
+}
+
+/// Every other entry the layout has no place for stops the check with exit
+/// code 2 naming it: a document left flat in the lock directory, a document
+/// in a crate's directory outside a kind's, a directory of no kind's name, a
+/// file in a kind's directory that is not `.json`, and a directory in a
+/// kind's directory. Each pair is the file written and the entry named.
+#[test]
+fn every_entry_the_layout_has_no_place_for_exits_2_naming_it() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    let document = &locked[ENVELOPE_FILE];
+
+    for (written, named) in [
+        ("event.fixture.Envelope.json", "event.fixture.Envelope.json"),
+        (
+            "niti_fixture/fixture.Envelope.json",
+            "niti_fixture/fixture.Envelope.json",
+        ),
+        (
+            "niti_fixture/events/fixture.Envelope.json",
+            "niti_fixture/events",
+        ),
+        (
+            "niti_fixture/event/fixture.Envelope.txt",
+            "niti_fixture/event/fixture.Envelope.txt",
+        ),
+        (
+            "niti_fixture/event/nested/fixture.Envelope.json",
+            "niti_fixture/event/nested",
+        ),
+    ] {
+        write_lock_entry(&fixture, written, document);
+
+        let checked = check(&fixture);
+
+        assert_eq!(checked.code, Some(2), "check with {written}:\n{checked}");
+        assert_unexpected_entry(&checked, named);
+
+        remove_lock_entry(&fixture, named);
+    }
+}
+
+/// `crates.json` beside the crates' directories is let be: it is not read,
+/// so its contents do not matter, and neither lock command stops at it or
+/// changes it.
+#[test]
+fn crates_json_in_the_lock_directory_is_neither_read_nor_changed() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    let contents = "not read by niti lock\n";
+    write_lock_entry(&fixture, "crates.json", contents);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_summary(&checked, &[("mismatches", "0")]);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(
+        fixture.lock_files().get("crates.json").map(String::as_str),
+        Some(contents)
+    );
+}
+
+/// A lock file is known by what it holds, and must sit where that puts it: a
+/// document under the file name of another path, or in the directory of
+/// another kind, stops the check with exit code 2 naming the file.
+#[test]
+fn document_under_another_name_or_kind_exits_2_naming_the_file() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    let document = &locked[ENVELOPE_FILE];
+
+    for (misplaced, created) in [
+        (
+            "niti_fixture/event/fixture.Parcel.json",
+            "niti_fixture/event/fixture.Parcel.json",
+        ),
+        (
+            "niti_fixture/snapshot/fixture.Envelope.json",
+            "niti_fixture/snapshot",
+        ),
+    ] {
+        remove_lock_entry(&fixture, ENVELOPE_FILE);
+        write_lock_entry(&fixture, misplaced, document);
+
+        let checked = check(&fixture);
+
+        assert_eq!(checked.code, Some(2), "{misplaced}:\n{checked}");
+        assert!(
+            checked.stderr.contains(misplaced),
+            "{misplaced} is not named in\n{checked}"
+        );
+
+        remove_lock_entry(&fixture, created);
+        write_lock_entry(&fixture, ENVELOPE_FILE, document);
+    }
+}
+
+/// A path that cannot be a file name, for a `/` in it, stops the update with
+/// exit code 2 naming it, and the update writes nothing.
+#[test]
+fn path_that_cannot_be_a_file_name_exits_2_naming_it_and_update_writes_nothing() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    fixture.edit(
+        LIB_RS,
+        "EventType::new(\"fixture.ledger.moved\")",
+        "EventType::new(\"fixture.ledger/moved\")",
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(2), "{updated}");
+    assert!(
+        updated.stderr.contains("fixture.ledger/moved"),
+        "the path is not named in\n{updated}"
+    );
+    assert_eq!(fixture.lock_files(), locked);
 }

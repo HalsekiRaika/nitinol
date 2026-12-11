@@ -13,7 +13,7 @@ mod functions;
 mod shape;
 mod shapes;
 
-pub use document::{check_identity, split_file_name, Declaration, Info, Kind, FILE_EXTENSION};
+pub use document::{check_identity, Declaration, Info, Kind, FILE_EXTENSION};
 pub use functions::{FunctionHash, FunctionPath};
 pub use shape::{single_line, ArrayLen, Field, FieldName, ShapeNode, Variant};
 pub use shapes::{

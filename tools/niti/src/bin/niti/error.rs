@@ -7,7 +7,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
-use niti::{ShapesError, TOOLCHAIN};
+use niti::{Kind, ShapesError, TOOLCHAIN};
 
 #[derive(Debug)]
 pub enum NitiError {
@@ -30,28 +30,38 @@ pub enum NitiError {
         source: io::Error,
     },
     Shapes(ShapesError),
-    /// A declaration whose file name would not stay inside the directory it
-    /// is written to.
-    UnsafeFileName(String),
+    /// A declaration whose crate name or path cannot name the directory and
+    /// file it is written to.
+    UnwritableDeclaration {
+        kind: Kind,
+        path: String,
+        crate_name: String,
+    },
     /// `niti.toml` is not TOML, or does not state what `niti` reads from it
     /// in the form it is read.
     Config {
         path: PathBuf,
         source: toml::de::Error,
     },
-    /// A `.json` file in the lock directory whose name is not
-    /// `<kind>.<path>.json`.
-    LockFileName(PathBuf),
+    /// A file or directory where the lock directory has a place for neither.
+    UnexpectedLockEntry(PathBuf),
     /// A lock file that is not a declaration's document.
     LockFile {
         path: PathBuf,
         source: serde_json::Error,
     },
     /// A lock file holding the document of a declaration other than the one
-    /// its name states.
+    /// its kind's directory and its name state.
     LockFileMismatch {
         path: PathBuf,
         holds: String,
+    },
+    /// Two lock files, in the directories of two crates, holding the
+    /// documents of one kind and path.
+    DuplicateLockFile {
+        identity: String,
+        first: PathBuf,
+        second: PathBuf,
     },
     /// `niti shape show` of a path that no lock file holds.
     NotLocked(String),
@@ -129,17 +139,22 @@ impl fmt::Display for NitiError {
             ),
             NitiError::Io { path, source } => write!(f, "{}: {source}", path.display()),
             NitiError::Shapes(source) => write!(f, "{source}"),
-            NitiError::UnsafeFileName(name) => {
-                write!(
-                    f,
-                    "a declaration cannot be written to a file named {name:?}"
-                )
-            }
-            NitiError::Config { path, source } => write!(f, "{}: {source}", path.display()),
-            NitiError::LockFileName(path) => write!(
+            NitiError::UnwritableDeclaration {
+                kind,
+                path,
+                crate_name,
+            } => write!(
                 f,
-                "{}: a lock file is named <kind>.<path>.json, with kind one of event, \
-                 snapshot and system_event",
+                "{kind} {path:?} of crate {crate_name:?} cannot be written to a file: a crate \
+                 name and each `.`-separated segment of a path must be non-empty and hold \
+                 no `/`, `\\` or NUL, and a crate name must not be `.` or `..`"
+            ),
+            NitiError::Config { path, source } => write!(f, "{}: {source}", path.display()),
+            NitiError::UnexpectedLockEntry(path) => write!(
+                f,
+                "unexpected entry in the lock directory: {}; it holds crates.json and a \
+                 directory per crate, which holds functions.json and a directory per kind \
+                 (event, snapshot, system_event) of <path>.json files",
                 path.display()
             ),
             NitiError::LockFile { path, source } => {
@@ -147,8 +162,19 @@ impl fmt::Display for NitiError {
             }
             NitiError::LockFileMismatch { path, holds } => write!(
                 f,
-                "{}: holds the document of {holds}, which is not the declaration its name states",
+                "{}: holds the document of {holds}, which is not the declaration its \
+                 directory and name state",
                 path.display()
+            ),
+            NitiError::DuplicateLockFile {
+                identity,
+                first,
+                second,
+            } => write!(
+                f,
+                "{identity} is locked twice, in {} and in {}",
+                first.display(),
+                second.display()
             ),
             NitiError::NotLocked(path) => write!(f, "no lock file holds {path}"),
             NitiError::Functions(problems) => {
@@ -179,9 +205,10 @@ impl std::error::Error for NitiError {
             NitiError::Toolchain { .. }
             | NitiError::Cargo { .. }
             | NitiError::DriverMissing(_)
-            | NitiError::UnsafeFileName(_)
-            | NitiError::LockFileName(_)
+            | NitiError::UnwritableDeclaration { .. }
+            | NitiError::UnexpectedLockEntry(_)
             | NitiError::LockFileMismatch { .. }
+            | NitiError::DuplicateLockFile { .. }
             | NitiError::NotLocked(_)
             | NitiError::Functions(_) => None,
         }

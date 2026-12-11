@@ -81,7 +81,7 @@ impl Fixture {
     }
 
     /// Runs `niti shape dump --out` and reads back every file it wrote, by
-    /// file name.
+    /// its path under `--out`.
     pub fn dump_to_files(&self) -> BTreeMap<String, String> {
         if self.out.exists() {
             fs::remove_dir_all(&self.out).expect("remove the previous output directory");
@@ -113,26 +113,36 @@ impl Fixture {
         self.root.join(".nitinol").join("lock")
     }
 
-    /// Every file in the lock directory, by file name.
+    /// Every file in the lock directory, by its path under it.
     pub fn lock_files(&self) -> BTreeMap<String, String> {
         read_documents(&self.lock_dir())
     }
 }
 
-/// Every file in `dir`, by file name.
+/// Every file under `dir`, at any depth, by its path relative to `dir` with
+/// its components joined by `/`.
 fn read_documents(dir: &Path) -> BTreeMap<String, String> {
-    fs::read_dir(dir)
-        .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
-        .map(|entry| {
-            let entry = entry.expect("read a directory entry");
-            let name = entry
-                .file_name()
-                .into_string()
-                .expect("a document file name is UTF-8");
+    let mut documents = BTreeMap::new();
+    read_documents_into(dir, "", &mut documents);
+    documents
+}
+
+fn read_documents_into(dir: &Path, prefix: &str, documents: &mut BTreeMap<String, String>) {
+    for entry in fs::read_dir(dir).unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
+    {
+        let entry = entry.expect("read a directory entry");
+        let name = entry
+            .file_name()
+            .into_string()
+            .expect("a document file name is UTF-8");
+        let relative = format!("{prefix}{name}");
+        if entry.file_type().expect("read an entry type").is_dir() {
+            read_documents_into(&entry.path(), &format!("{relative}/"), documents);
+        } else {
             let document = fs::read_to_string(entry.path()).expect("a document is UTF-8");
-            (name, document)
-        })
-        .collect()
+            documents.insert(relative, document);
+        }
+    }
 }
 
 pub fn assert_succeeded(output: &Output) {

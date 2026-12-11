@@ -2,8 +2,8 @@
 //!
 //! Checks the workspace with `niti-driver` in place of the compiler and writes
 //! the document of every `Event`, `Snapshot` and `SystemEvent` declaration of
-//! its members: one `<kind>.<path>.json` file each under `--out`, or all of
-//! them one after another on stdout.
+//! its members: one `<crate>/<kind>/<path>.json` file each under `--out`, or
+//! all of them one after another on stdout.
 //!
 //! `niti shape show <path> [--manifest-path <Cargo.toml>]`
 //!
@@ -14,9 +14,11 @@
 //! `niti lock check [--manifest-path <Cargo.toml>]`
 //!
 //! Dump the declarations as `shape dump` does, and write them to, or compare
-//! them with, the lock directory `.nitinol/lock/` under the workspace root.
-//! `.nitinol/niti.toml` names the declarations left out of the lock, and the
-//! functions whose bodies are hashed into the lock's `functions.json`.
+//! them with, the lock directory `.nitinol/lock/` under the workspace root,
+//! which holds a directory per crate laid out as `shape dump --out` lays it
+//! out. `.nitinol/niti.toml` names the declarations left out of the lock, and
+//! the functions whose bodies are hashed into the `functions.json` of the
+//! crate's directory.
 //!
 //! Exit code 0 is success, 1 a check that found a mismatch, and 2 a failure
 //! of the environment, of `cargo` or of a file `niti` reads.
@@ -28,6 +30,7 @@ mod diff;
 mod documents;
 mod error;
 mod functions;
+mod layout;
 mod lock;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,8 +63,8 @@ struct LockRun {
     lock_dir: PathBuf,
     unlocked: BTreeSet<String>,
     declarations: Vec<Declaration>,
-    /// The hash of each declared function, by path.
-    function_hashes: BTreeMap<String, String>,
+    /// The hash of each declared function, by crate and path.
+    function_hashes: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// What `niti-driver` wrote of the workspace members.
@@ -155,7 +158,7 @@ fn toolchain() -> Result<Toolchain, NitiError> {
     })
 }
 
-/// Every declaration of the workspace members, ordered by file name, and a
+/// Every declaration of the workspace members, ordered by kind and path, and a
 /// hash of each function of `functions` for every time a member defines it.
 fn dump(
     toolchain: &Toolchain,

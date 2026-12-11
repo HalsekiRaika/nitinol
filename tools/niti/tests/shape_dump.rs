@@ -21,10 +21,12 @@ use fixture::{Fixture, TOOLCHAIN};
 use niti::{Declaration, ShapeNode};
 use serde_json::{json, Value};
 
-const ACCOUNT_OPENED: &str = "event.fixture.account.opened.json";
-const LEDGER_MOVED: &str = "event.fixture.ledger.moved.json";
-const ENVELOPE: &str = "event.fixture.Envelope.json";
-const BALANCE: &str = "snapshot.fixture.Balance.json";
+// `<crate>/<kind>/<path>.json`, the crate by its crate name rather than the
+// package's `niti-fixture` and `niti-fixture-shared`.
+const ACCOUNT_OPENED: &str = "niti_fixture/event/fixture.account.opened.json";
+const LEDGER_MOVED: &str = "niti_fixture/event/fixture.ledger.moved.json";
+const ENVELOPE: &str = "niti_fixture/event/fixture.Envelope.json";
+const BALANCE: &str = "niti_fixture_shared/snapshot/fixture.Balance.json";
 
 const ACCOUNT_RS: &str = "src/account.rs";
 const LIB_RS: &str = "src/lib.rs";
@@ -122,10 +124,10 @@ fn keys_of<'a>(document: &'a str, opening: Option<&str>, indent: usize) -> Vec<&
 
 /// Given the fixture's two members, one with a library and a binary of the
 /// same crate name, When the shapes are dumped, Then there is one file per
-/// declaration of a member, named `<kind>.<path>.json`, and none for the
+/// declaration of a member, at `<crate>/<kind>/<path>.json`, and none for the
 /// declarations of the crates the members depend on.
 #[test]
-fn writes_one_document_per_member_declaration_named_by_kind_and_path() {
+fn writes_one_document_per_member_declaration_under_its_crate_and_kind() {
     let fixture = Fixture::acquire();
 
     let documents = fixture.dump_to_files();

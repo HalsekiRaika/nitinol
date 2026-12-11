@@ -10,8 +10,8 @@ use crate::shape::ShapeNode;
 /// The extension of a document's file name.
 pub const FILE_EXTENSION: &str = ".json";
 
-/// Which trait a declaration implements, named as the first word of its
-/// document's file name.
+/// Which trait a declaration implements, named as the directory its
+/// document is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -29,6 +29,11 @@ impl Kind {
             Kind::Snapshot => "snapshot",
             Kind::SystemEvent => "system_event",
         }
+    }
+
+    /// The kind `as_str` names `name`, or `None` for a name of no kind.
+    pub fn named(name: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|kind| kind.as_str() == name)
     }
 }
 
@@ -161,9 +166,9 @@ impl Declaration {
         &self.info
     }
 
-    /// `<kind>.<path>.json`.
+    /// `<path>.json`, the name of the document in the directory of its kind.
     pub fn file_name(&self) -> String {
-        format!("{}.{}{FILE_EXTENSION}", self.kind, self.path)
+        format!("{}{FILE_EXTENSION}", self.path)
     }
 
     /// The document as serde_json pretty-prints it, two spaces per level,
@@ -174,16 +179,6 @@ impl Declaration {
         json.push('\n');
         json
     }
-}
-
-/// The kind and path a document's file name states, or `None` for a name
-/// that is not `<kind>.<path>.json`.
-pub fn split_file_name(file_name: &str) -> Option<(Kind, &str)> {
-    let stem = file_name.strip_suffix(FILE_EXTENSION)?;
-    Kind::ALL.into_iter().find_map(|kind| {
-        let path = stem.strip_prefix(kind.as_str())?.strip_prefix('.')?;
-        (!path.is_empty()).then_some((kind, path))
-    })
 }
 
 /// Why `path` or `content_type` cannot stand in a document as it is: a
@@ -253,25 +248,19 @@ mod tests {
     }
 
     #[test]
-    fn file_name_is_kind_and_path_and_splits_back_into_them() {
+    fn file_name_is_the_path_whatever_the_kind() {
         for kind in Kind::ALL {
-            let file_name = declaration(kind, "a.b.c").file_name();
-
-            assert_eq!(file_name, format!("{kind}.a.b.c.json"));
-            assert_eq!(split_file_name(&file_name), Some((kind, "a.b.c")));
+            assert_eq!(declaration(kind, "a.b.c").file_name(), "a.b.c.json");
         }
     }
 
     #[test]
-    fn a_name_without_a_kind_a_path_or_the_extension_does_not_split() {
-        for name in [
-            "a.b.c.json",
-            "event.json",
-            "event..json",
-            "eventa.b.json",
-            "event.a.b.shape",
-        ] {
-            assert_eq!(split_file_name(name), None, "{name}");
+    fn each_kind_is_named_back_by_its_name_and_no_other_name_is_a_kind() {
+        for kind in Kind::ALL {
+            assert_eq!(Kind::named(kind.as_str()), Some(kind));
+        }
+        for name in ["", "events", "Event", "system-event", "snapshot.json"] {
+            assert_eq!(Kind::named(name), None, "{name:?}");
         }
     }
 

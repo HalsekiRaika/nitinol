@@ -1,23 +1,24 @@
-//! The function lock: `functions.json` in the lock directory, one JSON object
-//! from the path of each function `[lock] functions` declares to the hash of
-//! its source text, which `niti lock update` writes and `niti lock check`
-//! compares the functions of the sources with.
+//! The function locks: a `functions.json` in the directory of each crate
+//! that defines a function `[lock] functions` declares, one JSON object from
+//! the path of each such function of the crate to the hash of its source
+//! text, which `niti lock update` writes and `niti lock check` compares the
+//! functions of the sources with.
 //!
 //! Only the declared function's own text is hashed, not the functions it
 //! calls, and only a function of the workspace can be: the body of any other
 //! is not read.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 
 use niti::{FunctionHash, FunctionPath};
 
 use crate::error::{FunctionProblem, NitiError};
-use crate::lock::{io_error, print, read_if_present};
+use crate::layout::{self, read_if_present};
+use crate::lock::print;
 
-/// The name of the function lock in the lock directory.
-pub const LOCK_FILE_NAME: &str = "functions.json";
+/// The hash of each function by path.
+type Hashes = BTreeMap<String, String>;
 
 /// The declared paths, each of which must be in a form `niti` reads and in a
 /// crate of the workspace; every path that is not is reported at once.
@@ -50,24 +51,28 @@ pub fn declared(
     }
 }
 
-/// The hash of each declared function by path, from what every compilation
-/// found: each path must name exactly one function of the workspace.
+/// The hash of each declared function by crate and path, from what every
+/// compilation found: each path must name exactly one function of the
+/// workspace.
 pub fn hashes(
     declared: &[FunctionPath],
     found: Vec<FunctionHash>,
-) -> Result<BTreeMap<String, String>, NitiError> {
+) -> Result<BTreeMap<String, Hashes>, NitiError> {
     let mut by_path: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for hash in found {
         by_path.entry(hash.path).or_default().push(hash.sha256);
     }
-    let mut hashes = BTreeMap::new();
+    let mut hashes: BTreeMap<String, Hashes> = BTreeMap::new();
     let mut problems = Vec::new();
     for function in declared {
         let path = function.as_str();
         match by_path.remove(path).as_deref() {
             None => problems.push(FunctionProblem::Unresolved(path.to_owned())),
             Some([sha256]) => {
-                hashes.insert(path.to_owned(), sha256.clone());
+                hashes
+                    .entry(function.crate_name().to_owned())
+                    .or_default()
+                    .insert(path.to_owned(), sha256.clone());
             }
             Some(several) => problems.push(FunctionProblem::Ambiguous {
                 path: path.to_owned(),
@@ -82,104 +87,137 @@ pub fn hashes(
     }
 }
 
-/// Writes `hashes` as the function lock unless it already holds the same
-/// bytes, and removes the lock when no function is declared, each hash that
-/// is dropped named on stderr.
-pub fn update(lock_dir: &Path, hashes: &BTreeMap<String, String>) -> Result<(), NitiError> {
-    let file = lock_dir.join(LOCK_FILE_NAME);
-    let current = read_if_present(&file)?;
-    let locked = match &current {
-        Some(bytes) => parse(&file, bytes)?,
-        None => BTreeMap::new(),
-    };
-
-    if hashes.is_empty() {
-        if current.is_some() {
-            fs::remove_file(&file).map_err(io_error(&file))?;
-        }
-    } else {
-        let json = to_json(hashes);
-        if current.as_deref() != Some(json.as_bytes()) {
-            fs::create_dir_all(lock_dir).map_err(io_error(lock_dir))?;
-            fs::write(&file, json).map_err(io_error(&file))?;
-        }
-    }
-
-    let written = hashes
-        .iter()
-        .filter(|(path, sha256)| locked.get(*path) != Some(*sha256))
-        .count();
+/// Writes the hashes of each crate as its function lock unless it already
+/// holds the same bytes, and removes the function lock of a crate with no
+/// function declared, each hash that is dropped named on stderr.
+pub fn update(lock_dir: &Path, hashes: &BTreeMap<String, Hashes>) -> Result<(), NitiError> {
+    let mut written = 0;
     let mut removed = 0;
-    for path in locked.keys().filter(|path| !hashes.contains_key(*path)) {
-        eprintln!("removed function hash: {path}");
-        removed += 1;
+    let mut any_locked = false;
+    for crate_name in crates(lock_dir, hashes)? {
+        let file = layout::functions_file(lock_dir, &crate_name);
+        let current = read_if_present(&file)?;
+        let locked = match &current {
+            Some(bytes) => parse(&file, bytes)?,
+            None => Hashes::new(),
+        };
+        let crate_hashes = hashes.get(&crate_name);
+
+        match crate_hashes {
+            None => {
+                if current.is_some() {
+                    layout::remove(lock_dir, &file)?;
+                }
+            }
+            Some(crate_hashes) => {
+                let json = to_json(crate_hashes);
+                if current.as_deref() != Some(json.as_bytes()) {
+                    layout::write(&file, &json)?;
+                }
+                written += crate_hashes
+                    .iter()
+                    .filter(|(path, sha256)| locked.get(*path) != Some(*sha256))
+                    .count();
+            }
+        }
+        for path in dropped(&locked, crate_hashes) {
+            eprintln!("removed function hash: {path}");
+            removed += 1;
+        }
+        any_locked |= !locked.is_empty();
     }
-    if hashes.is_empty() && locked.is_empty() {
+
+    let declared = count(hashes);
+    if declared == 0 && !any_locked {
         return Ok(());
     }
     print(&format!(
-        "functions: {}, written: {written}, removed: {removed}\n",
-        hashes.len()
+        "functions: {declared}, written: {written}, removed: {removed}\n"
     ))
 }
 
-/// Reports every declared function whose hash differs from the lock's or is
-/// not in it, and every hash in the lock of a function no longer declared,
-/// and returns how many there are.
-pub fn check(lock_dir: &Path, hashes: &BTreeMap<String, String>) -> Result<usize, NitiError> {
-    let file = lock_dir.join(LOCK_FILE_NAME);
-    let locked = match read_if_present(&file)? {
-        Some(bytes) => parse(&file, &bytes)?,
-        None => BTreeMap::new(),
-    };
-    if hashes.is_empty() && locked.is_empty() {
+/// Reports every declared function whose hash differs from its crate's lock
+/// or is not in it, and every hash in a crate's lock of a function of that
+/// crate no longer declared, and returns how many there are.
+pub fn check(lock_dir: &Path, hashes: &BTreeMap<String, Hashes>) -> Result<usize, NitiError> {
+    // By path, then crate: a hash in another crate's lock is reported for
+    // both crates.
+    let mut reports: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut any_locked = false;
+    for crate_name in crates(lock_dir, hashes)? {
+        let file = layout::functions_file(lock_dir, &crate_name);
+        let locked = match read_if_present(&file)? {
+            Some(bytes) => parse(&file, &bytes)?,
+            None => Hashes::new(),
+        };
+        let crate_hashes = hashes.get(&crate_name);
+
+        for (path, sha256) in crate_hashes.into_iter().flatten() {
+            let report = match locked.get(path) {
+                None => format!("unhashed function: {path} — run niti lock update\n"),
+                Some(locked) if locked != sha256 => format!(
+                    "hashed function changed: {path} — raise REVISION if the bytes it \
+                     decides change, then run niti lock update\n"
+                ),
+                Some(_) => continue,
+            };
+            reports.insert((path.clone(), crate_name.clone()), report);
+        }
+        for path in dropped(&locked, crate_hashes) {
+            reports.insert(
+                (path.clone(), crate_name.clone()),
+                format!("stale function hash: {path}\n"),
+            );
+        }
+        any_locked |= !locked.is_empty();
+    }
+
+    let declared = count(hashes);
+    if declared == 0 && !any_locked {
         return Ok(0);
     }
-
-    let mut reports: BTreeMap<&str, String> = BTreeMap::new();
-    for (path, sha256) in hashes {
-        match locked.get(path) {
-            None => {
-                reports.insert(
-                    path,
-                    format!("unhashed function: {path} — run niti lock update\n"),
-                );
-            }
-            Some(locked) if locked != sha256 => {
-                reports.insert(
-                    path,
-                    format!(
-                        "hashed function changed: {path} — raise REVISION if the bytes it \
-                         decides change, then run niti lock update\n"
-                    ),
-                );
-            }
-            Some(_) => {}
-        }
-    }
-    for path in locked.keys().filter(|path| !hashes.contains_key(*path)) {
-        reports.insert(path, format!("stale function hash: {path}\n"));
-    }
-
     let mismatches = reports.len();
     let mut text: String = reports.into_values().collect();
     text.push_str(&format!(
-        "functions: {}, mismatches: {mismatches}\n",
-        hashes.len()
+        "functions: {declared}, mismatches: {mismatches}\n"
     ));
     print(&text)?;
     Ok(mismatches)
 }
 
+/// Every crate with a declared function or a function lock.
+fn crates(
+    lock_dir: &Path,
+    hashes: &BTreeMap<String, Hashes>,
+) -> Result<BTreeSet<String>, NitiError> {
+    let mut crates: BTreeSet<String> = layout::list(lock_dir)?.function_locks.into_keys().collect();
+    crates.extend(hashes.keys().cloned());
+    Ok(crates)
+}
+
+/// The paths `locked` holds a hash of and `declared` does not.
+fn dropped<'a>(
+    locked: &'a Hashes,
+    declared: Option<&'a Hashes>,
+) -> impl Iterator<Item = &'a String> {
+    locked
+        .keys()
+        .filter(move |path| !declared.is_some_and(|declared| declared.contains_key(*path)))
+}
+
+fn count(hashes: &BTreeMap<String, Hashes>) -> usize {
+    hashes.values().map(BTreeMap::len).sum()
+}
+
 /// The lock as serde_json pretty-prints it, its keys sorted, followed by one
 /// LF.
-fn to_json(hashes: &BTreeMap<String, String>) -> String {
+fn to_json(hashes: &Hashes) -> String {
     let mut json = serde_json::to_string_pretty(hashes).expect("a map of strings serializes");
     json.push('\n');
     json
 }
 
-fn parse(file: &Path, bytes: &[u8]) -> Result<BTreeMap<String, String>, NitiError> {
+fn parse(file: &Path, bytes: &[u8]) -> Result<Hashes, NitiError> {
     serde_json::from_slice(bytes).map_err(|source| NitiError::FunctionsLock {
         path: file.to_path_buf(),
         source,
@@ -209,18 +247,31 @@ mod tests {
     }
 
     #[test]
-    fn a_path_found_once_is_hashed() {
+    fn a_path_found_once_is_hashed_under_its_crate() {
         let hashes = hashes(
-            &[path("a::f"), path("a::g")],
-            vec![found("a::g", "2"), found("a::f", "1")],
+            &[path("a::f"), path("b::m::g"), path("a::h")],
+            vec![
+                found("b::m::g", "2"),
+                found("a::f", "1"),
+                found("a::h", "3"),
+            ],
         )
         .expect("every path is found once");
 
         assert_eq!(
             hashes,
             BTreeMap::from([
-                ("a::f".to_owned(), "1".to_owned()),
-                ("a::g".to_owned(), "2".to_owned()),
+                (
+                    "a".to_owned(),
+                    BTreeMap::from([
+                        ("a::f".to_owned(), "1".to_owned()),
+                        ("a::h".to_owned(), "3".to_owned()),
+                    ])
+                ),
+                (
+                    "b".to_owned(),
+                    BTreeMap::from([("b::m::g".to_owned(), "2".to_owned())])
+                ),
             ])
         );
     }
