@@ -46,13 +46,15 @@ pub enum ShapeCommand {
 
 #[derive(Subcommand)]
 pub enum LockCommand {
-    /// Write the documents of the declarations to the lock directory.
+    /// Write the documents of the declarations, and the hashes of the
+    /// declared functions, to the lock directory.
     Update {
         /// The `Cargo.toml` of the workspace.
         #[arg(long, value_name = "Cargo.toml")]
         manifest_path: Option<PathBuf>,
     },
-    /// Compare the documents of the declarations with the lock directory.
+    /// Compare the documents of the declarations, and the hashes of the
+    /// declared functions, with the lock directory.
     Check {
         /// The `Cargo.toml` of the workspace.
         #[arg(long, value_name = "Cargo.toml")]

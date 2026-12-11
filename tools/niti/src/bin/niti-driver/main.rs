@@ -1,10 +1,12 @@
 //! The compiler `niti` runs on each workspace member, as
 //! `RUSTC_WORKSPACE_WRAPPER`: it compiles the crate as `rustc` would, and
 //! after analysis writes the crate's own declarations to
-//! `<NITI_SHAPES_DIR>/<crate>.json`.
+//! `<NITI_SHAPES_DIR>/<crate>.json`, and the hashes of the functions of
+//! `NITI_FUNCTIONS` it defines to a file of its compilation in
+//! `NITI_FUNCTIONS_DIR`.
 //!
-//! A declaration that cannot be read is reported as a compiler error, which
-//! fails the `cargo check` `niti` runs.
+//! A declaration or a function that cannot be read is reported as a compiler
+//! error, which fails the `cargo check` `niti` runs.
 
 #![feature(rustc_private)]
 
@@ -21,6 +23,7 @@ extern crate rustc_span;
 mod attrs;
 mod consts;
 mod declarations;
+mod functions;
 mod paths;
 mod walk;
 
@@ -35,7 +38,8 @@ use rustc_middle::ty::TyCtxt;
 use rustc_span::def_id::LOCAL_CRATE;
 
 use niti::{
-    write_crate_shapes, SHAPES_DIR_ENV, SYSROOT_ENV, WORKSPACE_CRATES_ENV,
+    write_compilation_functions, write_crate_shapes, FunctionPath, FUNCTIONS_DIR_ENV,
+    FUNCTIONS_ENV, FUNCTIONS_SEPARATOR, SHAPES_DIR_ENV, SYSROOT_ENV, WORKSPACE_CRATES_ENV,
     WORKSPACE_CRATES_SEPARATOR,
 };
 
@@ -44,6 +48,9 @@ struct Settings {
     shapes_dir: PathBuf,
     /// Crates whose types are expanded in a shape rather than named.
     workspace_crates: BTreeSet<String>,
+    functions_dir: PathBuf,
+    /// The functions to hash, of every crate of the workspace.
+    functions: Vec<FunctionPath>,
 }
 
 struct ShapeDump {
@@ -52,7 +59,11 @@ struct ShapeDump {
 
 impl Callbacks for ShapeDump {
     fn after_analysis<'tcx>(&mut self, _compiler: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+        // Each is reported on its own, so that neither hides the other.
         if let Err(message) = dump(tcx, &self.settings) {
+            tcx.dcx().err(format!("niti: {message}"));
+        }
+        if let Err(message) = hash_functions(tcx, &self.settings) {
             tcx.dcx().err(format!("niti: {message}"));
         }
         // The crate's metadata is still emitted, as the crates depending on
@@ -71,6 +82,20 @@ fn dump(tcx: TyCtxt<'_>, settings: &Settings) -> Result<(), String> {
     let crate_name = tcx.crate_name(LOCAL_CRATE);
     write_crate_shapes(&settings.shapes_dir, crate_name.as_str(), &declarations)
         .map_err(|error| error.to_string())
+}
+
+fn hash_functions(tcx: TyCtxt<'_>, settings: &Settings) -> Result<(), String> {
+    let hashes = functions::collect(tcx, &settings.functions)?;
+    if hashes.is_empty() {
+        return Ok(());
+    }
+    write_compilation_functions(
+        &settings.functions_dir,
+        tcx.crate_name(LOCAL_CRATE).as_str(),
+        tcx.stable_crate_id(LOCAL_CRATE).as_u64(),
+        &hashes,
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn required_env(name: &str) -> Result<String, String> {
@@ -108,11 +133,22 @@ fn read_settings() -> Result<(Settings, String), String> {
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
         .collect();
+    let functions_dir = PathBuf::from(required_env(FUNCTIONS_DIR_ENV)?);
+    let functions = required_env(FUNCTIONS_ENV)?
+        .split(FUNCTIONS_SEPARATOR)
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            FunctionPath::parse(path)
+                .map_err(|reason| format!("{FUNCTIONS_ENV}: {path:?}: {reason}"))
+        })
+        .collect::<Result<_, _>>()?;
     let sysroot = required_env(SYSROOT_ENV)?;
     Ok((
         Settings {
             shapes_dir,
             workspace_crates,
+            functions_dir,
+            functions,
         },
         sysroot,
     ))

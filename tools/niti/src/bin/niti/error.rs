@@ -55,6 +55,57 @@ pub enum NitiError {
     },
     /// `niti shape show` of a path that no lock file holds.
     NotLocked(String),
+    /// Declared functions that cannot be hashed, one line each.
+    Functions(Vec<FunctionProblem>),
+    /// A function lock file that is not one JSON object from path to hash.
+    FunctionsLock {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+}
+
+/// Why a path of `[lock] functions` names no function whose body `niti` can
+/// hash.
+#[derive(Debug)]
+pub enum FunctionProblem {
+    Malformed {
+        path: String,
+        reason: String,
+    },
+    OutsideWorkspace(String),
+    Unresolved(String),
+    /// Found in the workspace more than once.
+    Ambiguous {
+        path: String,
+        found: usize,
+    },
+}
+
+impl fmt::Display for FunctionProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FunctionProblem::Malformed { path, reason } => write!(
+                f,
+                "`{path}` cannot be resolved: {reason}; a function is named as \
+                 `crate::module::function`, `crate::module::Type::method` or \
+                 `crate::module::<impl Trait for Type>::method`"
+            ),
+            FunctionProblem::OutsideWorkspace(path) => write!(
+                f,
+                "`{path}` is outside the workspace; its body cannot be read"
+            ),
+            FunctionProblem::Unresolved(path) => {
+                write!(
+                    f,
+                    "`{path}` cannot be resolved to a function of the workspace"
+                )
+            }
+            FunctionProblem::Ambiguous { path, found } => write!(
+                f,
+                "`{path}` resolves to {found} functions of the workspace, not one"
+            ),
+        }
+    }
 }
 
 impl fmt::Display for NitiError {
@@ -100,6 +151,18 @@ impl fmt::Display for NitiError {
                 path.display()
             ),
             NitiError::NotLocked(path) => write!(f, "no lock file holds {path}"),
+            NitiError::Functions(problems) => {
+                write!(f, "declared functions cannot be hashed:")?;
+                for problem in problems {
+                    write!(f, "\n  {problem}")?;
+                }
+                Ok(())
+            }
+            NitiError::FunctionsLock { path, source } => write!(
+                f,
+                "{}: not an object from function path to hash: {source}",
+                path.display()
+            ),
         }
     }
 }
@@ -108,7 +171,9 @@ impl std::error::Error for NitiError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             NitiError::CargoSpawn(source) | NitiError::Io { source, .. } => Some(source),
-            NitiError::Metadata(source) | NitiError::LockFile { source, .. } => Some(source),
+            NitiError::Metadata(source)
+            | NitiError::LockFile { source, .. }
+            | NitiError::FunctionsLock { source, .. } => Some(source),
             NitiError::Shapes(source) => Some(source),
             NitiError::Config { source, .. } => Some(source),
             NitiError::Toolchain { .. }
@@ -117,7 +182,8 @@ impl std::error::Error for NitiError {
             | NitiError::UnsafeFileName(_)
             | NitiError::LockFileName(_)
             | NitiError::LockFileMismatch { .. }
-            | NitiError::NotLocked(_) => None,
+            | NitiError::NotLocked(_)
+            | NitiError::Functions(_) => None,
         }
     }
 }

@@ -15,7 +15,8 @@
 //!
 //! Dump the declarations as `shape dump` does, and write them to, or compare
 //! them with, the lock directory `.nitinol/lock/` under the workspace root.
-//! `.nitinol/niti.toml` names the declarations left out of the lock.
+//! `.nitinol/niti.toml` names the declarations left out of the lock, and the
+//! functions whose bodies are hashed into the lock's `functions.json`.
 //!
 //! Exit code 0 is success, 1 a check that found a mismatch, and 2 a failure
 //! of the environment, of `cargo` or of a file `niti` reads.
@@ -26,16 +27,17 @@ mod config;
 mod diff;
 mod documents;
 mod error;
+mod functions;
 mod lock;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
-use niti::{read_shapes, Declaration};
+use niti::{read_functions, read_shapes, Declaration, FunctionHash, FunctionPath};
 
 use crate::args::{Cli, Command, LockCommand, ShapeCommand};
 use crate::cargo::{DriverRun, Workspace};
@@ -58,6 +60,14 @@ struct LockRun {
     lock_dir: PathBuf,
     unlocked: BTreeSet<String>,
     declarations: Vec<Declaration>,
+    /// The hash of each declared function, by path.
+    function_hashes: BTreeMap<String, String>,
+}
+
+/// What `niti-driver` wrote of the workspace members.
+struct Dump {
+    declarations: Vec<Declaration>,
+    function_hashes: Vec<FunctionHash>,
 }
 
 /// The pinned toolchain and the compiler `niti` runs on the members.
@@ -83,7 +93,7 @@ fn run(command: Command) -> Result<Outcome, NitiError> {
             let toolchain = toolchain()?;
             let manifest_path = manifest_path.as_deref();
             let workspace = cargo::workspace(manifest_path)?;
-            let declarations = dump(&toolchain, &workspace, manifest_path)?;
+            let declarations = dump(&toolchain, &workspace, manifest_path, &[])?.declarations;
             match &out {
                 Some(out) => documents::write_files(out, &declarations)?,
                 None => documents::write_stdout(&declarations)?,
@@ -101,11 +111,13 @@ fn run(command: Command) -> Result<Outcome, NitiError> {
         Command::Lock(LockCommand::Update { manifest_path }) => {
             let run = lock_run(manifest_path.as_deref())?;
             lock::update(&run.lock_dir, &run.declarations, &run.unlocked)?;
+            functions::update(&run.lock_dir, &run.function_hashes)?;
             Ok(Outcome::Clean)
         }
         Command::Lock(LockCommand::Check { manifest_path }) => {
             let run = lock_run(manifest_path.as_deref())?;
-            let mismatches = lock::check(&run.lock_dir, &run.declarations, &run.unlocked)?;
+            let mismatches = lock::check(&run.lock_dir, &run.declarations, &run.unlocked)?
+                + functions::check(&run.lock_dir, &run.function_hashes)?;
             Ok(if mismatches == 0 {
                 Outcome::Clean
             } else {
@@ -115,18 +127,23 @@ fn run(command: Command) -> Result<Outcome, NitiError> {
     }
 }
 
-/// The lock directory, the opted-out paths and the declarations of the
-/// workspace, read in that order: a malformed `niti.toml` fails before the
-/// workspace is checked.
+/// The lock directory, the opted-out paths, the declarations of the
+/// workspace and the hashes of the declared functions, read in that order: a
+/// malformed `niti.toml` or a declared function that cannot be in the
+/// workspace fails before the workspace is checked, and nothing is written
+/// or compared unless every declared function was found exactly once.
 fn lock_run(manifest_path: Option<&Path>) -> Result<LockRun, NitiError> {
     let toolchain = toolchain()?;
     let workspace = cargo::workspace(manifest_path)?;
-    let unlocked = config::unlocked_paths(&workspace.root.join(NITINOL_DIR).join(CONFIG_FILE))?;
-    let declarations = dump(&toolchain, &workspace, manifest_path)?;
+    let config = config::read(&workspace.root.join(NITINOL_DIR).join(CONFIG_FILE))?;
+    let declared = functions::declared(&config.functions, &workspace.crate_names)?;
+    let dump = dump(&toolchain, &workspace, manifest_path, &declared)?;
+    let function_hashes = functions::hashes(&declared, dump.function_hashes)?;
     Ok(LockRun {
         lock_dir: lock_dir(&workspace.root),
-        unlocked,
-        declarations,
+        unlocked: config.unlocked,
+        declarations: dump.declarations,
+        function_hashes,
     })
 }
 
@@ -138,29 +155,38 @@ fn toolchain() -> Result<Toolchain, NitiError> {
     })
 }
 
-/// Every declaration of the workspace members, ordered by file name.
+/// Every declaration of the workspace members, ordered by file name, and a
+/// hash of each function of `functions` for every time a member defines it.
 fn dump(
     toolchain: &Toolchain,
     workspace: &Workspace,
     manifest_path: Option<&Path>,
-) -> Result<Vec<Declaration>, NitiError> {
+    functions: &[FunctionPath],
+) -> Result<Dump, NitiError> {
     let target_dir = workspace.root.join("target").join("niti");
     let shapes_dir = target_dir.join("shapes");
+    let functions_dir = target_dir.join("functions");
     // Cleaning first lets `cargo` create the target directory: it refuses to
     // clean one it did not create.
     cargo::clean_members(workspace, &target_dir, manifest_path)?;
     reset_dir(&shapes_dir)?;
+    reset_dir(&functions_dir)?;
     cargo::check(
         workspace,
         &DriverRun {
             driver: &toolchain.driver,
             sysroot: &toolchain.sysroot,
             shapes_dir: &shapes_dir,
+            functions_dir: &functions_dir,
+            functions,
             target_dir: &target_dir,
             manifest_path,
         },
     )?;
-    Ok(read_shapes(&shapes_dir)?)
+    Ok(Dump {
+        declarations: read_shapes(&shapes_dir)?,
+        function_hashes: read_functions(&functions_dir)?,
+    })
 }
 
 fn lock_dir(workspace_root: &Path) -> PathBuf {
@@ -182,7 +208,7 @@ fn driver_path() -> Result<PathBuf, NitiError> {
 }
 
 /// Empties `dir`, so that a crate that no longer declares anything leaves no
-/// document of an earlier run behind.
+/// document or hash of an earlier run behind.
 fn reset_dir(dir: &Path) -> Result<(), NitiError> {
     let io_error = |source| NitiError::Io {
         path: dir.to_path_buf(),

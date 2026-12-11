@@ -6,6 +6,9 @@
 //! shape; `info` is compared only to note a lock file that `update` would
 //! rewrite. A declaration whose path is opted out is neither written,
 //! removed nor compared.
+//!
+//! The function lock beside the documents is not a declaration's; the
+//! `functions` module owns it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -17,6 +20,7 @@ use niti::{split_file_name, Declaration, FILE_EXTENSION};
 use crate::diff;
 use crate::documents;
 use crate::error::NitiError;
+use crate::functions;
 
 /// A file of the lock directory, by the path its name states.
 struct LockFile {
@@ -262,8 +266,8 @@ fn shape_block(declaration: &Declaration) -> String {
     block
 }
 
-/// The `.json` files of the lock directory, ordered by name; none when the
-/// directory does not exist.
+/// The `.json` files of the lock directory other than the function lock,
+/// ordered by name; none when the directory does not exist.
 fn list(lock_dir: &Path) -> Result<Vec<LockFile>, NitiError> {
     let entries = match fs::read_dir(lock_dir) {
         Ok(entries) => entries,
@@ -276,7 +280,7 @@ fn list(lock_dir: &Path) -> Result<Vec<LockFile>, NitiError> {
         let Some(name) = file.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !name.ends_with(FILE_EXTENSION) {
+        if !name.ends_with(FILE_EXTENSION) || name == functions::LOCK_FILE_NAME {
             continue;
         }
         let (_, path) =
@@ -308,7 +312,7 @@ fn read(lock_file: &LockFile) -> Result<Declaration, NitiError> {
     Ok(declaration)
 }
 
-fn read_if_present(file: &Path) -> Result<Option<Vec<u8>>, NitiError> {
+pub fn read_if_present(file: &Path) -> Result<Option<Vec<u8>>, NitiError> {
     match fs::read(file) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -316,7 +320,7 @@ fn read_if_present(file: &Path) -> Result<Option<Vec<u8>>, NitiError> {
     }
 }
 
-fn print(text: &str) -> Result<(), NitiError> {
+pub fn print(text: &str) -> Result<(), NitiError> {
     let mut stdout = io::stdout().lock();
     stdout
         .write_all(text.as_bytes())
@@ -324,7 +328,7 @@ fn print(text: &str) -> Result<(), NitiError> {
     stdout.flush().map_err(NitiError::stdout)
 }
 
-fn io_error(path: &Path) -> impl FnOnce(io::Error) -> NitiError {
+pub fn io_error(path: &Path) -> impl FnOnce(io::Error) -> NitiError {
     let path = path.to_path_buf();
     move |source| NitiError::Io { path, source }
 }

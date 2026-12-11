@@ -1,4 +1,5 @@
-//! The files `niti-driver` writes, one per crate, and `niti` reads back.
+//! The files `niti-driver` writes, the declarations one per crate and the
+//! function hashes one per compilation, and `niti` reads back.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -6,7 +7,11 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+
 use crate::document::Declaration;
+use crate::functions::FunctionHash;
 
 #[derive(Debug)]
 pub enum ShapesError {
@@ -64,8 +69,37 @@ pub fn write_crate_shapes(
     crate_name: &str,
     declarations: &[Declaration],
 ) -> Result<(), ShapesError> {
-    let path = dir.join(format!("{crate_name}.json"));
-    let json = serde_json::to_vec(declarations).map_err(|source| ShapesError::Json {
+    write_new(dir.join(format!("{crate_name}.json")), declarations)
+}
+
+/// Writes `dir/<crate_name>-<compilation>.json`, which must not exist yet.
+///
+/// `compilation` tells apart the compilations that share a crate name, such
+/// as a library and a binary of one package: each resolves the paths of its
+/// own crate name, and `niti` counts what they all found.
+pub fn write_compilation_functions(
+    dir: &Path,
+    crate_name: &str,
+    compilation: u64,
+    hashes: &[FunctionHash],
+) -> Result<(), ShapesError> {
+    write_new(
+        dir.join(format!("{crate_name}-{compilation:016x}.json")),
+        hashes,
+    )
+}
+
+/// Every function hash written into `dir`, as many times as it was written.
+pub fn read_functions(dir: &Path) -> Result<Vec<FunctionHash>, ShapesError> {
+    let mut hashes = Vec::new();
+    for path in files(dir)? {
+        hashes.extend(read_json::<Vec<FunctionHash>>(&path)?);
+    }
+    Ok(hashes)
+}
+
+fn write_new<T: Serialize + ?Sized>(path: PathBuf, value: &T) -> Result<(), ShapesError> {
+    let json = serde_json::to_vec(value).map_err(|source| ShapesError::Json {
         path: path.clone(),
         source,
     })?;
@@ -89,20 +123,9 @@ pub fn write_crate_shapes(
 
 /// Every declaration written into `dir`, ordered by file name.
 pub fn read_shapes(dir: &Path) -> Result<Vec<Declaration>, ShapesError> {
-    let io_error = |path: &Path| {
-        let path = path.to_path_buf();
-        move |source| ShapesError::Io { path, source }
-    };
     let mut by_name = BTreeMap::new();
-    for entry in fs::read_dir(dir).map_err(io_error(dir))? {
-        let path = entry.map_err(io_error(dir))?.path();
-        let json = fs::read(&path).map_err(io_error(&path))?;
-        let declarations: Vec<Declaration> =
-            serde_json::from_slice(&json).map_err(|source| ShapesError::Json {
-                path: path.clone(),
-                source,
-            })?;
-        for declaration in declarations {
+    for path in files(dir)? {
+        for declaration in read_json::<Vec<Declaration>>(&path)? {
             let file_name = declaration.file_name();
             if by_name.insert(file_name.clone(), declaration).is_some() {
                 return Err(ShapesError::DuplicateDeclaration { file_name });
@@ -110,6 +133,26 @@ pub fn read_shapes(dir: &Path) -> Result<Vec<Declaration>, ShapesError> {
         }
     }
     Ok(by_name.into_values().collect())
+}
+
+fn files(dir: &Path) -> Result<Vec<PathBuf>, ShapesError> {
+    fs::read_dir(dir)
+        .map_err(io_error(dir))?
+        .map(|entry| Ok(entry.map_err(io_error(dir))?.path()))
+        .collect()
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, ShapesError> {
+    let json = fs::read(path).map_err(io_error(path))?;
+    serde_json::from_slice(&json).map_err(|source| ShapesError::Json {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+fn io_error(path: &Path) -> impl FnOnce(io::Error) -> ShapesError {
+    let path = path.to_path_buf();
+    move |source| ShapesError::Io { path, source }
 }
 
 #[cfg(test)]
@@ -189,6 +232,23 @@ mod tests {
             read,
             Err(ShapesError::DuplicateDeclaration { file_name }) if file_name == "event.a.b.C.json"
         ));
+        fs::remove_dir_all(&dir).expect("remove the scratch directory");
+    }
+
+    #[test]
+    fn functions_of_two_compilations_of_one_crate_name_are_all_read_back() {
+        let dir = scratch("functions");
+        let lib = FunctionHash::of_source("a::f".to_owned(), "fn f() {}");
+        let bin = FunctionHash::of_source("a::f".to_owned(), "fn f() { 1 }");
+        write_compilation_functions(&dir, "a", 1, std::slice::from_ref(&lib)).expect("write lib");
+        write_compilation_functions(&dir, "a", 2, std::slice::from_ref(&bin)).expect("write bin");
+
+        let mut read = read_functions(&dir).expect("read");
+
+        read.sort_by(|left, right| left.sha256.cmp(&right.sha256));
+        let mut expected = vec![lib, bin];
+        expected.sort_by(|left, right| left.sha256.cmp(&right.sha256));
+        assert_eq!(read, expected);
         fs::remove_dir_all(&dir).expect("remove the scratch directory");
     }
 }

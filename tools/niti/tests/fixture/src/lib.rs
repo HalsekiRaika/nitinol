@@ -7,6 +7,7 @@ use bytes::Bytes;
 use nitinol::contract::{Codec, Event, EventType, Format, MediaType};
 
 pub mod account;
+pub mod wire;
 
 /// A declaration with an explicit revision, a field of a type the other
 /// member of this workspace defines, and a field of a type from outside it.

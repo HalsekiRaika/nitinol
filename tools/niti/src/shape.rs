@@ -2,10 +2,10 @@
 //! written in as JSON, drawn as a text tree and hashed in.
 
 use std::fmt;
-use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+
+use crate::digest::sha256_hex;
 
 /// One node of a shape. Its JSON form is an object tagged by `node`, with the
 /// node's keys in the order declared here; an empty `attrs` or `args` is left
@@ -138,11 +138,7 @@ impl ShapeNode {
             serde_json::to_value(self).expect("a shape has string keys only, so it serializes");
         value.sort_all_objects();
         let json = serde_json::to_vec(&value).expect("a JSON value serializes");
-        let mut hex = String::with_capacity(64);
-        for byte in Sha256::digest(&json) {
-            write!(hex, "{byte:02x}").expect("writing to a String does not fail");
-        }
-        hex
+        sha256_hex(&json)
     }
 
     fn write_text(&self, text: &mut String, depth: usize) {

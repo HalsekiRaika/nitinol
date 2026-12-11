@@ -1,0 +1,5 @@
+[lock]
+functions = [
+  "nitinol_conformance::fixture::event::LedgerEvent::encode",
+  "nitinol_conformance::fixture::event::LedgerEvent::decode",
+]

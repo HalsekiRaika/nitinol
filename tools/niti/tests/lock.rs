@@ -45,6 +45,21 @@ const ACCOUNT_RS: &str = "src/account.rs";
 const LIB_RS: &str = "src/lib.rs";
 const SHARED_LIB_RS: &str = "shared/src/lib.rs";
 const NITI_TOML: &str = ".nitinol/niti.toml";
+const WIRE_RS: &str = "src/wire.rs";
+const MAIN_RS: &str = "src/main.rs";
+
+/// The lock file of the declared functions' hashes.
+const FUNCTIONS_FILE: &str = "functions.json";
+
+/// The functions of `src/wire.rs`, one of each form `[lock] functions` takes.
+const ENCODE_AMOUNT: &str = "niti_fixture::wire::encode_amount";
+const MONEY_TO_BYTES: &str = "niti_fixture::wire::Money::to_bytes";
+const MONEY_SERIALIZE: &str = "niti_fixture::wire::<impl serde::Serialize for Money>::serialize";
+const WIRE_FUNCTIONS: [&str; 3] = [ENCODE_AMOUNT, MONEY_TO_BYTES, MONEY_SERIALIZE];
+
+/// A function of `bytes`, a dependency of the fixture outside its workspace.
+const OUTSIDE_FUNCTION: &str = "bytes::Bytes::new";
+const OUTSIDE_WORKSPACE: &str = "is outside the workspace; its body cannot be read";
 
 /// The text tree of `AccountOpened` as committed, its root unindented.
 const ACCOUNT_OPENED_TREE: &str = concat!(
@@ -93,10 +108,22 @@ impl Run {
 
     /// The fields of the last summary line, `locked: N, …`, by name.
     fn summary(&self) -> BTreeMap<String, String> {
+        self.summary_of("locked")
+    }
+
+    /// The fields of the last summary line of the declared functions,
+    /// `functions: N, …`, by name.
+    fn function_summary(&self) -> BTreeMap<String, String> {
+        self.summary_of("functions")
+    }
+
+    /// The fields of the last line that starts with the field `first`.
+    fn summary_of(&self, first: &str) -> BTreeMap<String, String> {
+        let start = format!("{first}: ");
         let line = self
             .lines()
-            .rfind(|line| line.trim_start().starts_with("locked: "))
-            .unwrap_or_else(|| panic!("no summary line in\n{self}"));
+            .rfind(|line| line.trim_start().starts_with(&start))
+            .unwrap_or_else(|| panic!("no `{start}…` summary line in\n{self}"));
         line.trim()
             .split(", ")
             .map(|field| {
@@ -106,6 +133,11 @@ impl Run {
                 (name.to_owned(), value.to_owned())
             })
             .collect()
+    }
+
+    /// The lines that name the function `path`.
+    fn lines_naming_function(&self, path: &str) -> Vec<&str> {
+        self.lines().filter(|line| line.contains(path)).collect()
     }
 
     /// The lines after the first one containing `text`, in the stream that
@@ -159,6 +191,61 @@ fn assert_summary(run: &Run, expected: &[(&str, &str)]) {
             "`{name}` of the summary in\n{run}"
         );
     }
+}
+
+fn assert_function_summary(run: &Run, expected: &[(&str, &str)]) {
+    let summary = run.function_summary();
+    for (name, value) in expected {
+        assert_eq!(
+            summary.get(*name).map(String::as_str),
+            Some(*value),
+            "`{name}` of the functions summary in\n{run}"
+        );
+    }
+}
+
+/// Writes a `niti.toml` declaring `paths`, one to a line, as the functions to
+/// hash.
+fn declare_functions(fixture: &Fixture, paths: &[&str]) {
+    let mut toml = String::from("[lock]\nfunctions = [\n");
+    for path in paths {
+        toml.push_str(&format!("    {path:?},\n"));
+    }
+    toml.push_str("]\n");
+    fixture.write(NITI_TOML, &toml);
+}
+
+/// The hashes `functions.json` holds, by path.
+fn function_hashes(fixture: &Fixture) -> BTreeMap<String, String> {
+    let text = fixture
+        .lock_files()
+        .remove(FUNCTIONS_FILE)
+        .unwrap_or_else(|| panic!("no {FUNCTIONS_FILE} in the lock directory"));
+    serde_json::from_str(&text).unwrap_or_else(|error| {
+        panic!("{FUNCTIONS_FILE} is not one object of strings: {error}\n{text}")
+    })
+}
+
+/// Declares `paths` and hashes them by an update, which must succeed.
+fn hash_declared(fixture: &Fixture, paths: &[&str]) -> BTreeMap<String, String> {
+    declare_functions(fixture, paths);
+    let run = update(fixture);
+    assert_eq!(run.code, Some(0), "{run}");
+    function_hashes(fixture)
+}
+
+/// The check reports `path` as a hashed function whose body changed, and
+/// says to raise `REVISION` and then run `niti lock update`.
+fn assert_function_changed(run: &Run, path: &str) {
+    assert!(
+        run.has_line_containing(&format!("hashed function changed: {path}")),
+        "{path} is not reported as changed in\n{run}"
+    );
+    assert!(
+        run.lines()
+            .any(|line| line.contains("REVISION") && line.contains("niti lock update")),
+        "no hint to raise REVISION and run `niti lock update` in\n{run}"
+    );
 }
 
 fn narrow_balance(fixture: &Fixture) {
@@ -778,5 +865,456 @@ fn lock_check_without_the_toolchain_exits_2_with_the_install_command() {
             .stderr
             .contains(&format!("rustup toolchain install {TOOLCHAIN}")),
         "{checked}"
+    );
+}
+
+/// Function (1): a free function, an associated function and a method of a
+/// trait implementation, the trait named by the crate the fixture depends on
+/// it through, are each hashed into `functions.json` as a lowercase hex
+/// SHA-256 of its own. The declarations' lock files stay as they were, and a
+/// check right after the update exits 0 with a summary line of its own for the
+/// functions.
+#[test]
+fn declared_functions_of_every_form_are_hashed_and_check_then_exits_0() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    declare_functions(&fixture, &WIRE_FUNCTIONS);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    let files = fixture.lock_files();
+    let mut expected_files: Vec<&str> = LOCK_FILES.to_vec();
+    expected_files.push(FUNCTIONS_FILE);
+    expected_files.sort_unstable();
+    assert_eq!(
+        files.keys().map(String::as_str).collect::<Vec<_>>(),
+        expected_files
+    );
+    for name in LOCK_FILES {
+        assert_eq!(
+            files[name], locked[name],
+            "{name} changed when functions were declared"
+        );
+    }
+    let hashes = function_hashes(&fixture);
+    let mut expected_paths = WIRE_FUNCTIONS.to_vec();
+    expected_paths.sort_unstable();
+    assert_eq!(
+        hashes.keys().map(String::as_str).collect::<Vec<_>>(),
+        expected_paths
+    );
+    for (path, hash) in &hashes {
+        assert!(
+            hash.len() == 64 && hash.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')),
+            "the hash of {path} is not a lowercase hex SHA-256: {hash}"
+        );
+    }
+    let distinct: std::collections::BTreeSet<&String> = hashes.values().collect();
+    assert_eq!(
+        distinct.len(),
+        hashes.len(),
+        "functions with different bodies share a hash: {hashes:?}"
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_eq!(
+        checked
+            .summary()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["locked", "mismatches", "unlocked (opted out)"],
+        "the declarations' summary line keeps its fields:\n{checked}"
+    );
+    assert_summary(
+        &checked,
+        &[
+            ("locked", "4"),
+            ("unlocked (opted out)", "0"),
+            ("mismatches", "0"),
+        ],
+    );
+    assert_function_summary(&checked, &[("functions", "3"), ("mismatches", "0")]);
+    for path in WIRE_FUNCTIONS {
+        assert_eq!(
+            checked.lines_naming_function(path),
+            Vec::<&str>::new(),
+            "a function whose body is unchanged is reported:\n{checked}"
+        );
+    }
+}
+
+/// `functions.json` is one JSON object from path to hash, pretty-printed
+/// with its keys sorted, whatever order `niti.toml` lists the paths in.
+#[test]
+fn functions_json_is_one_pretty_printed_object_with_sorted_keys() {
+    let fixture = Fixture::acquire();
+    declare_functions(&fixture, &[ENCODE_AMOUNT, MONEY_SERIALIZE]);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    let text = &fixture.lock_files()[FUNCTIONS_FILE];
+    let hashes = function_hashes(&fixture);
+    assert_eq!(
+        text.trim_end(),
+        serde_json::to_string_pretty(&hashes).expect("print the hashes"),
+        "{FUNCTIONS_FILE} is not the key-sorted, pretty-printed object"
+    );
+}
+
+/// Function (2): one character changed inside the body of a hashed function
+/// fails the check with exit code 1, names that function and no other, and
+/// says to raise `REVISION` before `niti lock update`. Each form is changed in
+/// turn, the previous change undone first.
+#[test]
+fn one_character_changed_in_a_hashed_body_fails_check_naming_that_function() {
+    let fixture = Fixture::acquire();
+    hash_declared(&fixture, &WIRE_FUNCTIONS);
+    let changes = [
+        (ENCODE_AMOUNT, "to_wire(amount, 8)", "to_wire(amount, 4)"),
+        (
+            MONEY_TO_BYTES,
+            "self.0.to_be_bytes()",
+            "self.0.to_le_bytes()",
+        ),
+        (
+            MONEY_SERIALIZE,
+            "(\"Money\", &self.0)",
+            "(\"Monet\", &self.0)",
+        ),
+    ];
+
+    for (path, from, to) in changes {
+        fixture.edit(WIRE_RS, from, to);
+
+        let checked = check(&fixture);
+
+        assert_eq!(checked.code, Some(1), "{path} changed:\n{checked}");
+        assert_function_changed(&checked, path);
+        for other in WIRE_FUNCTIONS.iter().filter(|other| **other != path) {
+            assert_eq!(
+                checked.lines_naming_function(other),
+                Vec::<&str>::new(),
+                "only {path} changed:\n{checked}"
+            );
+        }
+        assert_function_summary(&checked, &[("functions", "3"), ("mismatches", "1")]);
+
+        fixture.edit(WIRE_RS, to, from);
+    }
+}
+
+/// The hash is of the source text: a change of spacing alone in a hashed body
+/// fails the check.
+#[test]
+fn spacing_changed_in_a_hashed_body_fails_check() {
+    let fixture = Fixture::acquire();
+    hash_declared(&fixture, &[ENCODE_AMOUNT]);
+    fixture.edit(WIRE_RS, "to_wire(amount, 8)", "to_wire(amount,8)");
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(1), "{checked}");
+    assert_function_changed(&checked, ENCODE_AMOUNT);
+}
+
+/// Function (3): only the named body is hashed, not what it calls. A change
+/// to the body of an undeclared callee leaves the hash as it was, and the
+/// check exits 0.
+#[test]
+fn changing_only_a_callee_leaves_the_hash_and_check_exits_0() {
+    let fixture = Fixture::acquire();
+    let hashed = hash_declared(&fixture, &[ENCODE_AMOUNT]);
+    fixture.edit(WIRE_RS, "amount.to_le_bytes()", "amount.to_be_bytes()");
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_function_summary(&checked, &[("functions", "1"), ("mismatches", "0")]);
+    assert_eq!(
+        checked.lines_naming_function(ENCODE_AMOUNT),
+        Vec::<&str>::new(),
+        "{checked}"
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(function_hashes(&fixture), hashed);
+}
+
+/// Function (4): a path into a crate outside the workspace makes both lock
+/// commands exit 2, saying that its body cannot be read, and the update
+/// writes nothing.
+#[test]
+fn path_outside_the_workspace_exits_2_and_update_writes_nothing() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    declare_functions(&fixture, &[ENCODE_AMOUNT, OUTSIDE_FUNCTION]);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+    assert!(
+        checked
+            .lines_naming_function(OUTSIDE_FUNCTION)
+            .iter()
+            .any(|line| line.contains(OUTSIDE_WORKSPACE)),
+        "{checked}"
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(2), "{updated}");
+    assert!(
+        updated
+            .lines_naming_function(OUTSIDE_FUNCTION)
+            .iter()
+            .any(|line| line.contains(OUTSIDE_WORKSPACE)),
+        "{updated}"
+    );
+    assert_eq!(fixture.lock_files(), locked);
+}
+
+/// Function (4): a path of the workspace that resolves to no function makes
+/// both lock commands exit 2 naming it, not as outside the workspace, and
+/// the update writes nothing.
+#[test]
+fn unresolvable_path_exits_2_naming_it_and_update_writes_nothing() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    let misspelt = "niti_fixture::wire::encode_amout";
+    declare_functions(&fixture, &[MONEY_TO_BYTES, misspelt]);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+    let reports = checked.lines_naming_function(misspelt);
+    assert!(!reports.is_empty(), "{misspelt} is not named in\n{checked}");
+    assert!(
+        reports.iter().all(|line| !line.contains(OUTSIDE_WORKSPACE)),
+        "{misspelt} is in the workspace:\n{checked}"
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(2), "{updated}");
+    assert!(
+        !updated.lines_naming_function(misspelt).is_empty(),
+        "{misspelt} is not named in\n{updated}"
+    );
+    assert_eq!(fixture.lock_files(), locked);
+}
+
+/// Function (4): a path not in either accepted form exits 2 naming it.
+#[test]
+fn malformed_path_exits_2_naming_it() {
+    let fixture = Fixture::acquire();
+    let malformed = "niti_fixture::wire::<impl serde::Serialize Money>::serialize";
+    declare_functions(&fixture, &[malformed]);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+    assert!(
+        !checked.lines_naming_function(malformed).is_empty(),
+        "{malformed} is not named in\n{checked}"
+    );
+}
+
+/// A hashed function removed from the sources while still declared cannot
+/// be resolved: the check exits 2 naming it rather than reporting a changed
+/// body.
+#[test]
+fn hashed_function_removed_from_the_sources_exits_2_naming_it() {
+    let fixture = Fixture::acquire();
+    hash_declared(&fixture, &[ENCODE_AMOUNT, MONEY_TO_BYTES]);
+    fixture.edit(
+        WIRE_RS,
+        "pub fn to_bytes(&self)",
+        "pub fn into_bytes(&self)",
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+    let reports = checked.lines_naming_function(MONEY_TO_BYTES);
+    assert!(
+        !reports.is_empty(),
+        "{MONEY_TO_BYTES} is not named in\n{checked}"
+    );
+    assert!(
+        reports
+            .iter()
+            .all(|line| !line.contains("hashed function changed")),
+        "a function that is gone is not a changed body:\n{checked}"
+    );
+}
+
+/// A path must resolve exactly once across the workspace. The fixture's
+/// binary shares the library's crate name; given a function at the same
+/// path, the update exits 2 naming the path and writes nothing.
+#[test]
+fn path_resolved_twice_in_the_workspace_exits_2_naming_it() {
+    let fixture = Fixture::acquire();
+    let locked = lock_committed(&fixture);
+    fixture.write(
+        MAIN_RS,
+        concat!(
+            "//! A binary sharing the library's crate name, with a function at\n",
+            "//! the path of one of the library's.\n",
+            "\n",
+            "mod wire {\n",
+            "    #[allow(dead_code)]\n",
+            "    pub fn encode_amount(amount: u64) -> Vec<u8> {\n",
+            "        amount.to_be_bytes().to_vec()\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "fn main() {}\n",
+        ),
+    );
+    declare_functions(&fixture, &[ENCODE_AMOUNT]);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(2), "{updated}");
+    assert!(
+        !updated.lines_naming_function(ENCODE_AMOUNT).is_empty(),
+        "{ENCODE_AMOUNT} is not named in\n{updated}"
+    );
+    assert_eq!(fixture.lock_files(), locked);
+}
+
+/// Function (5): a path removed from `niti.toml` leaves a stale hash, which
+/// the check reports with exit code 1; the update deletes that entry alone,
+/// and the check after it exits 0.
+#[test]
+fn path_removed_from_config_is_a_stale_hash_that_update_deletes() {
+    let fixture = Fixture::acquire();
+    let hashed = hash_declared(&fixture, &[ENCODE_AMOUNT, MONEY_TO_BYTES]);
+    declare_functions(&fixture, &[ENCODE_AMOUNT]);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(1), "{checked}");
+    assert!(
+        checked.has_line_containing(&format!("stale function hash: {MONEY_TO_BYTES}")),
+        "{checked}"
+    );
+    assert_eq!(
+        checked.lines_naming_function(ENCODE_AMOUNT),
+        Vec::<&str>::new(),
+        "{checked}"
+    );
+    assert_function_summary(&checked, &[("mismatches", "1")]);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(
+        function_hashes(&fixture),
+        BTreeMap::from([(ENCODE_AMOUNT.to_owned(), hashed[ENCODE_AMOUNT].clone())])
+    );
+
+    let rechecked = check(&fixture);
+    assert_eq!(rechecked.code, Some(0), "{rechecked}");
+}
+
+/// Function (5): with no function declared any more, every hash is stale
+/// until the update, which leaves the lock directory with the declarations'
+/// lock files only.
+#[test]
+fn every_function_undeclared_is_stale_until_update_drops_the_hashes() {
+    let fixture = Fixture::acquire();
+    hash_declared(&fixture, &[ENCODE_AMOUNT]);
+    fixture.write(NITI_TOML, "[lock]\n");
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(1), "{checked}");
+    assert!(
+        checked.has_line_containing(&format!("stale function hash: {ENCODE_AMOUNT}")),
+        "{checked}"
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(
+        fixture
+            .lock_files()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        LOCK_FILES,
+    );
+
+    let rechecked = check(&fixture);
+    assert_eq!(rechecked.code, Some(0), "{rechecked}");
+}
+
+/// A declared function without a hash fails the check with exit code 1 as
+/// unhashed, both before the first hash is written and when added to the
+/// declarations later; the update hashes it.
+#[test]
+fn declared_function_without_a_hash_fails_check_as_unhashed() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    declare_functions(&fixture, &[ENCODE_AMOUNT]);
+
+    let first = check(&fixture);
+
+    assert_eq!(first.code, Some(1), "{first}");
+    assert!(
+        first.has_line_containing(&format!(
+            "unhashed function: {ENCODE_AMOUNT} — run niti lock update"
+        )),
+        "{first}"
+    );
+    assert_function_summary(&first, &[("mismatches", "1")]);
+
+    hash_declared(&fixture, &[ENCODE_AMOUNT]);
+    declare_functions(&fixture, &[ENCODE_AMOUNT, MONEY_SERIALIZE]);
+
+    let added = check(&fixture);
+
+    assert_eq!(added.code, Some(1), "{added}");
+    assert!(
+        added.has_line_containing(&format!(
+            "unhashed function: {MONEY_SERIALIZE} — run niti lock update"
+        )),
+        "{added}"
+    );
+    assert_eq!(
+        added.lines_naming_function(ENCODE_AMOUNT),
+        Vec::<&str>::new(),
+        "{added}"
+    );
+
+    let updated = update(&fixture);
+    assert_eq!(updated.code, Some(0), "{updated}");
+    let rechecked = check(&fixture);
+    assert_eq!(rechecked.code, Some(0), "{rechecked}");
+}
+
+/// `niti shape show` reads the declarations' lock files beside
+/// `functions.json` and is not stopped by it.
+#[test]
+fn show_reads_past_the_functions_lock() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    hash_declared(&fixture, &[ENCODE_AMOUNT]);
+
+    let shown = run(&fixture, &["shape", "show", ACCOUNT_OPENED]);
+
+    assert_eq!(shown.code, Some(0), "{shown}");
+    assert!(
+        contains_tree(&shown.stdout, ACCOUNT_OPENED_TREE),
+        "the locked tree is not on stdout:\n{shown}"
     );
 }

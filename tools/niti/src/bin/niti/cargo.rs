@@ -7,7 +7,8 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 
 use niti::{
-    SHAPES_DIR_ENV, SYSROOT_ENV, TOOLCHAIN, WORKSPACE_CRATES_ENV, WORKSPACE_CRATES_SEPARATOR,
+    FunctionPath, FUNCTIONS_DIR_ENV, FUNCTIONS_ENV, FUNCTIONS_SEPARATOR, SHAPES_DIR_ENV,
+    SYSROOT_ENV, TOOLCHAIN, WORKSPACE_CRATES_ENV, WORKSPACE_CRATES_SEPARATOR,
 };
 
 use crate::error::NitiError;
@@ -116,6 +117,9 @@ pub struct DriverRun<'a> {
     pub driver: &'a Path,
     pub sysroot: &'a Path,
     pub shapes_dir: &'a Path,
+    pub functions_dir: &'a Path,
+    /// The functions to hash, none for a run that hashes nothing.
+    pub functions: &'a [FunctionPath],
     pub target_dir: &'a Path,
     pub manifest_path: Option<&'a Path>,
 }
@@ -138,6 +142,15 @@ pub fn check(workspace: &Workspace, run: &DriverRun<'_>) -> Result<(), NitiError
         .env("LD_LIBRARY_PATH", library_path(run.sysroot)?)
         .env(SYSROOT_ENV, run.sysroot)
         .env(SHAPES_DIR_ENV, run.shapes_dir)
+        .env(FUNCTIONS_DIR_ENV, run.functions_dir)
+        .env(
+            FUNCTIONS_ENV,
+            run.functions
+                .iter()
+                .map(FunctionPath::as_str)
+                .collect::<Vec<_>>()
+                .join(&FUNCTIONS_SEPARATOR.to_string()),
+        )
         .env(
             WORKSPACE_CRATES_ENV,
             workspace
