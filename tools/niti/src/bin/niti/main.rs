@@ -16,8 +16,9 @@
 //! Dump the declarations as `shape dump` does, and write them to, or compare
 //! them with, the lock directory `.nitinol/lock/` under the workspace root,
 //! which holds a directory per crate laid out as `shape dump --out` lays it
-//! out. `.nitinol/niti.toml` names the declarations left out of the lock, and
-//! the functions whose bodies are hashed into the `functions.json` of the
+//! out. The `.nitinol/niti.toml` in the directory of a package names the
+//! declarations of the package left out of the lock, and the functions of
+//! the package whose bodies are hashed into the `functions.json` of the
 //! crate's directory.
 //!
 //! Exit code 0 is success, 1 a check that found a mismatch, and 2 a failure
@@ -32,6 +33,7 @@ mod error;
 mod functions;
 mod layout;
 mod lock;
+mod workspace;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -43,14 +45,14 @@ use clap::Parser;
 use niti::{read_functions, read_shapes, Declaration, FunctionHash, FunctionPath};
 
 use crate::args::{Cli, Command, LockCommand, ShapeCommand};
-use crate::cargo::{DriverRun, Workspace};
+use crate::cargo::DriverRun;
 use crate::error::NitiError;
+use crate::workspace::Workspace;
 
-/// The directory under the workspace root that holds what `niti` keeps in the
-/// repository.
+/// The directory, under the workspace root and under the directory of a
+/// package, that holds what `niti` keeps in the repository.
 const NITINOL_DIR: &str = ".nitinol";
 const LOCK_DIR: &str = "lock";
-const CONFIG_FILE: &str = "niti.toml";
 
 /// How a command that ran to its end came out.
 enum Outcome {
@@ -130,21 +132,24 @@ fn run(command: Command) -> Result<Outcome, NitiError> {
     }
 }
 
-/// The lock directory, the opted-out paths, the declarations of the
-/// workspace and the hashes of the declared functions, read in that order: a
-/// malformed `niti.toml` or a declared function that cannot be in the
-/// workspace fails before the workspace is checked, and nothing is written
-/// or compared unless every declared function was found exactly once.
+/// The lock directory, the declarations of the workspace, the opted-out
+/// paths and the hashes of the declared functions. The `niti.toml` of the
+/// workspace and of each package are read first: a malformed one, or a
+/// declared function that is not in a crate of its package, fails before the
+/// workspace is checked. Nothing is written or compared unless every
+/// opted-out path is a declaration of its package and every declared
+/// function was found exactly once.
 fn lock_run(manifest_path: Option<&Path>) -> Result<LockRun, NitiError> {
     let toolchain = toolchain()?;
     let workspace = cargo::workspace(manifest_path)?;
-    let config = config::read(&workspace.root.join(NITINOL_DIR).join(CONFIG_FILE))?;
-    let declared = functions::declared(&config.functions, &workspace.crate_names)?;
+    let configs = config::read(&workspace)?;
+    let declared = functions::declared(&configs)?;
     let dump = dump(&toolchain, &workspace, manifest_path, &declared)?;
+    let unlocked = config::unlocked(&configs, &dump.declarations)?;
     let function_hashes = functions::hashes(&declared, dump.function_hashes)?;
     Ok(LockRun {
         lock_dir: lock_dir(&workspace.root),
-        unlocked: config.unlocked,
+        unlocked,
         declarations: dump.declarations,
         function_hashes,
     })

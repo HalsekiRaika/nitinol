@@ -43,6 +43,15 @@ pub enum NitiError {
         path: PathBuf,
         source: toml::de::Error,
     },
+    /// A key of the package's `niti.toml` in the one at the root of a
+    /// workspace whose root is not a package.
+    MisplacedKey {
+        file: PathBuf,
+        key: &'static str,
+    },
+    /// Paths of `[lock] unlocked` that are not declarations of the package
+    /// whose `niti.toml` names them, one line each.
+    Unlocked(Vec<NotDeclared>),
     /// A file or directory where the lock directory has a place for neither.
     UnexpectedLockEntry(PathBuf),
     /// A lock file that is not a declaration's document.
@@ -82,7 +91,12 @@ pub enum FunctionProblem {
         path: String,
         reason: String,
     },
-    OutsideWorkspace(String),
+    /// In no crate of the package whose `niti.toml` names it.
+    NotOfPackage {
+        path: String,
+        file: PathBuf,
+        package: String,
+    },
     Unresolved(String),
     /// Found in the workspace more than once.
     Ambiguous {
@@ -100,9 +114,14 @@ impl fmt::Display for FunctionProblem {
                  `crate::module::function`, `crate::module::Type::method` or \
                  `crate::module::<impl Trait for Type>::method`"
             ),
-            FunctionProblem::OutsideWorkspace(path) => write!(
+            FunctionProblem::NotOfPackage {
+                path,
+                file,
+                package,
+            } => write!(
                 f,
-                "`{path}` is outside the workspace; its body cannot be read"
+                "`{path}` in {} is not a function of package `{package}`",
+                file.display()
             ),
             FunctionProblem::Unresolved(path) => {
                 write!(
@@ -115,6 +134,27 @@ impl fmt::Display for FunctionProblem {
                 "`{path}` resolves to {found} functions of the workspace, not one"
             ),
         }
+    }
+}
+
+/// A path of `[lock] unlocked` that no target of the package whose
+/// `niti.toml` names it declares.
+#[derive(Debug)]
+pub struct NotDeclared {
+    pub path: String,
+    pub file: PathBuf,
+    pub package: String,
+}
+
+impl fmt::Display for NotDeclared {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "`{}` in {} is not declared by package `{}`",
+            self.path,
+            self.file.display(),
+            self.package
+        )
     }
 }
 
@@ -150,6 +190,18 @@ impl fmt::Display for NitiError {
                  no `/`, `\\` or NUL, and a crate name must not be `.` or `..`"
             ),
             NitiError::Config { path, source } => write!(f, "{}: {source}", path.display()),
+            NitiError::MisplacedKey { file, key } => write!(
+                f,
+                "{}: `{key}` belongs in the package's niti.toml",
+                file.display()
+            ),
+            NitiError::Unlocked(problems) => {
+                write!(f, "opted-out paths are not declarations of their package:")?;
+                for problem in problems {
+                    write!(f, "\n  {problem}")?;
+                }
+                Ok(())
+            }
             NitiError::UnexpectedLockEntry(path) => write!(
                 f,
                 "unexpected entry in the lock directory: {}; it holds crates.json and a \
@@ -206,6 +258,8 @@ impl std::error::Error for NitiError {
             | NitiError::Cargo { .. }
             | NitiError::DriverMissing(_)
             | NitiError::UnwritableDeclaration { .. }
+            | NitiError::MisplacedKey { .. }
+            | NitiError::Unlocked(_)
             | NitiError::UnexpectedLockEntry(_)
             | NitiError::LockFileMismatch { .. }
             | NitiError::DuplicateLockFile { .. }

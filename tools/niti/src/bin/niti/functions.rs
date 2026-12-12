@@ -13,6 +13,7 @@ use std::path::Path;
 
 use niti::{FunctionHash, FunctionPath};
 
+use crate::config::PackageConfig;
 use crate::error::{FunctionProblem, NitiError};
 use crate::layout::{self, read_if_present};
 use crate::lock::print;
@@ -20,28 +21,34 @@ use crate::lock::print;
 /// The hash of each function by path.
 type Hashes = BTreeMap<String, String>;
 
-/// The declared paths, each of which must be in a form `niti` reads and in a
-/// crate of the workspace; every path that is not is reported at once.
-pub fn declared(
-    paths: &BTreeSet<String>,
-    workspace_crates: &[String],
-) -> Result<Vec<FunctionPath>, NitiError> {
-    let mut declared = Vec::with_capacity(paths.len());
+/// The paths every package declares, each of which must be in a form `niti`
+/// reads and in a crate of its package; every path that is not is reported
+/// at once.
+pub fn declared(configs: &[PackageConfig<'_>]) -> Result<Vec<FunctionPath>, NitiError> {
+    let mut declared = Vec::new();
     let mut problems = Vec::new();
-    for path in paths {
-        match FunctionPath::parse(path) {
-            Err(reason) => problems.push(FunctionProblem::Malformed {
-                path: path.clone(),
-                reason,
-            }),
-            Ok(function)
-                if !workspace_crates
-                    .iter()
-                    .any(|name| name == function.crate_name()) =>
-            {
-                problems.push(FunctionProblem::OutsideWorkspace(path.clone()));
+    for config in configs {
+        for path in &config.functions {
+            match FunctionPath::parse(path) {
+                Err(reason) => problems.push(FunctionProblem::Malformed {
+                    path: path.clone(),
+                    reason,
+                }),
+                Ok(function)
+                    if !config
+                        .package
+                        .crate_names
+                        .iter()
+                        .any(|name| name == function.crate_name()) =>
+                {
+                    problems.push(FunctionProblem::NotOfPackage {
+                        path: path.clone(),
+                        file: config.file.clone(),
+                        package: config.package.name.clone(),
+                    });
+                }
+                Ok(function) => declared.push(function),
             }
-            Ok(function) => declared.push(function),
         }
     }
     if problems.is_empty() {
@@ -226,7 +233,10 @@ fn parse(file: &Path, bytes: &[u8]) -> Result<Hashes, NitiError> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::workspace::Member;
 
     fn path(text: &str) -> FunctionPath {
         FunctionPath::parse(text).expect("a function path")
@@ -299,11 +309,33 @@ mod tests {
         );
     }
 
-    #[test]
-    fn every_malformed_path_and_path_outside_the_workspace_is_reported() {
-        let paths = BTreeSet::from(["a::f".to_owned(), "b::g".to_owned(), "a::f<T>".to_owned()]);
+    fn member(name: &str, crate_name: &str) -> Member {
+        Member {
+            name: name.to_owned(),
+            dir: PathBuf::from(name),
+            crate_names: vec![crate_name.to_owned()],
+        }
+    }
 
-        let error = declared(&paths, &["a".to_owned()]).expect_err("two paths are refused");
+    fn config<'a>(package: &'a Member, functions: &[&str]) -> PackageConfig<'a> {
+        PackageConfig {
+            file: Path::new(&package.name).join(".nitinol/niti.toml"),
+            package,
+            unlocked: BTreeSet::new(),
+            functions: functions.iter().map(|path| (*path).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn every_malformed_path_and_path_of_another_package_is_reported() {
+        let a = member("pkg-a", "a");
+        let b = member("pkg-b", "b");
+        let configs = [
+            config(&a, &["a::f", "b::g", "a::f<T>"]),
+            config(&b, &["b::h"]),
+        ];
+
+        let error = declared(&configs).expect_err("two paths are refused");
 
         let problems = problems(error);
         assert_eq!(problems.len(), 2, "{problems:?}");
@@ -312,7 +344,13 @@ mod tests {
             "{problems:?}"
         );
         assert!(
-            matches!(&problems[1], FunctionProblem::OutsideWorkspace(path) if path == "b::g"),
+            matches!(
+                &problems[1],
+                FunctionProblem::NotOfPackage { path, file, package }
+                    if path == "b::g"
+                        && file == Path::new("pkg-a/.nitinol/niti.toml")
+                        && package == "pkg-a"
+            ),
             "{problems:?}"
         );
     }

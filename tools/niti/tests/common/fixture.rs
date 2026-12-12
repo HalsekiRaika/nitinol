@@ -70,14 +70,7 @@ impl Fixture {
 
     /// `niti <words…> --manifest-path <fixture>`, not yet run.
     pub fn niti(&self, words: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_niti"));
-        command
-            .args(words)
-            .arg("--manifest-path")
-            .arg(self.root.join("Cargo.toml"))
-            .current_dir(env!("CARGO_TARGET_TMPDIR"))
-            .env("LD_LIBRARY_PATH", library_path());
-        command
+        niti(&self.root.join("Cargo.toml"), words)
     }
 
     /// Runs `niti shape dump --out` and reads back every file it wrote, by
@@ -117,6 +110,18 @@ impl Fixture {
     pub fn lock_files(&self) -> BTreeMap<String, String> {
         read_documents(&self.lock_dir())
     }
+}
+
+/// `niti <words…> --manifest-path <manifest_path>`, not yet run.
+pub fn niti(manifest_path: &Path, words: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_niti"));
+    command
+        .args(words)
+        .arg("--manifest-path")
+        .arg(manifest_path)
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .env("LD_LIBRARY_PATH", library_path());
+    command
 }
 
 /// Every file under `dir`, at any depth, by its path relative to `dir` with

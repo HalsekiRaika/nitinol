@@ -12,6 +12,7 @@ use niti::{
 };
 
 use crate::error::NitiError;
+use crate::workspace::{Member, Workspace};
 
 /// The sysroot of the pinned toolchain, which fails when it is not installed.
 pub fn sysroot() -> Result<PathBuf, NitiError> {
@@ -34,15 +35,6 @@ pub fn sysroot() -> Result<PathBuf, NitiError> {
     Ok(PathBuf::from(sysroot.trim()))
 }
 
-/// What `niti` needs to know of the workspace before it is checked.
-pub struct Workspace {
-    pub root: PathBuf,
-    /// Package names, for `cargo clean -p`.
-    pub packages: Vec<String>,
-    /// The crate name of every target of every member.
-    pub crate_names: Vec<String>,
-}
-
 #[derive(Deserialize)]
 struct Metadata {
     workspace_root: PathBuf,
@@ -52,6 +44,7 @@ struct Metadata {
 #[derive(Deserialize)]
 struct Package {
     name: String,
+    manifest_path: PathBuf,
     targets: Vec<Target>,
 }
 
@@ -78,21 +71,27 @@ pub fn workspace(manifest_path: Option<&Path>) -> Result<Workspace, NitiError> {
         });
     }
     let metadata: Metadata = serde_json::from_slice(&output.stdout).map_err(NitiError::Metadata)?;
-    let crate_names = metadata
-        .packages
-        .iter()
-        .flat_map(|package| &package.targets)
-        .map(|target| target.name.replace('-', "_"))
-        .collect();
     Ok(Workspace {
         root: metadata.workspace_root,
-        packages: metadata
-            .packages
-            .into_iter()
-            .map(|package| package.name)
-            .collect(),
-        crate_names,
+        members: metadata.packages.into_iter().map(member).collect(),
     })
+}
+
+fn member(package: Package) -> Member {
+    let dir = package
+        .manifest_path
+        .parent()
+        .expect("cargo metadata names each manifest by its absolute path")
+        .to_path_buf();
+    Member {
+        crate_names: package
+            .targets
+            .iter()
+            .map(|target| target.name.replace('-', "_"))
+            .collect(),
+        name: package.name,
+        dir,
+    }
 }
 
 /// Removes the members' artifacts from `target_dir`, so that the next check
@@ -106,8 +105,8 @@ pub fn clean_members(
     let mut command = cargo("clean");
     command.arg("--target-dir").arg(target_dir);
     with_manifest_path(&mut command, manifest_path);
-    for package in &workspace.packages {
-        command.args(["-p", package]);
+    for member in &workspace.members {
+        command.args(["-p", &member.name]);
     }
     run_to_stderr(command, "clean")
 }
@@ -154,7 +153,8 @@ pub fn check(workspace: &Workspace, run: &DriverRun<'_>) -> Result<(), NitiError
         .env(
             WORKSPACE_CRATES_ENV,
             workspace
-                .crate_names
+                .crate_names()
+                .collect::<Vec<_>>()
                 .join(&WORKSPACE_CRATES_SEPARATOR.to_string()),
         );
     run_to_stderr(command, "check")
