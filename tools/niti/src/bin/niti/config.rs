@@ -11,12 +11,23 @@
 //! Without the file, every declaration of the package is locked and no
 //! function of it is hashed.
 //!
+//! The `niti.toml` at the workspace root also states, under `[workspace]`,
+//! how `niti lock check` reports a change of each crate from outside the
+//! workspace that the locked declarations depend on:
+//!
+//! ```toml
+//! [workspace.lock.crates]
+//! <crate> = "warn" | "error" | "ignore"
+//! ```
+//!
+//! A crate it does not name is `warn`.
+//!
 //! As with `[workspace]` and `[package]` in `Cargo.toml`, the tables of the
 //! file split what it states: `[workspace]` is the workspace's and belongs
 //! only in the `niti.toml` at the workspace root, and `[lock]` is a
 //! package's, so the root's states it only when the root is a package.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,10 +49,45 @@ struct NitiToml {
     lock: LockTable,
 }
 
-/// `[workspace]`, which states nothing yet.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WorkspaceTable {}
+struct WorkspaceTable {
+    #[serde(default)]
+    lock: WorkspaceLock,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceLock {
+    #[serde(default)]
+    crates: CratePolicies,
+}
+
+/// How `niti lock check` takes a change of a crate from outside the
+/// workspace: its version differing from the lock, its version unknown, or
+/// the crate being in only one of the lock and the leaves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Policy {
+    /// Reported, and counted as changed; the check does not fail for it.
+    #[default]
+    Warn,
+    /// Reported and counted as changed, and the check fails for it.
+    Error,
+    /// Neither reported nor counted; the crate is locked all the same.
+    Ignore,
+}
+
+/// The policy of each crate `[workspace.lock.crates]` names, by crate name.
+pub type CratePolicies = BTreeMap<String, Policy>;
+
+/// What the `niti.toml` files of the workspace state.
+pub struct Configs<'a> {
+    /// The `niti.toml` of every package that has one.
+    pub packages: Vec<PackageConfig<'a>>,
+    /// `[workspace.lock.crates]` of the `niti.toml` at the workspace root.
+    pub crate_policies: CratePolicies,
+}
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,34 +109,41 @@ pub struct PackageConfig<'a> {
     pub functions: BTreeSet<String>,
 }
 
-/// The `niti.toml` of every package that has one. The workspace's is read
-/// first, which is the root package's when the root is a package, then the
-/// other packages' in the order of the workspace; the first of those that
-/// states `[workspace]` fails.
-pub fn read(workspace: &Workspace) -> Result<Vec<PackageConfig<'_>>, NitiError> {
-    check_workspace_config(workspace)?;
+/// The `niti.toml` of every package that has one, and the crate policies of
+/// the workspace's. The workspace's is read first, which is the root
+/// package's when the root is a package, then the other packages' in the
+/// order of the workspace; the first of those that states `[workspace]`
+/// fails.
+pub fn read(workspace: &Workspace) -> Result<Configs<'_>, NitiError> {
+    let mut crate_policies = virtual_root_crate_policies(workspace)?;
     let (root, others): (Vec<&Member>, Vec<&Member>) = workspace
         .members
         .iter()
         .partition(|member| member.dir == workspace.root);
-    let mut configs = Vec::new();
+    let mut packages = Vec::new();
     for member in root.into_iter().chain(others) {
         let file = config_file(&member.dir);
         let Some(config) = read_config(&file)? else {
             continue;
         };
         let file = under_root(&workspace.root, &file);
-        if member.dir != workspace.root && config.workspace.is_some() {
-            return Err(NitiError::MisplacedWorkspace { file });
+        if let Some(table) = config.workspace {
+            if member.dir != workspace.root {
+                return Err(NitiError::MisplacedWorkspace { file });
+            }
+            crate_policies = table.lock.crates;
         }
-        configs.push(PackageConfig {
+        packages.push(PackageConfig {
             file,
             package: member,
             unlocked: config.lock.unlocked.into_iter().collect(),
             functions: config.lock.functions.into_iter().collect(),
         });
     }
-    Ok(configs)
+    Ok(Configs {
+        packages,
+        crate_policies,
+    })
 }
 
 /// The paths every package opts out of the lock, each of which must be that
@@ -129,27 +182,31 @@ pub fn unlocked(
     }
 }
 
-/// Fails when the root of the workspace is not a package and the `[lock]` of
-/// its `niti.toml` names anything, which only a package's can.
-fn check_workspace_config(workspace: &Workspace) -> Result<(), NitiError> {
+/// The crate policies of the `niti.toml` at the root of the workspace when
+/// the root is not a package, none when it is. Fails when the `[lock]` of
+/// that file names anything, which only a package's can.
+fn virtual_root_crate_policies(workspace: &Workspace) -> Result<CratePolicies, NitiError> {
     if workspace
         .members
         .iter()
         .any(|member| member.dir == workspace.root)
     {
         // The root package's config is read with the packages'.
-        return Ok(());
+        return Ok(CratePolicies::new());
     }
     let file = config_file(&workspace.root);
     let Some(config) = read_config(&file)? else {
-        return Ok(());
+        return Ok(CratePolicies::new());
     };
-    if config.lock.unlocked.is_empty() && config.lock.functions.is_empty() {
-        return Ok(());
+    if !(config.lock.unlocked.is_empty() && config.lock.functions.is_empty()) {
+        return Err(NitiError::MisplacedKey {
+            file: under_root(&workspace.root, &file),
+        });
     }
-    Err(NitiError::MisplacedKey {
-        file: under_root(&workspace.root, &file),
-    })
+    Ok(config
+        .workspace
+        .map(|table| table.lock.crates)
+        .unwrap_or_default())
 }
 
 fn config_file(dir: &Path) -> PathBuf {

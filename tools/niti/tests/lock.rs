@@ -1960,8 +1960,8 @@ fn workspace_and_empty_lock_at_the_root_of_a_virtual_workspace_are_taken() {
 }
 
 /// The `niti.toml` at the root of a workspace whose root is not a package
-/// refuses a key `niti` does not read at any depth, `[workspace]` included,
-/// before the workspace is checked.
+/// refuses a key `niti` does not read at any depth, `[workspace]` and
+/// `[workspace.lock]` included, before the workspace is checked.
 #[test]
 fn unknown_key_at_the_root_of_a_virtual_workspace_exits_2() {
     let manifest_path = virtual_workspace("virtual-workspace-unknown-key");
@@ -1969,7 +1969,7 @@ fn unknown_key_at_the_root_of_a_virtual_workspace_exits_2() {
     for (key, toml) in [
         ("tool", "[tool]\n"),
         ("members", "[workspace]\nmembers = []\n"),
-        ("lock", "[workspace.lock.crates]\njiff = \"error\"\n"),
+        ("other", "[workspace.lock]\nother = 1\n"),
     ] {
         write_config(&manifest_path, toml);
 
@@ -1979,6 +1979,26 @@ fn unknown_key_at_the_root_of_a_virtual_workspace_exits_2() {
         assert_unknown_field(&checked, NITI_TOML, key);
         assert_not_checked(&checked);
     }
+}
+
+/// The `niti.toml` at the root of a workspace whose root is not a package
+/// takes `[workspace.lock.crates]`, with a crate no leaf names: the run gets
+/// as far as checking the workspace, whose member does not compile.
+#[test]
+fn crate_policies_at_the_root_of_a_virtual_workspace_are_taken() {
+    let manifest_path = virtual_workspace("virtual-workspace-crate-policies");
+    write_config(
+        &manifest_path,
+        "[workspace.lock.crates]\njiff = \"error\"\nbytes = \"ignore\"\nserde = \"warn\"\n",
+    );
+
+    let checked = check_workspace(&manifest_path);
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+    assert!(
+        checked.has_line_containing("`cargo check` failed"),
+        "the run stopped before checking the workspace:\n{checked}"
+    );
 }
 
 /// A workspace under `CARGO_TARGET_TMPDIR/<name>` whose root is a package
@@ -2232,27 +2252,33 @@ fn every_entry_the_layout_has_no_place_for_exits_2_naming_it() {
     }
 }
 
-/// `crates.json` beside the crates' directories is let be: it is not read,
-/// so its contents do not matter, and neither lock command stops at it or
-/// changes it.
+/// `crates.json` beside the crates' directories is read by the check: one that
+/// is not the crates' lock stops it with exit code 2 naming the file. The
+/// update, with no crate from outside the workspace among the leaves, removes
+/// it.
 #[test]
-fn crates_json_in_the_lock_directory_is_neither_read_nor_changed() {
+fn malformed_crates_json_stops_the_check_and_update_without_leaves_removes_it() {
     let fixture = Fixture::acquire();
     lock_committed(&fixture);
-    let contents = "not read by niti lock\n";
-    write_lock_entry(&fixture, "crates.json", contents);
+    write_lock_entry(&fixture, CRATES_FILE, "not the crates' lock\n");
 
     let checked = check(&fixture);
 
-    assert_eq!(checked.code, Some(0), "{checked}");
-    assert_summary(&checked, &[("mismatches", "0")]);
+    assert_eq!(checked.code, Some(2), "{checked}");
+    assert!(
+        checked
+            .stderr
+            .lines()
+            .any(|line| line.starts_with("niti: ") && line.contains(CRATES_FILE)),
+        "{CRATES_FILE} is not named in\n{checked}"
+    );
 
     let updated = update(&fixture);
 
     assert_eq!(updated.code, Some(0), "{updated}");
-    assert_eq!(
-        fixture.lock_files().get("crates.json").map(String::as_str),
-        Some(contents)
+    assert!(
+        !fixture.lock_files().contains_key(CRATES_FILE),
+        "{CRATES_FILE} is left although no leaf is of a crate outside the workspace"
     );
 }
 
@@ -2311,4 +2337,656 @@ fn path_that_cannot_be_a_file_name_exits_2_naming_it_and_update_writes_nothing()
         "the path is not named in\n{updated}"
     );
     assert_eq!(fixture.lock_files(), locked);
+}
+
+/// The lock of the crates from outside the workspace that the leaves of the
+/// locked declarations' shapes are of, beside the crates' directories.
+const CRATES_FILE: &str = "crates.json";
+
+/// The crate name of the package `niti-fixture-extern`, which the fixture is
+/// given a path dependency on by `depend_on_extern`: its name is not the
+/// package's, so its version is found under the package name with `-` for `_`.
+const EXTERN_CRATE: &str = "niti_fixture_extern";
+const BYTES_CRATE: &str = "bytes";
+/// The version of `bytes` in the fixture's `Cargo.lock`.
+const BYTES_VERSION: &str = "1.11.1";
+
+/// The directories, under `CARGO_TARGET_TMPDIR`, of the two packages named
+/// `niti-fixture-extern`. They are outside the fixture copy: a path
+/// dependency inside its directory would be a member of its workspace, which
+/// lists `.`, whatever its `exclude` says.
+const EXTERN_DIR: &str = "fixture-extern";
+const SECOND_EXTERN_DIR: &str = "fixture-extern-2";
+
+/// `crates.json` once `depend_on_extern` gave the fixture's declarations their
+/// fields from outside the workspace: `core` of `Option`, `alloc` of `String`
+/// and `std` of `PathBuf` are left out.
+const CRATES_JSON_WITH_EXTERN_FIELDS: &str = concat!(
+    "{\n",
+    "  \"bytes\": {\n",
+    "    \"version\": \"1.11.1\",\n",
+    "    \"declarations\": [\n",
+    "      \"fixture.ledger.moved\"\n",
+    "    ]\n",
+    "  },\n",
+    "  \"niti_fixture_extern\": {\n",
+    "    \"version\": \"1.0.0\",\n",
+    "    \"declarations\": [\n",
+    "      \"fixture.Envelope\",\n",
+    "      \"fixture.ledger.moved\"\n",
+    "    ]\n",
+    "  }\n",
+    "}\n",
+);
+
+/// The fields `depend_on_extern` adds to `LedgerMoved`: one of a crate from
+/// outside the workspace inside the arguments of `Option`, one of `bytes`, and
+/// one of `std`.
+const LEDGER_EXTERN_FIELD: &str = "    pub stamp: Option<niti_fixture_extern::Stamp>,\n";
+const LEDGER_BYTES_FIELD: &str = "    pub payload: Bytes,\n";
+const LEDGER_STD_FIELD: &str = "    pub origin: std::path::PathBuf,\n";
+/// The field `depend_on_extern` adds to `Envelope`.
+const ENVELOPE_EXTERN_FIELD: &str = "    pub stamp: niti_fixture_extern::Stamp,\n";
+
+/// Writes the package `niti-fixture-extern` of `version`, defining `Stamp`, to
+/// `CARGO_TARGET_TMPDIR/<dir>`, in place of what was there. Returns the
+/// directory.
+fn write_extern_package(dir: &str, version: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir);
+    if root.exists() {
+        fs::remove_dir_all(&root).expect("remove the previous extern package");
+    }
+    fs::create_dir_all(root.join("src")).expect("create the extern package");
+    fs::write(
+        root.join("src/lib.rs"),
+        "#[derive(Clone)]\npub struct Stamp(pub u64);\n",
+    )
+    .expect("write the extern package's source");
+    set_extern_version(&root, version);
+    root
+}
+
+/// Rewrites the manifest of the extern package in `dir` with `version`.
+fn set_extern_version(dir: &Path, version: &str) {
+    fs::write(
+        dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"niti-fixture-extern\"\nversion = {version:?}\nedition = \"2021\"\npublish = false\n"
+        ),
+    )
+    .expect("write the extern package's manifest");
+}
+
+/// Adds `line` to the root package's `[dependencies]`.
+fn add_dependency(fixture: &Fixture, line: &str) {
+    fixture.edit(
+        "Cargo.toml",
+        "[dependencies]\n",
+        &format!("[dependencies]\n{line}\n"),
+    );
+}
+
+/// Gives the fixture's root package a path dependency on
+/// `niti-fixture-extern` 1.0.0, and its declarations fields from outside the
+/// workspace: `LedgerMoved` an `Option<Stamp>`, a `Bytes` and a `PathBuf`,
+/// `Envelope` a `Stamp`. Returns the extern package's directory.
+fn depend_on_extern(fixture: &Fixture) -> PathBuf {
+    let dir = write_extern_package(EXTERN_DIR, "1.0.0");
+    let path = dir.to_str().expect("the extern package's path is UTF-8");
+    add_dependency(
+        fixture,
+        &format!("niti-fixture-extern = {{ path = {path:?} }}"),
+    );
+    fixture.edit(
+        LIB_RS,
+        "    pub memo: Option<u64>,\n",
+        &format!("    pub memo: Option<u64>,\n{LEDGER_EXTERN_FIELD}{LEDGER_BYTES_FIELD}{LEDGER_STD_FIELD}"),
+    );
+    fixture.edit(
+        LIB_RS,
+        "    pub body: T,\n",
+        &format!("    pub body: T,\n{ENVELOPE_EXTERN_FIELD}"),
+    );
+    dir
+}
+
+/// Gives the fixture's root package `depend_on_extern`'s fields and locks it,
+/// which must succeed. Returns the extern package's directory.
+fn lock_with_extern_fields(fixture: &Fixture) -> PathBuf {
+    let dir = depend_on_extern(fixture);
+    let updated = update(fixture);
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(
+        crates_json(fixture).as_deref(),
+        Some(CRATES_JSON_WITH_EXTERN_FIELDS),
+        "{updated}"
+    );
+    dir
+}
+
+/// Writes the root package's `niti.toml` with `[workspace.lock.crates]` holding
+/// `policies`, each a crate name and its policy, and `[lock]` opting
+/// `unlocked` out.
+fn write_root_config(fixture: &Fixture, policies: &[(&str, &str)], unlocked: &[&str]) {
+    let mut toml = String::from("[workspace.lock.crates]\n");
+    for (name, policy) in policies {
+        toml.push_str(&format!("{name} = {policy:?}\n"));
+    }
+    toml.push_str("\n[lock]\nunlocked = [\n");
+    for path in unlocked {
+        toml.push_str(&format!("    {path:?},\n"));
+    }
+    toml.push_str("]\n");
+    fixture.write(NITI_TOML, &toml);
+}
+
+fn write_crate_policies(fixture: &Fixture, policies: &[(&str, &str)]) {
+    write_root_config(fixture, policies, &[]);
+}
+
+/// Keeps `policies` and opts both declarations with a field from outside the
+/// workspace out of the lock, which leaves no leaf of `bytes` or of the extern
+/// crate without changing a locked shape.
+fn opt_out_extern_declarations(fixture: &Fixture, policies: &[(&str, &str)]) {
+    write_root_config(fixture, policies, &[ENVELOPE, LEDGER_MOVED]);
+}
+
+/// The text of `crates.json`, none without the file.
+fn crates_json(fixture: &Fixture) -> Option<String> {
+    fixture.lock_files().remove(CRATES_FILE)
+}
+
+/// `crates.json` parsed.
+fn crates_lock(fixture: &Fixture) -> Value {
+    let text =
+        crates_json(fixture).unwrap_or_else(|| panic!("no {CRATES_FILE} in the lock directory"));
+    serde_json::from_str(&text)
+        .unwrap_or_else(|error| panic!("{CRATES_FILE} is not JSON: {error}\n{text}"))
+}
+
+/// The crate names `crates.json` holds an entry of, in its order.
+fn locked_crates(fixture: &Fixture) -> Vec<String> {
+    crates_lock(fixture)
+        .as_object()
+        .unwrap_or_else(|| panic!("{CRATES_FILE} is not one object"))
+        .keys()
+        .cloned()
+        .collect()
+}
+
+fn assert_crate_summary(run: &Run, expected: &[(&str, &str)]) {
+    let summary = run.summary_of("crates");
+    for (name, value) in expected {
+        assert_eq!(
+            summary.get(*name).map(String::as_str),
+            Some(*value),
+            "`{name}` of the crates summary in\n{run}"
+        );
+    }
+}
+
+fn assert_no_crate_summary(run: &Run) {
+    assert!(
+        !run.lines()
+            .any(|line| line.trim_start().starts_with("crates: ")),
+        "a crates summary line in\n{run}"
+    );
+}
+
+/// The lines on stdout that name the crate `name`.
+fn stdout_lines_naming_crate<'a>(run: &'a Run, name: &str) -> Vec<&'a str> {
+    run.stdout
+        .lines()
+        .filter(|line| line.contains(name))
+        .collect()
+}
+
+/// The warning `check` writes on stdout of a crate whose version differs from
+/// its lock.
+fn version_changed(name: &str, old: &str, new: &str, declarations: &[&str]) -> String {
+    format!(
+        "`{name}` {old} -> {new} — declarations depending on it: {}. Confirm its encoding is unchanged, then run `niti lock update`",
+        declarations.join(", ")
+    )
+}
+
+fn no_longer_depended_on(name: &str) -> String {
+    format!("`{name}` is no longer depended on — run `niti lock update`")
+}
+
+fn not_in_crates_json(name: &str) -> String {
+    format!("`{name}` is not in crates.json — run `niti lock update`")
+}
+
+fn assert_stdout_has(run: &Run, warning: &str) {
+    assert!(
+        run.stdout.lines().any(|line| line.contains(warning)),
+        "no `{warning}` on stdout in\n{run}"
+    );
+}
+
+/// Crates (1): each crate a leaf of a locked declaration's shape is of, the
+/// arguments of a leaf included, is locked in `crates.json` with its version
+/// and the sorted paths of the declarations depending on it, the crates
+/// sorted by name and `alloc`, `core` and `std` left out. The check right
+/// after exits 0 with its summary line after those of the declarations and
+/// the functions.
+#[test]
+fn update_locks_each_leaf_crate_with_its_version_and_declarations() {
+    let fixture = Fixture::acquire();
+    depend_on_extern(&fixture);
+    declare_functions(&fixture, &[ENCODE_AMOUNT]);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(
+        crates_json(&fixture).as_deref(),
+        Some(CRATES_JSON_WITH_EXTERN_FIELDS),
+        "{updated}"
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_crate_summary(&checked, &[("crates", "2"), ("changed", "0")]);
+    for name in [EXTERN_CRATE, BYTES_CRATE] {
+        assert_eq!(
+            stdout_lines_naming_crate(&checked, &format!("`{name}`")),
+            Vec::<&str>::new(),
+            "a crate whose version is unchanged is reported:\n{checked}"
+        );
+    }
+    let position = |start: &str| {
+        checked
+            .stdout
+            .lines()
+            .position(|line| line.trim_start().starts_with(start))
+            .unwrap_or_else(|| panic!("no `{start}` line on stdout in\n{checked}"))
+    };
+    assert!(
+        position("locked: ") < position("crates: ")
+            && position("functions: ") < position("crates: "),
+        "the crates summary is not after those of the declarations and the functions:\n{checked}"
+    );
+}
+
+/// A second update over unchanged sources leaves `crates.json` alone: its
+/// bytes and its modification time.
+#[test]
+fn second_update_over_unchanged_leaves_writes_no_crates_json() {
+    let fixture = Fixture::acquire();
+    lock_with_extern_fields(&fixture);
+    let file = fixture.lock_dir().join(CRATES_FILE);
+    let time = modified(&file);
+
+    let second = update(&fixture);
+
+    assert_eq!(second.code, Some(0), "{second}");
+    assert_eq!(
+        crates_json(&fixture).as_deref(),
+        Some(CRATES_JSON_WITH_EXTERN_FIELDS)
+    );
+    assert_eq!(modified(&file), time, "{CRATES_FILE} was written again");
+}
+
+/// The leaves of a declaration opted out of the lock are not counted: a
+/// crate only it depends on is not locked, and it is not listed among the
+/// declarations of a crate another declaration depends on.
+#[test]
+fn leaves_of_an_opted_out_declaration_are_not_counted() {
+    let fixture = Fixture::acquire();
+    depend_on_extern(&fixture);
+    fixture.write(
+        NITI_TOML,
+        &format!("[lock]\nunlocked = [{LEDGER_MOVED:?}]\n"),
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(locked_crates(&fixture), [EXTERN_CRATE]);
+    assert_eq!(
+        crates_lock(&fixture)[EXTERN_CRATE]["declarations"],
+        serde_json::json!([ENVELOPE])
+    );
+}
+
+/// Crates (2): the version of a locked crate raised is a warning on stdout
+/// naming the crate, both versions and the declarations depending on it; the
+/// check counts it as changed, but not as a mismatch, exits 0 and leaves
+/// `crates.json` alone. The update then locks the new version, after which
+/// nothing is changed.
+#[test]
+fn raised_version_is_a_warning_and_check_exits_0_until_update() {
+    let fixture = Fixture::acquire();
+    let extern_dir = lock_with_extern_fields(&fixture);
+    set_extern_version(&extern_dir, "1.0.1");
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_stdout_has(
+        &checked,
+        &version_changed(EXTERN_CRATE, "1.0.0", "1.0.1", &[ENVELOPE, LEDGER_MOVED]),
+    );
+    assert_eq!(
+        stdout_lines_naming_crate(&checked, &format!("`{BYTES_CRATE}`")),
+        Vec::<&str>::new(),
+        "a crate whose version is unchanged is reported:\n{checked}"
+    );
+    assert_crate_summary(&checked, &[("crates", "2"), ("changed", "1")]);
+    assert_summary(&checked, &[("mismatches", "0")]);
+    assert_eq!(
+        crates_json(&fixture).as_deref(),
+        Some(CRATES_JSON_WITH_EXTERN_FIELDS),
+        "check wrote {CRATES_FILE}"
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    let lock = crates_lock(&fixture);
+    assert_eq!(lock[EXTERN_CRATE]["version"], "1.0.1");
+    assert_eq!(lock[BYTES_CRATE]["version"], BYTES_VERSION);
+
+    let rechecked = check(&fixture);
+
+    assert_eq!(rechecked.code, Some(0), "{rechecked}");
+    assert_crate_summary(&rechecked, &[("changed", "0")]);
+}
+
+/// Crates (3): a crate set to `error` in `[workspace.lock.crates]` fails the
+/// check with exit code 1 for any change: its version raised, its entry
+/// missing from `crates.json`, and its leaves gone.
+#[test]
+fn error_policy_fails_the_check_with_exit_1_for_any_change_of_its_crate() {
+    let fixture = Fixture::acquire();
+    write_crate_policies(&fixture, &[(EXTERN_CRATE, "error")]);
+    let extern_dir = lock_with_extern_fields(&fixture);
+
+    set_extern_version(&extern_dir, "1.0.1");
+    let raised = check(&fixture);
+
+    assert_eq!(raised.code, Some(1), "{raised}");
+    assert_stdout_has(
+        &raised,
+        &version_changed(EXTERN_CRATE, "1.0.0", "1.0.1", &[ENVELOPE, LEDGER_MOVED]),
+    );
+
+    let updated = update(&fixture);
+    assert_eq!(updated.code, Some(0), "{updated}");
+    let mut lock = crates_lock(&fixture);
+    lock.as_object_mut()
+        .expect("crates.json is one object")
+        .remove(EXTERN_CRATE);
+    write_lock_entry(
+        &fixture,
+        CRATES_FILE,
+        &serde_json::to_string_pretty(&lock).expect("print the crates' lock"),
+    );
+    let missing = check(&fixture);
+
+    assert_eq!(missing.code, Some(1), "{missing}");
+    assert_stdout_has(&missing, &not_in_crates_json(EXTERN_CRATE));
+
+    let updated = update(&fixture);
+    assert_eq!(updated.code, Some(0), "{updated}");
+    opt_out_extern_declarations(&fixture, &[(EXTERN_CRATE, "error")]);
+    let gone = check(&fixture);
+
+    assert_eq!(gone.code, Some(1), "{gone}");
+    assert_stdout_has(&gone, &no_longer_depended_on(EXTERN_CRATE));
+}
+
+/// Crates (3): a crate set to `ignore` is still locked in `crates.json`, but
+/// neither its version raised nor its leaves gone is reported or counted, and
+/// the check exits 0.
+#[test]
+fn ignore_policy_locks_the_crate_but_reports_nothing_of_it() {
+    let fixture = Fixture::acquire();
+    write_crate_policies(&fixture, &[(EXTERN_CRATE, "ignore")]);
+    let extern_dir = lock_with_extern_fields(&fixture);
+
+    set_extern_version(&extern_dir, "1.0.1");
+    let raised = check(&fixture);
+
+    assert_eq!(raised.code, Some(0), "{raised}");
+    assert_eq!(
+        raised
+            .lines()
+            .filter(|line| line.contains(EXTERN_CRATE))
+            .collect::<Vec<_>>(),
+        Vec::<&str>::new(),
+        "an ignored crate is reported:\n{raised}"
+    );
+    assert_crate_summary(&raised, &[("changed", "0")]);
+
+    let updated = update(&fixture);
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(crates_lock(&fixture)[EXTERN_CRATE]["version"], "1.0.1");
+    opt_out_extern_declarations(&fixture, &[(EXTERN_CRATE, "ignore")]);
+    let gone = check(&fixture);
+
+    assert_eq!(gone.code, Some(0), "{gone}");
+    assert_eq!(
+        gone.lines()
+            .filter(|line| line.contains(EXTERN_CRATE))
+            .collect::<Vec<_>>(),
+        Vec::<&str>::new(),
+        "an ignored crate is reported:\n{gone}"
+    );
+    assert_stdout_has(&gone, &no_longer_depended_on(BYTES_CRATE));
+    assert_crate_summary(&gone, &[("changed", "1")]);
+}
+
+/// A policy in `[workspace.lock.crates]` other than `warn`, `error` and
+/// `ignore`, in any case, exits 2 naming the file before the workspace is
+/// checked.
+#[test]
+fn crate_policy_other_than_the_three_exits_2_before_the_workspace_is_checked() {
+    let fixture = Fixture::acquire();
+    break_the_build(&fixture);
+
+    for policy in ["fatal", "Warn", ""] {
+        write_crate_policies(&fixture, &[(BYTES_CRATE, policy)]);
+
+        let checked = check(&fixture);
+
+        assert_eq!(checked.code, Some(2), "{policy:?}:\n{checked}");
+        assert!(
+            checked
+                .stderr
+                .lines()
+                .any(|line| line.starts_with("niti: ") && line.contains(NITI_TOML)),
+            "{policy:?}: {NITI_TOML} is not named in\n{checked}"
+        );
+        assert_not_checked(&checked);
+    }
+}
+
+/// A crate in `[workspace.lock.crates]` that no leaf is of, whether in the
+/// dependency graph or not, is neither refused nor reported, and without a
+/// crate from outside the workspace among the leaves there is no crates
+/// summary line.
+#[test]
+fn crate_policy_of_a_crate_no_leaf_is_of_is_neither_refused_nor_reported() {
+    let fixture = Fixture::acquire();
+    write_crate_policies(&fixture, &[("jiff", "error"), ("no_such_crate", "warn")]);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    for name in ["jiff", "no_such_crate"] {
+        assert_eq!(
+            checked
+                .lines()
+                .filter(|line| line.contains(name))
+                .collect::<Vec<_>>(),
+            Vec::<&str>::new(),
+            "{name} is reported:\n{checked}"
+        );
+    }
+    assert_no_crate_summary(&checked);
+}
+
+/// Without a crate from outside the workspace among the leaves and without
+/// `crates.json`, neither lock command writes a crates summary line, and the
+/// update writes no `crates.json`.
+#[test]
+fn without_leaf_crates_or_crates_json_there_is_no_crates_summary() {
+    let fixture = Fixture::acquire();
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_no_crate_summary(&updated);
+    assert_eq!(crates_json(&fixture), None);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_no_crate_summary(&checked);
+}
+
+/// A locked crate no leaf is of any longer, here for the declarations
+/// depending on it opted out, is a warning: the check counts it as changed,
+/// exits 0 and leaves `crates.json` alone.
+#[test]
+fn locked_crate_without_leaves_is_a_warning_and_check_exits_0() {
+    let fixture = Fixture::acquire();
+    lock_with_extern_fields(&fixture);
+    opt_out_extern_declarations(&fixture, &[]);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    for name in [EXTERN_CRATE, BYTES_CRATE] {
+        assert_stdout_has(&checked, &no_longer_depended_on(name));
+    }
+    assert_crate_summary(&checked, &[("changed", "2")]);
+    assert_eq!(
+        crates_json(&fixture).as_deref(),
+        Some(CRATES_JSON_WITH_EXTERN_FIELDS),
+        "check wrote {CRATES_FILE}"
+    );
+}
+
+/// Crates (4): the update drops the entry of a crate whose leaves are gone
+/// from the sources and keeps the others; once no leaf is of a crate from
+/// outside the workspace, it removes `crates.json`, and neither command
+/// writes a crates summary line any longer.
+#[test]
+fn update_drops_the_entry_of_a_crate_gone_from_the_leaves_and_then_the_file() {
+    let fixture = Fixture::acquire();
+    lock_with_extern_fields(&fixture);
+    fixture.edit(LIB_RS, LEDGER_EXTERN_FIELD, "");
+    fixture.edit(LIB_RS, ENVELOPE_EXTERN_FIELD, "");
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(locked_crates(&fixture), [BYTES_CRATE]);
+    assert_eq!(
+        crates_lock(&fixture)[BYTES_CRATE],
+        serde_json::json!({ "version": BYTES_VERSION, "declarations": [LEDGER_MOVED] })
+    );
+
+    fixture.edit(LIB_RS, LEDGER_BYTES_FIELD, "");
+    let emptied = update(&fixture);
+
+    assert_eq!(emptied.code, Some(0), "{emptied}");
+    assert_eq!(crates_json(&fixture), None, "{emptied}");
+    assert_no_crate_summary(&emptied);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_no_crate_summary(&checked);
+}
+
+/// A crate among the leaves that `crates.json` has no entry of, or that has no
+/// `crates.json` at all, is a warning: the check counts it as changed and
+/// exits 0.
+#[test]
+fn leaf_crate_missing_from_crates_json_is_a_warning_and_check_exits_0() {
+    let fixture = Fixture::acquire();
+    lock_with_extern_fields(&fixture);
+    remove_lock_entry(&fixture, CRATES_FILE);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    for name in [EXTERN_CRATE, BYTES_CRATE] {
+        assert_stdout_has(&checked, &not_in_crates_json(name));
+    }
+    assert_crate_summary(&checked, &[("crates", "2"), ("changed", "2")]);
+}
+
+/// A crate of which the dependency graph holds more than one version is
+/// locked as `unknown` and is always counted as changed, even against a lock
+/// of `unknown`: a warning by default, and exit code 1 under `error`.
+#[test]
+fn crate_of_two_versions_is_locked_as_unknown_and_always_changed() {
+    let fixture = Fixture::acquire();
+    depend_on_extern(&fixture);
+    let second = write_extern_package(SECOND_EXTERN_DIR, "2.0.0");
+    let second = second.to_str().expect("the extern package's path is UTF-8");
+    add_dependency(
+        &fixture,
+        &format!("extern_two = {{ package = \"niti-fixture-extern\", path = {second:?} }}"),
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    let lock = crates_lock(&fixture);
+    assert_eq!(lock[EXTERN_CRATE]["version"], "unknown");
+    assert_eq!(lock[BYTES_CRATE]["version"], BYTES_VERSION);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_stdout_has(
+        &checked,
+        &version_changed(
+            EXTERN_CRATE,
+            "unknown",
+            "unknown",
+            &[ENVELOPE, LEDGER_MOVED],
+        ),
+    );
+    assert_crate_summary(&checked, &[("crates", "2"), ("changed", "1")]);
+
+    write_crate_policies(&fixture, &[(EXTERN_CRATE, "error")]);
+    let failed = check(&fixture);
+
+    assert_eq!(failed.code, Some(1), "{failed}");
+}
+
+/// Crates (5): `[workspace.lock.crates]` in the `niti.toml` of a member other
+/// than the root exits 2 naming the file, before the workspace is checked.
+#[test]
+fn crate_policies_in_a_member_config_exit_2_naming_the_file() {
+    let fixture = Fixture::acquire();
+    break_the_build(&fixture);
+    fixture.write(
+        SHARED_NITI_TOML,
+        &format!("[workspace.lock.crates]\n{BYTES_CRATE} = \"error\"\n"),
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+    assert!(
+        checked.has_line_containing(&format!(
+            "`workspace` in {SHARED_NITI_TOML} belongs in the workspace root's niti.toml"
+        )),
+        "{checked}"
+    );
+    assert_not_checked(&checked);
 }

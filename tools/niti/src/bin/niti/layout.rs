@@ -15,9 +15,9 @@ use niti::{Kind, FILE_EXTENSION};
 
 use crate::error::NitiError;
 
-/// The file of the whole workspace beside the crates' directories, which the
-/// lock commands let be.
-const CRATES_FILE: &str = "crates.json";
+/// The lock of the crates from outside the workspace that the locked
+/// declarations depend on, beside the crates' directories.
+pub const CRATES_FILE: &str = "crates.json";
 
 /// The function lock in a crate's directory.
 const FUNCTIONS_FILE: &str = "functions.json";
@@ -113,6 +113,11 @@ fn entries(dir: &Path) -> Result<Vec<Entry>, NitiError> {
     }
     entries.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(entries)
+}
+
+/// Where the crates' lock is.
+pub fn crates_file(lock_dir: &Path) -> PathBuf {
+    lock_dir.join(CRATES_FILE)
 }
 
 /// Where the function lock of `crate_name` is.

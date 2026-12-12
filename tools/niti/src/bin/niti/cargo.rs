@@ -1,5 +1,6 @@
 //! The `rustc` and `cargo` processes `niti` runs, all on the pinned toolchain.
 
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -38,12 +39,16 @@ pub fn sysroot() -> Result<PathBuf, NitiError> {
 #[derive(Deserialize)]
 struct Metadata {
     workspace_root: PathBuf,
+    /// The ids of the members, in the order of the workspace.
+    workspace_members: Vec<String>,
     packages: Vec<Package>,
 }
 
 #[derive(Deserialize)]
 struct Package {
+    id: String,
     name: String,
+    version: String,
     manifest_path: PathBuf,
     targets: Vec<Target>,
 }
@@ -53,11 +58,11 @@ struct Target {
     name: String,
 }
 
-/// The workspace members, read with `cargo metadata --no-deps`, which lists
-/// only them.
+/// The workspace members, and the version of every other package of the
+/// dependency graph, read with `cargo metadata`, which resolves the graph.
 pub fn workspace(manifest_path: Option<&Path>) -> Result<Workspace, NitiError> {
     let mut command = cargo("metadata");
-    command.args(["--format-version", "1", "--no-deps"]);
+    command.args(["--format-version", "1"]);
     with_manifest_path(&mut command, manifest_path);
     let output = command
         .stdin(Stdio::null())
@@ -71,9 +76,33 @@ pub fn workspace(manifest_path: Option<&Path>) -> Result<Workspace, NitiError> {
         });
     }
     let metadata: Metadata = serde_json::from_slice(&output.stdout).map_err(NitiError::Metadata)?;
+    let mut packages: HashMap<String, Package> = metadata
+        .packages
+        .into_iter()
+        .map(|package| (package.id.clone(), package))
+        .collect();
+    let members = metadata
+        .workspace_members
+        .iter()
+        .map(|id| {
+            packages.remove(id).map(member).ok_or_else(|| {
+                NitiError::Metadata(serde::de::Error::custom(format!(
+                    "workspace member `{id}` is not among the packages"
+                )))
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    let mut dependency_versions: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for package in packages.into_values() {
+        dependency_versions
+            .entry(package.name)
+            .or_default()
+            .push(package.version);
+    }
     Ok(Workspace {
         root: metadata.workspace_root,
-        members: metadata.packages.into_iter().map(member).collect(),
+        members,
+        dependency_versions,
     })
 }
 

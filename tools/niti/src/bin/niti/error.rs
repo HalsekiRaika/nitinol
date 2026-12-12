@@ -85,6 +85,12 @@ pub enum NitiError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    /// A crates' lock file that is not one JSON object from crate name to its
+    /// version and declarations.
+    CratesLock {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
 }
 
 /// Why a path of `[lock] functions` names no function whose body `niti` can
@@ -250,6 +256,11 @@ impl fmt::Display for NitiError {
                 "{}: not an object from function path to hash: {source}",
                 path.display()
             ),
+            NitiError::CratesLock { path, source } => write!(
+                f,
+                "{}: not an object from crate name to its version and declarations: {source}",
+                path.display()
+            ),
         }
     }
 }
@@ -260,7 +271,8 @@ impl std::error::Error for NitiError {
             NitiError::CargoSpawn(source) | NitiError::Io { source, .. } => Some(source),
             NitiError::Metadata(source)
             | NitiError::LockFile { source, .. }
-            | NitiError::FunctionsLock { source, .. } => Some(source),
+            | NitiError::FunctionsLock { source, .. }
+            | NitiError::CratesLock { source, .. } => Some(source),
             NitiError::Shapes(source) => Some(source),
             NitiError::Config { source, .. } => Some(source),
             NitiError::Toolchain { .. }

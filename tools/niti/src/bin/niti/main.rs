@@ -19,14 +19,20 @@
 //! out. The `niti.toml` next to the `Cargo.toml` of a package names the
 //! declarations of the package left out of the lock, and the functions of
 //! the package whose bodies are hashed into the `functions.json` of the
-//! crate's directory.
+//! crate's directory. The version of each crate from outside the workspace
+//! that the locked declarations' shapes have a leaf of is locked in
+//! `crates.json`; a change of one is a warning unless the
+//! `[workspace.lock.crates]` of the workspace root's `niti.toml` says
+//! otherwise.
 //!
-//! Exit code 0 is success, 1 a check that found a mismatch, and 2 a failure
-//! of the environment, of `cargo` or of a file `niti` reads.
+//! Exit code 0 is success, 1 a check that found a mismatch or a change of a
+//! crate set to `error`, and 2 a failure of the environment, of `cargo` or of
+//! a file `niti` reads.
 
 mod args;
 mod cargo;
 mod config;
+mod crates;
 mod diff;
 mod documents;
 mod error;
@@ -46,6 +52,8 @@ use niti::{read_functions, read_shapes, Declaration, FunctionHash, FunctionPath}
 
 use crate::args::{Cli, Command, LockCommand, ShapeCommand};
 use crate::cargo::DriverRun;
+use crate::config::CratePolicies;
+use crate::crates::Crates;
 use crate::error::NitiError;
 use crate::workspace::Workspace;
 
@@ -67,6 +75,10 @@ struct LockRun {
     declarations: Vec<Declaration>,
     /// The hash of each declared function, by crate and path.
     function_hashes: BTreeMap<String, BTreeMap<String, String>>,
+    /// The crates from outside the workspace the locked declarations depend
+    /// on.
+    crates: Crates,
+    crate_policies: CratePolicies,
 }
 
 /// What `niti-driver` wrote of the workspace members.
@@ -117,12 +129,14 @@ fn run(command: Command) -> Result<Outcome, NitiError> {
             let run = lock_run(manifest_path.as_deref())?;
             lock::update(&run.lock_dir, &run.declarations, &run.unlocked)?;
             functions::update(&run.lock_dir, &run.function_hashes)?;
+            crates::update(&run.lock_dir, &run.crates)?;
             Ok(Outcome::Clean)
         }
         Command::Lock(LockCommand::Check { manifest_path }) => {
             let run = lock_run(manifest_path.as_deref())?;
             let mismatches = lock::check(&run.lock_dir, &run.declarations, &run.unlocked)?
-                + functions::check(&run.lock_dir, &run.function_hashes)?;
+                + functions::check(&run.lock_dir, &run.function_hashes)?
+                + crates::check(&run.lock_dir, &run.crates, &run.crate_policies)?;
             Ok(if mismatches == 0 {
                 Outcome::Clean
             } else {
@@ -133,25 +147,29 @@ fn run(command: Command) -> Result<Outcome, NitiError> {
 }
 
 /// The lock directory, the declarations of the workspace, the opted-out
-/// paths and the hashes of the declared functions. The `niti.toml` of the
-/// workspace and of each package are read first: a malformed one, or a
-/// declared function that is not in a crate of its package, fails before the
-/// workspace is checked. Nothing is written or compared unless every
-/// opted-out path is a declaration of its package and every declared
-/// function was found exactly once.
+/// paths, the hashes of the declared functions and the crates the locked
+/// declarations depend on. The `niti.toml` of the workspace and of each
+/// package are read first: a malformed one, or a declared function that is
+/// not in a crate of its package, fails before the workspace is checked.
+/// Nothing is written or compared unless every opted-out path is a
+/// declaration of its package and every declared function was found exactly
+/// once.
 fn lock_run(manifest_path: Option<&Path>) -> Result<LockRun, NitiError> {
     let toolchain = toolchain()?;
     let workspace = cargo::workspace(manifest_path)?;
     let configs = config::read(&workspace)?;
-    let declared = functions::declared(&configs)?;
+    let declared = functions::declared(&configs.packages)?;
     let dump = dump(&toolchain, &workspace, manifest_path, &declared)?;
-    let unlocked = config::unlocked(&configs, &dump.declarations)?;
+    let unlocked = config::unlocked(&configs.packages, &dump.declarations)?;
     let function_hashes = functions::hashes(&declared, dump.function_hashes)?;
+    let crates = crates::current(&dump.declarations, &unlocked, &workspace);
     Ok(LockRun {
         lock_dir: lock_dir(&workspace.root),
         unlocked,
         declarations: dump.declarations,
         function_hashes,
+        crates,
+        crate_policies: configs.crate_policies,
     })
 }
 
