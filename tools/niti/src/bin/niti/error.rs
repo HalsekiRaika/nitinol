@@ -43,11 +43,15 @@ pub enum NitiError {
         path: PathBuf,
         source: toml::de::Error,
     },
-    /// A key of the package's `niti.toml` in the one at the root of a
-    /// workspace whose root is not a package.
+    /// `[lock]`, which a package's `niti.toml` states, naming anything in the
+    /// one at the root of a workspace whose root is not a package.
     MisplacedKey {
         file: PathBuf,
-        key: &'static str,
+    },
+    /// `[workspace]`, which only the `niti.toml` at the workspace root
+    /// states, in that of another package.
+    MisplacedWorkspace {
+        file: PathBuf,
     },
     /// Paths of `[lock] unlocked` that are not declarations of the package
     /// whose `niti.toml` names them, one line each.
@@ -190,9 +194,14 @@ impl fmt::Display for NitiError {
                  no `/`, `\\` or NUL, and a crate name must not be `.` or `..`"
             ),
             NitiError::Config { path, source } => write!(f, "{}: {source}", path.display()),
-            NitiError::MisplacedKey { file, key } => write!(
+            NitiError::MisplacedKey { file } => write!(
                 f,
-                "{}: `{key}` belongs in the package's niti.toml",
+                "`lock` in {} belongs in a package's niti.toml",
+                file.display()
+            ),
+            NitiError::MisplacedWorkspace { file } => write!(
+                f,
+                "`workspace` in {} belongs in the workspace root's niti.toml",
                 file.display()
             ),
             NitiError::Unlocked(problems) => {
@@ -259,6 +268,7 @@ impl std::error::Error for NitiError {
             | NitiError::DriverMissing(_)
             | NitiError::UnwritableDeclaration { .. }
             | NitiError::MisplacedKey { .. }
+            | NitiError::MisplacedWorkspace { .. }
             | NitiError::Unlocked(_)
             | NitiError::UnexpectedLockEntry(_)
             | NitiError::LockFileMismatch { .. }

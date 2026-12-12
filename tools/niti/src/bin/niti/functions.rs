@@ -319,7 +319,7 @@ mod tests {
 
     fn config<'a>(package: &'a Member, functions: &[&str]) -> PackageConfig<'a> {
         PackageConfig {
-            file: Path::new(&package.name).join(".nitinol/niti.toml"),
+            file: Path::new(&package.name).join("niti.toml"),
             package,
             unlocked: BTreeSet::new(),
             functions: functions.iter().map(|path| (*path).to_owned()).collect(),
@@ -348,7 +348,7 @@ mod tests {
                 &problems[1],
                 FunctionProblem::NotOfPackage { path, file, package }
                     if path == "b::g"
-                        && file == Path::new("pkg-a/.nitinol/niti.toml")
+                        && file == Path::new("pkg-a/niti.toml")
                         && package == "pkg-a"
             ),
             "{problems:?}"

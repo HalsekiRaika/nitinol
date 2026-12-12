@@ -52,11 +52,11 @@ const PATHS: [&str; 4] = [ACCOUNT_OPENED, LEDGER_MOVED, ENVELOPE, BALANCE];
 const ACCOUNT_RS: &str = "src/account.rs";
 const LIB_RS: &str = "src/lib.rs";
 const SHARED_LIB_RS: &str = "shared/src/lib.rs";
-/// The config at the workspace root, which is also that of the root package,
-/// `niti-fixture`.
-const NITI_TOML: &str = ".nitinol/niti.toml";
-/// The config of the package `niti-fixture-shared`.
-const SHARED_NITI_TOML: &str = "shared/.nitinol/niti.toml";
+/// The config next to the workspace root's `Cargo.toml`, whose `[lock]` is
+/// that of the root package, `niti-fixture`.
+const NITI_TOML: &str = "niti.toml";
+/// The config of the package `niti-fixture-shared`, next to its `Cargo.toml`.
+const SHARED_NITI_TOML: &str = "shared/niti.toml";
 const ROOT_PACKAGE: &str = "niti-fixture";
 const SHARED_PACKAGE: &str = "niti-fixture-shared";
 const WIRE_RS: &str = "src/wire.rs";
@@ -1541,7 +1541,7 @@ fn function_hashes_are_locked_in_the_directory_of_their_crate() {
     assert_eq!(rechecked.code, Some(0), "{rechecked}");
 }
 
-/// Package config (1): the functions `shared/.nitinol/niti.toml` declares,
+/// Package config (1): the functions `shared/niti.toml` declares,
 /// with no `niti.toml` at the workspace root, are hashed into the
 /// `functions.json` of `shared`'s crate, and the check right after exits 0.
 #[test]
@@ -1788,6 +1788,85 @@ fn without_any_config_every_declaration_is_locked_and_no_function_hashed() {
     );
 }
 
+/// Package config (5): a `niti.toml` under `.nitinol/` is read neither at the
+/// workspace root nor in a member. Each opts a declaration of its package
+/// out, which would leave fewer than the four declarations locked were it
+/// read.
+#[test]
+fn niti_toml_under_nitinol_is_read_neither_at_the_root_nor_in_a_member() {
+    let fixture = Fixture::acquire();
+    lock_committed(&fixture);
+    fixture.write(
+        ".nitinol/niti.toml",
+        &format!("[lock]\nunlocked = [{ACCOUNT_OPENED:?}]\n"),
+    );
+    fixture.write(
+        "shared/.nitinol/niti.toml",
+        &format!("[lock]\nunlocked = [{BALANCE:?}]\n"),
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_summary(
+        &checked,
+        &[
+            ("locked", "4"),
+            ("unlocked (opted out)", "0"),
+            ("mismatches", "0"),
+        ],
+    );
+}
+
+/// Package config (6): the `niti.toml` at the root of a workspace whose root
+/// is a package states `[workspace]` and, beside it, the root package's
+/// `[lock]`, whose functions are hashed as without `[workspace]`.
+#[test]
+fn root_niti_toml_states_workspace_beside_the_root_package_lock() {
+    let fixture = Fixture::acquire();
+    fixture.write(
+        NITI_TOML,
+        &format!("[workspace]\n\n[lock]\nfunctions = [{ENCODE_AMOUNT:?}]\n"),
+    );
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(
+        function_hashes(&fixture)
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [ENCODE_AMOUNT],
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_function_summary(&checked, &[("functions", "1"), ("mismatches", "0")]);
+}
+
+/// Package config (7): `[workspace]`, even empty, in the `niti.toml` of a
+/// member other than the root exits 2 naming the file, before the workspace
+/// is checked.
+#[test]
+fn workspace_table_in_a_member_config_exits_2_naming_the_file() {
+    let fixture = Fixture::acquire();
+    break_the_build(&fixture);
+    fixture.write(SHARED_NITI_TOML, "[workspace]\n");
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+    assert!(
+        checked.has_line_containing(&format!(
+            "`workspace` in {SHARED_NITI_TOML} belongs in the workspace root's niti.toml"
+        )),
+        "{checked}"
+    );
+    assert_not_checked(&checked);
+}
+
 /// A fresh workspace under `CARGO_TARGET_TMPDIR/<name>` whose root is not a
 /// package, with one member, `niti-virtual-member`, that does not compile:
 /// a run that gets as far as checking it fails there. Returns its manifest.
@@ -1819,13 +1898,10 @@ fn virtual_workspace(name: &str) -> PathBuf {
     root.join("Cargo.toml")
 }
 
-fn write_root_config(manifest_path: &Path, contents: &str) {
-    let dir = manifest_path
-        .parent()
-        .expect("a manifest has a directory")
-        .join(".nitinol");
-    fs::create_dir_all(&dir).expect("create the .nitinol directory");
-    fs::write(dir.join("niti.toml"), contents).expect("write the root niti.toml");
+/// Writes the `niti.toml` next to the manifest `manifest_path`.
+fn write_config(manifest_path: &Path, contents: &str) {
+    let dir = manifest_path.parent().expect("a manifest has a directory");
+    fs::write(dir.join(NITI_TOML), contents).expect("write niti.toml");
 }
 
 fn check_workspace(manifest_path: &Path) -> Run {
@@ -1837,8 +1913,8 @@ fn check_workspace(manifest_path: &Path) -> Run {
 }
 
 /// The `niti.toml` at the root of a workspace whose root is not a package
-/// states no `functions` or `unlocked`: either exits 2 saying it belongs in
-/// the package's `niti.toml`, before the workspace is checked.
+/// states no `functions` or `unlocked`: either exits 2 saying `[lock]`
+/// belongs in a package's `niti.toml`, before the workspace is checked.
 #[test]
 fn functions_or_unlocked_at_the_root_of_a_virtual_workspace_exit_2() {
     let manifest_path = virtual_workspace("virtual-workspace-keys");
@@ -1850,13 +1926,13 @@ fn functions_or_unlocked_at_the_root_of_a_virtual_workspace_exit_2() {
         ),
         ("unlocked", "[lock]\nunlocked = [\"virtual.thing\"]\n"),
     ] {
-        write_root_config(&manifest_path, toml);
+        write_config(&manifest_path, toml);
 
         let checked = check_workspace(&manifest_path);
 
         assert_eq!(checked.code, Some(2), "{key}:\n{checked}");
         assert!(
-            checked.has_line_containing(&format!("`{key}` belongs in the package's niti.toml")),
+            checked.has_line_containing("`lock` in niti.toml belongs in a package's niti.toml"),
             "{key}:\n{checked}"
         );
         assert_not_checked(&checked);
@@ -1864,17 +1940,45 @@ fn functions_or_unlocked_at_the_root_of_a_virtual_workspace_exit_2() {
 }
 
 /// The `niti.toml` at the root of a workspace whose root is not a package
-/// refuses a key `niti` does not read, before the workspace is checked.
+/// takes `[workspace]` and a `[lock]` that states nothing: the run gets as
+/// far as checking the workspace, whose member does not compile.
 #[test]
-fn unknown_key_at_the_root_of_a_virtual_workspace_exits_2() {
-    let manifest_path = virtual_workspace("virtual-workspace-unknown-key");
-    write_root_config(&manifest_path, "[workspace]\nmembers = []\n");
+fn workspace_and_empty_lock_at_the_root_of_a_virtual_workspace_are_taken() {
+    let manifest_path = virtual_workspace("virtual-workspace-empty-lock");
+    write_config(
+        &manifest_path,
+        "[workspace]\n\n[lock]\nunlocked = []\nfunctions = []\n",
+    );
 
     let checked = check_workspace(&manifest_path);
 
     assert_eq!(checked.code, Some(2), "{checked}");
-    assert_unknown_field(&checked, NITI_TOML, "workspace");
-    assert_not_checked(&checked);
+    assert!(
+        checked.has_line_containing("`cargo check` failed"),
+        "the run stopped before checking the workspace:\n{checked}"
+    );
+}
+
+/// The `niti.toml` at the root of a workspace whose root is not a package
+/// refuses a key `niti` does not read at any depth, `[workspace]` included,
+/// before the workspace is checked.
+#[test]
+fn unknown_key_at_the_root_of_a_virtual_workspace_exits_2() {
+    let manifest_path = virtual_workspace("virtual-workspace-unknown-key");
+
+    for (key, toml) in [
+        ("tool", "[tool]\n"),
+        ("members", "[workspace]\nmembers = []\n"),
+        ("lock", "[workspace.lock.crates]\njiff = \"error\"\n"),
+    ] {
+        write_config(&manifest_path, toml);
+
+        let checked = check_workspace(&manifest_path);
+
+        assert_eq!(checked.code, Some(2), "{key}:\n{checked}");
+        assert_unknown_field(&checked, NITI_TOML, key);
+        assert_not_checked(&checked);
+    }
 }
 
 /// A workspace under `CARGO_TARGET_TMPDIR/<name>` whose root is a package
@@ -1915,12 +2019,12 @@ fn root_package_listed_last(name: &str) -> PathBuf {
 #[test]
 fn root_package_config_is_read_before_a_member_config_listed_first() {
     let manifest_path = root_package_listed_last("root-package-listed-last");
-    write_root_config(&manifest_path, "[lock]\nroot_key = []\n");
+    write_config(&manifest_path, "[lock]\nroot_key = []\n");
     let member = manifest_path
         .parent()
         .expect("a manifest has a directory")
         .join("member");
-    write_root_config(&member.join("Cargo.toml"), "[lock]\nmember_key = []\n");
+    write_config(&member.join("Cargo.toml"), "[lock]\nmember_key = []\n");
 
     let checked = check_workspace(&manifest_path);
 

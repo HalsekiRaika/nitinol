@@ -16,7 +16,7 @@
 //! Dump the declarations as `shape dump` does, and write them to, or compare
 //! them with, the lock directory `.nitinol/lock/` under the workspace root,
 //! which holds a directory per crate laid out as `shape dump --out` lays it
-//! out. The `.nitinol/niti.toml` in the directory of a package names the
+//! out. The `niti.toml` next to the `Cargo.toml` of a package names the
 //! declarations of the package left out of the lock, and the functions of
 //! the package whose bodies are hashed into the `functions.json` of the
 //! crate's directory.
@@ -49,8 +49,8 @@ use crate::cargo::DriverRun;
 use crate::error::NitiError;
 use crate::workspace::Workspace;
 
-/// The directory, under the workspace root and under the directory of a
-/// package, that holds what `niti` keeps in the repository.
+/// The directory, under the workspace root, that holds what `niti` keeps in
+/// the repository.
 const NITINOL_DIR: &str = ".nitinol";
 const LOCK_DIR: &str = "lock";
 

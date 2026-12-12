@@ -1,6 +1,6 @@
-//! `.nitinol/niti.toml` in the directory of a package, which names the
-//! declarations of the package left out of the lock and the functions of the
-//! package whose bodies the lock hashes:
+//! `niti.toml` next to the `Cargo.toml` of a package, whose `[lock]` names
+//! the declarations of the package left out of the lock and the functions of
+//! the package whose bodies the lock hashes:
 //!
 //! ```toml
 //! [lock]
@@ -11,9 +11,10 @@
 //! Without the file, every declaration of the package is locked and no
 //! function of it is hashed.
 //!
-//! The file at the workspace root is the root package's when the root is a
-//! package. When it is not, the file is the workspace's, which states
-//! nothing of a package: neither `unlocked` nor `functions`.
+//! As with `[workspace]` and `[package]` in `Cargo.toml`, the tables of the
+//! file split what it states: `[workspace]` is the workspace's and belongs
+//! only in the `niti.toml` at the workspace root, and `[lock]` is a
+//! package's, so the root's states it only when the root is a package.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -25,16 +26,22 @@ use serde::Deserialize;
 
 use crate::error::{NitiError, NotDeclared};
 use crate::workspace::{Member, Workspace};
-use crate::NITINOL_DIR;
 
 const CONFIG_FILE: &str = "niti.toml";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NitiToml {
+    /// Some when the file states `[workspace]`, even an empty one.
+    workspace: Option<WorkspaceTable>,
     #[serde(default)]
     lock: LockTable,
 }
+
+/// `[workspace]`, which states nothing yet.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceTable {}
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,7 +65,8 @@ pub struct PackageConfig<'a> {
 
 /// The `niti.toml` of every package that has one. The workspace's is read
 /// first, which is the root package's when the root is a package, then the
-/// other packages' in the order of the workspace.
+/// other packages' in the order of the workspace; the first of those that
+/// states `[workspace]` fails.
 pub fn read(workspace: &Workspace) -> Result<Vec<PackageConfig<'_>>, NitiError> {
     check_workspace_config(workspace)?;
     let (root, others): (Vec<&Member>, Vec<&Member>) = workspace
@@ -68,14 +76,19 @@ pub fn read(workspace: &Workspace) -> Result<Vec<PackageConfig<'_>>, NitiError> 
     let mut configs = Vec::new();
     for member in root.into_iter().chain(others) {
         let file = config_file(&member.dir);
-        if let Some(lock) = read_lock(&file)? {
-            configs.push(PackageConfig {
-                file: under_root(&workspace.root, &file),
-                package: member,
-                unlocked: lock.unlocked.into_iter().collect(),
-                functions: lock.functions.into_iter().collect(),
-            });
+        let Some(config) = read_config(&file)? else {
+            continue;
+        };
+        let file = under_root(&workspace.root, &file);
+        if member.dir != workspace.root && config.workspace.is_some() {
+            return Err(NitiError::MisplacedWorkspace { file });
         }
+        configs.push(PackageConfig {
+            file,
+            package: member,
+            unlocked: config.lock.unlocked.into_iter().collect(),
+            functions: config.lock.functions.into_iter().collect(),
+        });
     }
     Ok(configs)
 }
@@ -116,8 +129,8 @@ pub fn unlocked(
     }
 }
 
-/// Fails when the root of the workspace is not a package and its `niti.toml`
-/// states what only a package's can.
+/// Fails when the root of the workspace is not a package and the `[lock]` of
+/// its `niti.toml` names anything, which only a package's can.
 fn check_workspace_config(workspace: &Workspace) -> Result<(), NitiError> {
     if workspace
         .members
@@ -128,28 +141,23 @@ fn check_workspace_config(workspace: &Workspace) -> Result<(), NitiError> {
         return Ok(());
     }
     let file = config_file(&workspace.root);
-    let Some(lock) = read_lock(&file)? else {
+    let Some(config) = read_config(&file)? else {
         return Ok(());
     };
-    let key = if !lock.unlocked.is_empty() {
-        "unlocked"
-    } else if !lock.functions.is_empty() {
-        "functions"
-    } else {
+    if config.lock.unlocked.is_empty() && config.lock.functions.is_empty() {
         return Ok(());
-    };
+    }
     Err(NitiError::MisplacedKey {
         file: under_root(&workspace.root, &file),
-        key,
     })
 }
 
 fn config_file(dir: &Path) -> PathBuf {
-    dir.join(NITINOL_DIR).join(CONFIG_FILE)
+    dir.join(CONFIG_FILE)
 }
 
-/// The `[lock]` table of `file`, none without the file.
-fn read_lock(file: &Path) -> Result<Option<LockTable>, NitiError> {
+/// What `file` states, none without the file.
+fn read_config(file: &Path) -> Result<Option<NitiToml>, NitiError> {
     let text = match fs::read_to_string(file) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -164,7 +172,7 @@ fn read_lock(file: &Path) -> Result<Option<LockTable>, NitiError> {
         path: file.to_path_buf(),
         source,
     })?;
-    Ok(Some(config.lock))
+    Ok(Some(config))
 }
 
 /// `file` by its path under `root`, or in full for a package outside the
