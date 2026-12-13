@@ -17,8 +17,9 @@
 //!   held to the same answers by `materialized_path.rs`.
 //!
 //! All three apply the same shape rule: non-empty, no leading, trailing or
-//! consecutive `.`. Only `new` also refuses the reserved namespace; that
-//! refusal is pinned in `reserved_namespace.rs`.
+//! consecutive `.`, and every segment an ASCII letter followed by ASCII
+//! letters, digits, `_` and `-`. Only `new` also refuses the reserved
+//! namespace; that refusal is pinned in `reserved_namespace.rs`.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
@@ -310,6 +311,12 @@ const ACCEPTED: &[&str] = &[
     "shop.order.outbox.TellRequested",
     "nitinolx.Opened",
     "nitinol.saga.Outbox",
+    "nitinol.saga.schedule",
+    "conformance.ledger.fact",
+    "snapshot.counter.CounterSnapshot",
+    "a-b.c_d",
+    "x1.Y2",
+    "Z9_-.b",
 ];
 
 /// Shapes every entrance refuses, with the position of the first empty
@@ -322,6 +329,45 @@ const REFUSED: &[(&str, Option<usize>)] = &[
     ("a..b", Some(1)),
     ("a.b..c", Some(2)),
     ("..", Some(0)),
+    // The empty segment comes before the forbidden byte or the badly led
+    // segment, and the first violation found is the one reported.
+    ("a..b c", Some(1)),
+    ("a..1", Some(1)),
+];
+
+/// Paths holding a byte no segment may hold, with the byte offset of the first
+/// one. Whitespace and control characters, the separators other path grammars
+/// use, the pattern wildcard `%` and non-ASCII text are all outside the
+/// segment alphabet; a non-ASCII character is reported at its first byte. A
+/// segment led by whitespace is refused for the byte, not for its lead.
+const FORBIDDEN_BYTE: &[(&str, usize)] = &[
+    ("shop.order.Placed\r\n", 17),
+    ("shop. order", 5),
+    (" a", 0),
+    ("a.b. c", 4),
+    ("a\tb", 1),
+    ("a\u{0}b", 1),
+    ("a\u{7f}b", 1),
+    ("a/b", 1),
+    ("a:b", 1),
+    ("a%b", 1),
+    ("café", 3),
+    // The forbidden byte comes before the empty segment.
+    ("a b..c", 1),
+];
+
+/// Paths with a segment led by a byte of the segment alphabet that is not an
+/// ASCII letter — a digit, `_` or `-` — with the zero-based index of the first
+/// such segment.
+const NOT_LED_BY_LETTER: &[(&str, usize)] = &[
+    ("1a", 0),
+    ("_a", 0),
+    ("-a", 0),
+    ("a._b", 1),
+    ("a.-b", 1),
+    ("a.b.9c", 2),
+    // The badly led segment comes before the forbidden byte.
+    ("a.1 b", 1),
 ];
 
 /// Given every accepted shape, When it goes through `try_from_str`, Then it is
@@ -368,6 +414,60 @@ fn try_from_str_refuses_every_malformed_path_with_its_reason() {
     }
 }
 
+/// Given every path holding a byte outside the segment alphabet, When it goes
+/// through `try_from_str`, Then it is refused as `ForbiddenByte` carrying the
+/// input and the byte offset of the first such byte.
+#[test]
+fn try_from_str_refuses_a_forbidden_byte_with_its_position() {
+    for (input, expected) in FORBIDDEN_BYTE {
+        let refused = EventType::try_from_str(input)
+            .expect_err("a segment holds only ASCII letters, digits, `_` and `-`");
+
+        match &refused {
+            EventTypeParseError::ForbiddenByte {
+                input: carried,
+                position,
+            } => {
+                assert_eq!(carried, input, "the refusal carries the input it refused");
+                assert_eq!(
+                    position, expected,
+                    "{input:?} holds its first forbidden byte at {expected}"
+                );
+            }
+            other => {
+                panic!("{input:?} must be refused as ForbiddenByte and was refused as {other:?}")
+            }
+        }
+    }
+}
+
+/// Given every path with a segment led by a digit, `_` or `-`, When it goes
+/// through `try_from_str`, Then it is refused as `SegmentNotLedByLetter`
+/// carrying the input and the index of the first such segment.
+#[test]
+fn try_from_str_refuses_a_segment_not_led_by_a_letter_with_its_index() {
+    for (input, expected) in NOT_LED_BY_LETTER {
+        let refused =
+            EventType::try_from_str(input).expect_err("every segment is led by an ASCII letter");
+
+        match &refused {
+            EventTypeParseError::SegmentNotLedByLetter {
+                input: carried,
+                index,
+            } => {
+                assert_eq!(carried, input, "the refusal carries the input it refused");
+                assert_eq!(
+                    index, expected,
+                    "{input:?} has its first badly led segment at {expected}"
+                );
+            }
+            other => panic!(
+                "{input:?} must be refused as SegmentNotLedByLetter and was refused as {other:?}"
+            ),
+        }
+    }
+}
+
 /// Given a path built at run time from a runtime `String`, When it goes through
 /// `try_from_str`, Then the view borrows from that string — no `'static` input
 /// is needed on the runtime entrance.
@@ -393,6 +493,11 @@ fn new_accepts_every_well_formed_path_outside_the_reserved_namespace() {
         "shop.order.Placed",
         "shop.order.outbox.TellRequested",
         "nitinolx.Opened",
+        "conformance.ledger.fact",
+        "snapshot.counter.CounterSnapshot",
+        "a-b.c_d",
+        "x1.Y2",
+        "Z9_-.b",
     ];
     for input in OUTSIDE {
         assert_eq!(EventType::new(input).as_str(), *input);
@@ -410,6 +515,39 @@ fn new_panics_on_every_malformed_path() {
             "{input:?} is not a canonical path, and `new` accepted it"
         );
     }
+}
+
+/// Given every path `try_from_str` refuses for a forbidden byte or for a
+/// segment not led by a letter, When it is passed to `new` at run time, Then
+/// `new` panics — the segment alphabet is the same on every entrance.
+#[test]
+fn new_panics_on_every_path_outside_the_segment_alphabet() {
+    let forbidden = FORBIDDEN_BYTE.iter().map(|(input, _)| input);
+    let not_led = NOT_LED_BY_LETTER.iter().map(|(input, _)| input);
+    for input in forbidden.chain(not_led) {
+        let refused = std::panic::catch_unwind(|| EventType::new(input));
+        assert!(
+            refused.is_err(),
+            "{input:?} is outside the segment alphabet, and `new` accepted it"
+        );
+    }
+}
+
+/// Given a path ending in a line break, When `new` is called with it at run
+/// time, Then it panics rather than producing a view that would split a log
+/// line or a lock document.
+#[test]
+#[should_panic]
+fn new_with_a_trailing_line_break_panics_at_run_time() {
+    let _ = EventType::new("shop.order.Placed\r\n");
+}
+
+/// Given a path with a space inside a segment, When `new` is called with it at
+/// run time, Then it panics.
+#[test]
+#[should_panic]
+fn new_with_a_space_in_a_segment_panics_at_run_time() {
+    let _ = EventType::new("shop. order");
 }
 
 /// Given a path with consecutive dots, When `new` is called with it at run

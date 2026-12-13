@@ -9,6 +9,12 @@
 //! path of one segment has an empty family. One path, one reading, one
 //! declaration.
 //!
+//! A segment is an ASCII letter followed by any number of ASCII letters,
+//! digits, `_` and `-`. Nothing else — no whitespace, no control character,
+//! no other punctuation, no non-ASCII text — may appear in a path, so a path
+//! is written into a log line, a lock document or a byte-wise collated column
+//! exactly as it reads.
+//!
 //! # A view and its owned form
 //!
 //! [`EventType`] and [`MaterializedPath`] are to a canonical path what
@@ -30,7 +36,8 @@
 //! # Three entrances, one rule
 //!
 //! Every path passes the same shape rule, whichever way it comes in: it is
-//! non-empty, and it has no leading, trailing or consecutive `.`.
+//! non-empty, it has no leading, trailing or consecutive `.`, and each of its
+//! segments is an ASCII letter followed by ASCII letters, digits, `_` and `-`.
 //!
 //! - [`EventType::new`] takes a `&'static str`, and additionally refuses the
 //!   reserved namespace. In a `const` or a `static`, including a trait's
@@ -105,15 +112,24 @@ pub(crate) enum Violation {
     Empty,
     /// The segment at `index`, counted from zero, is empty.
     EmptySegment { index: usize },
+    /// The byte at `position`, counted from zero, is neither `.` nor an ASCII
+    /// letter, digit, `_` or `-`.
+    ForbiddenByte { position: usize },
+    /// The segment at `index`, counted from zero, is led by a digit, `_` or
+    /// `-` rather than by an ASCII letter.
+    SegmentNotLedByLetter { index: usize },
 }
 
 /// The shape rule every path obeys, whichever entrance it comes through: it is
-/// non-empty, and every `.`-separated segment is non-empty — so there is no
+/// non-empty, every `.`-separated segment is non-empty — so there is no
 /// leading, trailing or consecutive `.`, and the last segment, the type name,
-/// is present.
+/// is present — and every segment is an ASCII letter followed by ASCII
+/// letters, digits, `_` and `-`.
 ///
-/// The violation reported is the first one found, which for an empty segment
-/// is the first empty segment.
+/// The bytes are read once, front to back, and the violation reported is the
+/// first one met. A byte outside the segment alphabet is reported as such
+/// even when it leads a segment; a segment is reported as not led by a letter
+/// only when its first byte is a digit, `_` or `-`.
 pub(crate) const fn validate(bytes: &[u8]) -> Result<(), Violation> {
     if bytes.is_empty() {
         return Err(Violation::Empty);
@@ -122,12 +138,17 @@ pub(crate) const fn validate(bytes: &[u8]) -> Result<(), Violation> {
     let mut segment_len = 0;
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'.' {
+        let byte = bytes[i];
+        if byte == b'.' {
             if segment_len == 0 {
                 return Err(Violation::EmptySegment { index });
             }
             index += 1;
             segment_len = 0;
+        } else if !is_segment_byte(byte) {
+            return Err(Violation::ForbiddenByte { position: i });
+        } else if segment_len == 0 && !byte.is_ascii_alphabetic() {
+            return Err(Violation::SegmentNotLedByLetter { index });
         } else {
             segment_len += 1;
         }
@@ -137,6 +158,12 @@ pub(crate) const fn validate(bytes: &[u8]) -> Result<(), Violation> {
         return Err(Violation::EmptySegment { index });
     }
     Ok(())
+}
+
+/// May `byte` appear in a segment? A segment's first byte is further held to
+/// being an ASCII letter.
+const fn is_segment_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
 }
 
 /// The view of `path`, which [`validate`] has accepted.
@@ -171,6 +198,23 @@ pub enum EventTypeParseError {
         /// The zero-based position of the first empty segment.
         index: usize,
     },
+    /// The input held a byte that is neither `.` nor an ASCII letter, digit,
+    /// `_` or `-`.
+    ForbiddenByte {
+        /// The string that failed to parse.
+        input: String,
+        /// The zero-based byte offset of the first such byte; for a non-ASCII
+        /// character, the offset of its first byte.
+        position: usize,
+    },
+    /// The input had a segment led by a digit, `_` or `-` rather than by an
+    /// ASCII letter.
+    SegmentNotLedByLetter {
+        /// The string that failed to parse.
+        input: String,
+        /// The zero-based position of the first such segment.
+        index: usize,
+    },
 }
 
 impl EventTypeParseError {
@@ -181,10 +225,21 @@ impl EventTypeParseError {
                 input: input.to_owned(),
                 index,
             },
+            Violation::ForbiddenByte { position } => Self::ForbiddenByte {
+                input: input.to_owned(),
+                position,
+            },
+            Violation::SegmentNotLedByLetter { index } => Self::SegmentNotLedByLetter {
+                input: input.to_owned(),
+                index,
+            },
         }
     }
 }
 
+// The input of a refusal for a forbidden byte may hold a line break or another
+// control character, so it is escaped before it is written into a message
+// that ends up in a log line.
 impl fmt::Display for EventTypeParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -192,6 +247,18 @@ impl fmt::Display for EventTypeParseError {
             Self::EmptySegment { input, index } => write!(
                 f,
                 "materialized path `{input}` has an empty segment at position {index}"
+            ),
+            Self::ForbiddenByte { input, position } => write!(
+                f,
+                "materialized path `{}` holds a byte other than an ASCII letter, digit, `_`, \
+                 `-` or `.` at byte offset {position}",
+                input.escape_debug()
+            ),
+            Self::SegmentNotLedByLetter { input, index } => write!(
+                f,
+                "materialized path `{}` has a segment not led by an ASCII letter at position \
+                 {index}",
+                input.escape_debug()
             ),
         }
     }
@@ -230,9 +297,11 @@ impl EventType {
     ///
     /// # Panics
     ///
-    /// When `path` is not a canonical path — it is empty, or it has a leading,
-    /// trailing or consecutive `.` — or when it lies within the `nitinol`
-    /// reserved namespace, which belongs to the framework's own records.
+    /// When `path` is not a canonical path — it is empty, it has a leading,
+    /// trailing or consecutive `.`, it holds a byte other than an ASCII
+    /// letter, digit, `_`, `-` or `.`, or one of its segments is not led by
+    /// an ASCII letter — or when it lies within the `nitinol` reserved
+    /// namespace, which belongs to the framework's own records.
     ///
     /// In a `const` or a `static`, including a trait's associated constant,
     /// the panic is a compile error, so a declaration cannot name a malformed
@@ -261,6 +330,15 @@ impl EventType {
             }
             Err(Violation::EmptySegment { .. }) => {
                 panic!("an event type path must not have a leading, trailing or consecutive '.'")
+            }
+            Err(Violation::ForbiddenByte { .. }) => {
+                panic!(
+                    "an event type path may contain only ASCII letters, digits, `_`, `-` and \
+                     the `.` between segments"
+                )
+            }
+            Err(Violation::SegmentNotLedByLetter { .. }) => {
+                panic!("each segment of an event type path must be led by an ASCII letter")
             }
         }
     }
@@ -464,6 +542,51 @@ mod compile_fail_fixtures {
     /// struct Declared;
     /// impl Declared {
     ///     const EVENT_TYPE: &'static EventType = EventType::new("a..b");
+    /// }
+    ///
+    /// fn main() {
+    ///     let _ = Declared::EVENT_TYPE;
+    /// }
+    /// ```
+    ///
+    /// nor with a line break after the type name:
+    ///
+    /// ```compile_fail
+    /// use nitinol_contract::EventType;
+    ///
+    /// struct Declared;
+    /// impl Declared {
+    ///     const EVENT_TYPE: &'static EventType = EventType::new("shop.order.Placed\r\n");
+    /// }
+    ///
+    /// fn main() {
+    ///     let _ = Declared::EVENT_TYPE;
+    /// }
+    /// ```
+    ///
+    /// nor with a space inside a segment:
+    ///
+    /// ```compile_fail
+    /// use nitinol_contract::EventType;
+    ///
+    /// struct Declared;
+    /// impl Declared {
+    ///     const EVENT_TYPE: &'static EventType = EventType::new("shop. order");
+    /// }
+    ///
+    /// fn main() {
+    ///     let _ = Declared::EVENT_TYPE;
+    /// }
+    /// ```
+    ///
+    /// nor with a segment led by a digit:
+    ///
+    /// ```compile_fail
+    /// use nitinol_contract::EventType;
+    ///
+    /// struct Declared;
+    /// impl Declared {
+    ///     const EVENT_TYPE: &'static EventType = EventType::new("shop.order.1Placed");
     /// }
     ///
     /// fn main() {

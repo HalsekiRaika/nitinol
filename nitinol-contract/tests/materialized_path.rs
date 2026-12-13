@@ -278,12 +278,29 @@ const INPUTS: &[&str] = &[
     "a.",
     "a..b",
     "a.b..c",
+    "shop.order.Placed\r\n",
+    "shop. order",
+    "a%b",
+    "café",
+    "1a",
+    "a._b",
+    "a-b.c_d",
 ];
 
-fn reason(refused: &EventTypeParseError) -> Option<(String, usize)> {
+/// The refusal's variant, input and position, so that two refusals agree only
+/// when they are the same refusal.
+fn reason(refused: &EventTypeParseError) -> Option<(&'static str, String, usize)> {
     match refused {
         EventTypeParseError::Empty => None,
-        EventTypeParseError::EmptySegment { input, index } => Some((input.clone(), *index)),
+        EventTypeParseError::EmptySegment { input, index } => {
+            Some(("EmptySegment", input.clone(), *index))
+        }
+        EventTypeParseError::ForbiddenByte { input, position } => {
+            Some(("ForbiddenByte", input.clone(), *position))
+        }
+        EventTypeParseError::SegmentNotLedByLetter { input, index } => {
+            Some(("SegmentNotLedByLetter", input.clone(), *index))
+        }
     }
 }
 
@@ -363,13 +380,72 @@ fn an_empty_segment_is_refused_with_the_input_and_its_position() {
                 assert_eq!(carried, input, "the refusal carries the input it refused");
                 assert_eq!(*index, position, "{input:?} is empty at segment {position}");
             }
-            EventTypeParseError::Empty => {
-                panic!("{input:?} has segments, so it is not the `Empty` refusal")
+            other @ (EventTypeParseError::Empty
+            | EventTypeParseError::ForbiddenByte { .. }
+            | EventTypeParseError::SegmentNotLedByLetter { .. }) => {
+                panic!("{input:?} has an empty segment, and was refused as {other:?}")
             }
         }
         assert_eq!(
             refused.to_string(),
             format!("materialized path `{input}` has an empty segment at position {position}")
+        );
+    }
+}
+
+/// Given column values holding a line break, a space, or a segment led by a
+/// digit, When parsed, Then each is refused carrying the whole input, as a
+/// forbidden byte at its offset or as a badly led segment at its index.
+#[test]
+fn a_path_outside_the_segment_alphabet_is_refused_with_the_input_and_its_position() {
+    for (input, expected) in [
+        ("shop.order.Placed\r\n", ("ForbiddenByte", 17)),
+        ("shop. order", ("ForbiddenByte", 5)),
+        ("a.b.9c", ("SegmentNotLedByLetter", 2)),
+    ] {
+        let refused = input
+            .parse::<MaterializedPath>()
+            .expect_err("a segment holds only ASCII letters, digits, `_` and `-`, led by a letter");
+
+        assert_eq!(
+            reason(&refused),
+            Some((expected.0, input.to_owned(), expected.1)),
+            "{input:?} is refused as {} at {}",
+            expected.0,
+            expected.1
+        );
+    }
+}
+
+/// Given column values refused for a forbidden byte or a badly led segment,
+/// When the refusal is rendered, Then the message names the input escaped and
+/// in backticks, and the position — and holds no control character of its
+/// own, so a refused line break cannot split the log line it is written to.
+#[test]
+fn a_refusal_outside_the_segment_alphabet_names_the_escaped_input_and_its_position() {
+    for (input, position) in [
+        ("shop.order.Placed\r\n", 17),
+        ("shop. order", 5),
+        ("a\tb", 1),
+        ("a.b.9c", 2),
+    ] {
+        let message = input
+            .parse::<MaterializedPath>()
+            .expect_err("the input is outside the segment alphabet")
+            .to_string();
+
+        let escaped = format!("`{}`", input.escape_debug());
+        assert!(
+            message.contains(&escaped),
+            "the message names {escaped}, and it was {message:?}"
+        );
+        assert!(
+            message.contains(&position.to_string()),
+            "the message names position {position}, and it was {message:?}"
+        );
+        assert!(
+            !message.chars().any(char::is_control),
+            "the message holds no control character, and it was {message:?}"
         );
     }
 }

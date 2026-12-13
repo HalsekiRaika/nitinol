@@ -21,7 +21,8 @@ use std::str::FromStr;
 use crate::event_type::{validate, view_of_validated, EventType, EventTypeParseError};
 
 /// The owned form of an [`EventType`]: a canonical `.`-separated path, such as
-/// `shop.order.Placed`.
+/// `shop.order.Placed`, whose segments are each an ASCII letter followed by
+/// ASCII letters, digits, `_` and `-`.
 ///
 /// Built only by parsing a string, which applies the shape rule, or from an
 /// `&EventType`, which is already canonical; the text it holds is therefore
@@ -55,7 +56,8 @@ impl From<&EventType> for MaterializedPath {
     }
 }
 
-/// A path is non-empty and has no empty segment: the shape rule
+/// A path is non-empty, has no empty segment, and each of its segments is an
+/// ASCII letter followed by ASCII letters, digits, `_` and `-`: the shape rule
 /// [`EventType::try_from_str`] applies. The reserved namespace is not refused
 /// here, because rows the framework writes for itself carry it.
 impl FromStr for MaterializedPath {

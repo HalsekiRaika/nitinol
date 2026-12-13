@@ -8,10 +8,20 @@ const RESTRICTED_NAME_MAX_LEN: usize = 127;
 /// The accepted shape is `type "/" subtype *( ";" parameter )`. `type` and
 /// `subtype` are restricted names: an ASCII letter or digit, then letters,
 /// digits and `!#$&-^_.+`, 1 to 127 bytes in all. A parameter is
-/// `name "=" value`, where the name is a restricted name and the value is
-/// non-empty, free of control characters and runs to the next `;`; one space
-/// may follow the `;`. Case is preserved and two values compare equal only
-/// when they are the same string.
+/// `name "=" value`, where the name is a restricted name; one space may follow
+/// the `;`. The value is one of two forms, and is followed by the end or by
+/// the next `;`:
+///
+/// - a token: one or more ASCII letters, digits and ``!#$%&'*+-.^_`|~``;
+/// - a quoted-string: a `"`, then any number of tabs, spaces and visible ASCII
+///   bytes other than `"` and `\`, or of a `\` followed by a tab, a space or a
+///   visible ASCII byte, then a closing `"`. The empty quoted-string `""` is a
+///   value.
+///
+/// Whitespace, a delimiter such as `/`, `:` or `=`, and `"` reach a value only
+/// inside a quoted-string; a control character other than tab, and anything
+/// outside ASCII, reach it not at all. Case is preserved and two values
+/// compare equal only when they are the same string.
 ///
 /// This is a type of its own rather than one from the `mime` crate for three
 /// reasons. It is constructible in `const`, which is where a declaration states
@@ -75,12 +85,12 @@ impl MediaType {
             }
 
             let value_start = name_end + 1;
-            let mut value_end = value_start;
-            while value_end < bytes.len() && bytes[value_end] != b';' {
-                if bytes[value_end].is_ascii_control() {
-                    panic!("a media type parameter's value must not contain a control character");
-                }
-                value_end += 1;
+            let value_end = parameter_value_end(bytes, value_start);
+            if value_end < bytes.len() && bytes[value_end] != b';' {
+                panic!(
+                    "a media type parameter's value must be a token or a quoted-string, \
+                     followed by `;` or the end"
+                );
             }
             if value_end == value_start {
                 panic!("a media type parameter's value must not be empty");
@@ -146,6 +156,88 @@ const fn is_restricted_name_byte(byte: u8) -> bool {
         )
 }
 
+/// Where the parameter value starting at `start` ends: just past the closing
+/// `"` of a quoted-string, or just past the last byte of a token — `start`
+/// itself when no token byte begins there.
+///
+/// # Panics
+///
+/// When a quoted-string holds a byte it may not, or is never closed.
+const fn parameter_value_end(bytes: &[u8], start: usize) -> usize {
+    if start < bytes.len() && bytes[start] == b'"' {
+        return quoted_string_end(bytes, start);
+    }
+    let mut end = start;
+    while end < bytes.len() && is_token_byte(bytes[end]) {
+        end += 1;
+    }
+    end
+}
+
+/// Just past the `"` that closes the quoted-string opened at `open`.
+const fn quoted_string_end(bytes: &[u8], open: usize) -> usize {
+    let mut at = open + 1;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => return at + 1,
+            b'\\' => {
+                if at + 1 == bytes.len() || !is_quoted_pair_byte(bytes[at + 1]) {
+                    panic!(
+                        "a `\\` in a media type parameter's quoted value must be followed by a \
+                         tab, a space or a visible ASCII byte"
+                    );
+                }
+                at += 2;
+            }
+            byte => {
+                if !is_quoted_text_byte(byte) {
+                    panic!(
+                        "a media type parameter's quoted value may hold only tabs, spaces and \
+                         visible ASCII bytes"
+                    );
+                }
+                at += 1;
+            }
+        }
+    }
+    panic!("a media type parameter's quoted value must be closed by `\"`")
+}
+
+/// May `byte` appear in a token?
+const fn is_token_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
+
+/// May `byte` appear unescaped in a quoted-string? Everything a quoted-pair
+/// may escape except `"`, which closes the string, and `\`, which starts a
+/// quoted-pair.
+const fn is_quoted_text_byte(byte: u8) -> bool {
+    is_quoted_pair_byte(byte) && byte != b'"' && byte != b'\\'
+}
+
+/// May `byte` follow a `\` in a quoted-string? A tab, a space or a visible
+/// ASCII byte.
+const fn is_quoted_pair_byte(byte: u8) -> bool {
+    matches!(byte, b'\t' | b' ' | 0x21..=0x7e)
+}
+
 #[cfg(doctest)]
 mod compile_fail_fixtures {
     /// The refusals, in the form a declaration meets them: a compile error while
@@ -181,6 +273,16 @@ mod compile_fail_fixtures {
     ///     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     ///     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     /// ));
+    /// ```
+    ///
+    /// ```compile_fail
+    /// static TRAILING_SPACE_IN_VALUE: nitinol_contract::MediaType =
+    ///     nitinol_contract::MediaType::new("text/plain; profile=x ");
+    /// ```
+    ///
+    /// ```compile_fail
+    /// static UNTERMINATED_QUOTED_VALUE: nitinol_contract::MediaType =
+    ///     nitinol_contract::MediaType::new("text/plain; profile=\"x");
     /// ```
     fn a_malformed_media_type_is_refused_at_compile_time() {}
 }

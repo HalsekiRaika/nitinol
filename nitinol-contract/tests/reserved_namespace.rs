@@ -214,6 +214,20 @@ fn the_framework_constructor_still_enforces_the_shape_of_a_path() {
     }
 }
 
+#[test]
+fn the_framework_constructor_still_enforces_the_segment_alphabet() {
+    // The segment alphabet is part of the shape, so the reserved constructor
+    // waives it no more than it waives the empty-segment rule.
+    for malformed in ["nitinol.saga\n", "nitinol.sa ga", "nitinol.1saga"] {
+        let refused = std::panic::catch_unwind(|| reserved_event_type(malformed));
+        assert!(
+            refused.is_err(),
+            "{malformed:?} is outside the segment alphabet, and is refused on every \
+             constructor, framework-owned included"
+        );
+    }
+}
+
 // An entry claiming a reserved path is refused the same way, because a
 // declaration reaches the column through its entry as much as through its
 // `EVENT_TYPE` — whichever kind of declaration it is.
