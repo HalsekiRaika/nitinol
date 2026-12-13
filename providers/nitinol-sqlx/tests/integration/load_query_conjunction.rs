@@ -38,11 +38,11 @@
 //!
 //! The neighbouring paths are what make this more than a restatement of the
 //! prefix clause on its own. A prefix condition can be made to use an index by
-//! being rewritten as a range over the column, and `_` and `%` — both legal in
-//! a family — are where a rewrite through a pattern match stops being
-//! equivalent. Keeping the two conditions together in one query is also where a
-//! rewrite can quietly change which rows come back, so the neighbours are
-//! asked for here with the position condition in place.
+//! being rewritten as a range over the column, and `_` — legal in a family —
+//! is where a rewrite through a pattern match stops being equivalent. Keeping
+//! the two conditions together in one query is also where a rewrite can
+//! quietly change which rows come back, so the neighbours are asked for here
+//! with the position condition in place.
 //!
 //! Running any of this needs a database. Where none can be reached the clause
 //! judges nothing, which is not evidence that it holds.
@@ -57,7 +57,6 @@ const SELECTED: &EventType = EventType::new("conj.prefix.Selected");
 const DESCENDANT: &EventType = EventType::new("conj.prefix.deeper.Selected");
 const SIBLING: &EventType = EventType::new("conj.prefixed.Selected");
 const UNDERSCORE: &EventType = EventType::new("conj.prefix_.Selected");
-const PERCENT: &EventType = EventType::new("conj.prefix%.Selected");
 
 const WITHIN: &str = "conj.prefix";
 
@@ -105,10 +104,7 @@ async fn a_prefix_and_a_position_are_both_required() {
     committed(
         &store,
         SECOND_STREAM,
-        vec![
-            typed(2, UNDERSCORE, b"above-outside-underscore"),
-            typed(3, PERCENT, b"above-outside-percent"),
-        ],
+        vec![typed(2, UNDERSCORE, b"above-outside-underscore")],
     )
     .await;
     committed(

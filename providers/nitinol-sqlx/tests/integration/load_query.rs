@@ -14,8 +14,8 @@
 //! ```
 //!
 //! A prefix compared as a pattern rather than by segment is the failure the
-//! first scenario is built around: `_` and `%` are wildcards to a pattern
-//! match, and both are legal in a family.
+//! first scenario is built around: `_` is a wildcard to a pattern match, and
+//! it is legal in a family.
 //!
 //! Running any of this needs a database. Where none can be reached the clause
 //! judges nothing, which is not evidence that it holds.
@@ -30,7 +30,6 @@ const UNDER: &EventType = EventType::new("sqlx.prefix.Under");
 const DEEPER: &EventType = EventType::new("sqlx.prefix.deeper.Under");
 const SIBLING: &EventType = EventType::new("sqlx.prefixed.Under");
 const UNDERSCORE: &EventType = EventType::new("sqlx.prefix_.Under");
-const PERCENT: &EventType = EventType::new("sqlx.prefix%.Under");
 
 #[tokio::test]
 async fn an_event_type_prefix_matches_on_segment_boundaries_only() {
@@ -48,7 +47,6 @@ async fn an_event_type_prefix_matches_on_segment_boundaries_only() {
             typed(2, DEEPER, b"deeper"),
             typed(3, SIBLING, b"sibling"),
             typed(4, UNDERSCORE, b"underscore"),
-            typed(5, PERCENT, b"percent"),
         ],
     )
     .await;

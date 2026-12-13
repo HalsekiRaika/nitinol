@@ -4,8 +4,12 @@
 //! checked while the constant holding it is evaluated. The accepted shape is
 //! `type "/" subtype *( ";" parameter )`: `type` and `subtype` are restricted
 //! names (an ASCII alphanumeric first, then alphanumerics and `!#$&-^_.+`, 1 to
-//! 127 bytes each), and a parameter is `name "=" value` with a non-empty value
-//! free of control characters, optionally after one space following the `;`.
+//! 127 bytes each), and a parameter is `name "=" value`, optionally after one
+//! space following the `;`. The value is an RFC 7230 `token` — one or more of
+//! the ASCII letters, digits and ``!#$%&'*+-.^_`|~`` — or a `quoted-string`:
+//! `"`-delimited, holding tab, space and the visible ASCII bytes other than
+//! `"` and `\`, or a `\` followed by tab, space or a visible ASCII byte. A
+//! quoted-string is followed by the end or by `;`.
 //!
 //! The accepted values below are built in `const` items, so this file stops
 //! compiling if `MediaType::new` stops being const-evaluable or refuses one of
@@ -25,6 +29,24 @@ const VENDOR_JSON: MediaType = MediaType::new("application/vnd.shop.order+json")
 const PROTOBUF: MediaType = MediaType::new("application/protobuf");
 const TEXT_WITH_CHARSET: MediaType = MediaType::new("text/plain; charset=utf-8");
 const TEXT_WITH_CHARSET_NO_SPACE: MediaType = MediaType::new("text/plain;charset=utf-8");
+/// The value migration 0005 backfills into rows written before the column.
+const OCTET_STREAM: MediaType = MediaType::new("application/octet-stream");
+
+/// A bare value made of every byte a token may hold, among them ``%'*`|~``,
+/// which a restricted name may not.
+const EVERY_TCHAR: MediaType = MediaType::new("text/plain; x=!#$%&'*+-.^_`|~09AZaz");
+const QUOTED_WITH_SPACE: MediaType = MediaType::new("text/plain; charset=\"utf 8\"");
+const QUOTED_WITH_TAB: MediaType = MediaType::new("text/plain; x=\"a\tb\"");
+const QUOTED_EMPTY: MediaType = MediaType::new("text/plain; x=\"\"");
+/// A quoted-pair escaping the quote and the backslash, which would otherwise
+/// end the string or start an escape.
+const QUOTED_PAIRS: MediaType = MediaType::new("text/plain; x=\"a\\\"b\\\\c\"");
+/// A quoted-pair escaping a tab and a space.
+const QUOTED_PAIR_OF_WHITESPACE: MediaType = MediaType::new("text/plain; x=\"a\\\tb\\ c\"");
+/// Every delimiter a token may not hold, inside a quoted-string, followed by a
+/// second parameter: a `;` inside the quotes does not end the value.
+const QUOTED_DELIMITERS_THEN_A_PARAMETER: MediaType =
+    MediaType::new("text/plain; x=\"(),/:;<=>?@[]{}\"; y=z");
 
 /// A restricted name at its upper bound: 127 bytes.
 const LONGEST_SUBTYPE: &str = concat!(
@@ -73,6 +95,17 @@ fn an_accepted_media_type_is_carried_through_verbatim() {
         (PROTOBUF, "application/protobuf"),
         (TEXT_WITH_CHARSET, "text/plain; charset=utf-8"),
         (TEXT_WITH_CHARSET_NO_SPACE, "text/plain;charset=utf-8"),
+        (OCTET_STREAM, "application/octet-stream"),
+        (EVERY_TCHAR, "text/plain; x=!#$%&'*+-.^_`|~09AZaz"),
+        (QUOTED_WITH_SPACE, "text/plain; charset=\"utf 8\""),
+        (QUOTED_WITH_TAB, "text/plain; x=\"a\tb\""),
+        (QUOTED_EMPTY, "text/plain; x=\"\""),
+        (QUOTED_PAIRS, "text/plain; x=\"a\\\"b\\\\c\""),
+        (QUOTED_PAIR_OF_WHITESPACE, "text/plain; x=\"a\\\tb\\ c\""),
+        (
+            QUOTED_DELIMITERS_THEN_A_PARAMETER,
+            "text/plain; x=\"(),/:;<=>?@[]{}\"; y=z",
+        ),
         (LONGEST_SUBTYPE_ACCEPTED, LONGEST_SUBTYPE),
         (LONGEST_TYPE_ACCEPTED, LONGEST_TYPE),
     ] {
@@ -241,6 +274,116 @@ fn a_parameter_without_an_equals_sign_is_refused() {
 #[should_panic]
 fn a_parameter_value_with_a_control_character_is_refused() {
     let _ = MediaType::new("text/plain; charset=utf\t8");
+}
+
+#[test]
+#[should_panic]
+fn a_bare_value_with_a_trailing_space_is_refused() {
+    let _ = MediaType::new("text/plain; profile=x ");
+}
+
+#[test]
+#[should_panic]
+fn a_bare_value_with_an_inner_space_is_refused() {
+    let _ = MediaType::new("text/plain; x=a b");
+}
+
+#[test]
+#[should_panic]
+fn a_bare_value_led_by_a_space_is_refused() {
+    let _ = MediaType::new("text/plain; x= a");
+}
+
+#[test]
+#[should_panic]
+fn a_bare_value_with_a_quote_inside_is_refused() {
+    let _ = MediaType::new("text/plain; x=a\"b");
+}
+
+#[test]
+#[should_panic]
+fn a_bare_value_with_a_non_ascii_character_is_refused() {
+    let _ = MediaType::new("text/plain; x=é");
+}
+
+#[test]
+#[should_panic]
+fn an_unterminated_quoted_string_is_refused() {
+    let _ = MediaType::new("text/plain; x=\"a");
+}
+
+/// The last `"` is escaped by the `\` before it, so the string never closes.
+#[test]
+#[should_panic]
+fn a_quoted_string_whose_closing_quote_is_escaped_is_refused() {
+    let _ = MediaType::new("text/plain; x=\"a\\\"");
+}
+
+#[test]
+#[should_panic]
+fn a_quoted_string_followed_by_anything_but_a_semicolon_is_refused() {
+    let _ = MediaType::new("text/plain; x=\"a\"b");
+}
+
+#[test]
+#[should_panic]
+fn a_quoted_string_followed_by_a_space_is_refused() {
+    let _ = MediaType::new("text/plain; x=\"a\" ");
+}
+
+#[test]
+#[should_panic]
+fn a_quoted_string_with_a_line_break_is_refused() {
+    let _ = MediaType::new("text/plain; x=\"a\nb\"");
+}
+
+#[test]
+#[should_panic]
+fn a_quoted_string_with_a_delete_byte_is_refused() {
+    let _ = MediaType::new("text/plain; x=\"a\u{7f}b\"");
+}
+
+#[test]
+#[should_panic]
+fn a_quoted_string_with_a_non_ascii_character_is_refused() {
+    let _ = MediaType::new("text/plain; x=\"é\"");
+}
+
+#[test]
+#[should_panic]
+fn a_quoted_pair_escaping_a_control_character_is_refused() {
+    let _ = MediaType::new("text/plain; x=\"a\\\nb\"");
+}
+
+/// Given a bare value holding each delimiter a token may not hold, When it is
+/// passed to `new` at run time, Then each is refused — such a value has to be
+/// quoted. (`;` is left out: it ends the value rather than sitting in it.)
+#[test]
+fn a_bare_value_holding_a_delimiter_is_refused() {
+    const HOLDING_A_DELIMITER: &[&str] = &[
+        "text/plain; x=a(b",
+        "text/plain; x=a)b",
+        "text/plain; x=a,b",
+        "text/plain; x=a/b",
+        "text/plain; x=a:b",
+        "text/plain; x=a<b",
+        "text/plain; x=a=b",
+        "text/plain; x=a>b",
+        "text/plain; x=a?b",
+        "text/plain; x=a@b",
+        "text/plain; x=a[b",
+        "text/plain; x=a\\b",
+        "text/plain; x=a]b",
+        "text/plain; x=a{b",
+        "text/plain; x=a}b",
+    ];
+    for literal in HOLDING_A_DELIMITER {
+        let refused = std::panic::catch_unwind(|| MediaType::new(literal));
+        assert!(
+            refused.is_err(),
+            "{literal:?} holds a delimiter in a bare value, and `new` accepted it"
+        );
+    }
 }
 
 #[test]
