@@ -2,42 +2,11 @@
 # members, which makes cargo take every package below it for a member in spite
 # of that workspace's `exclude`.
 [workspace]
+members = ["niti-internal", "niti", "niti-driver"]
+resolver = "2"
 
-[package]
-name = "niti"
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "Schema lock for nitinol declarations: checks the wire shape of events and snapshots from inside the compiler"
 repository = "https://github.com/HalsekiRaika/nitinol"
-readme = "README.md"
-keywords = ["nitinol", "event-sourcing", "schema", "lock", "cargo-subcommand"]
-categories = ["development-tools::cargo-plugins", "development-tools"]
-# The fixture workspaces depend on nitinol by path.
-exclude = ["/tests"]
-
-[lib]
-path = "src/lib.rs"
-
-[[bin]]
-name = "niti"
-path = "src/bin/niti.rs"
-
-[[bin]]
-name = "cargo-niti"
-path = "src/bin/cargo-niti.rs"
-
-[[bin]]
-name = "niti-driver"
-path = "src/bin/niti-driver/main.rs"
-test = false
-
-[dependencies]
-clap = { version = "4", features = ["derive"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
-toml = "1"
-
-[package.metadata.rust-analyzer]
-rustc_private = true

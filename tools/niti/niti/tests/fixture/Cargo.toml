@@ -1,0 +1,21 @@
+[workspace]
+members = [".", "shared"]
+resolver = "2"
+
+[workspace.dependencies]
+# The integration tests copy this workspace elsewhere and rewrite this path to
+# the absolute repository root.
+nitinol = { path = "../../../../..", features = ["contract"] }
+bytes = "1"
+
+[package]
+name = "niti-fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+nitinol.workspace = true
+bytes.workspace = true
+niti-fixture-shared = { path = "shared" }
+serde = { version = "1", features = ["derive"] }

@@ -209,10 +209,27 @@ name = "niti"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "niti-internal",
  "serde",
  "serde_json",
  "sha2",
  "toml",
+]
+
+[[package]]
+name = "niti-driver"
+version = "0.1.0"
+dependencies = [
+ "niti-internal",
+]
+
+[[package]]
+name = "niti-internal"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

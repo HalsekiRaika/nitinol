@@ -1,0 +1,33 @@
+[package]
+name = "niti"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Schema lock for nitinol declarations: checks the wire shape of events and snapshots from inside the compiler"
+readme = "../README.md"
+keywords = ["nitinol", "event-sourcing", "schema", "lock", "cargo-subcommand"]
+categories = ["development-tools::cargo-plugins", "development-tools"]
+# The fixture workspaces depend on nitinol by path.
+exclude = ["/tests"]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "niti"
+path = "src/bin/niti.rs"
+
+[[bin]]
+name = "cargo-niti"
+path = "src/bin/cargo-niti.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+niti-internal = { version = "=0.1.0", path = "../niti-internal" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+
+[dev-dependencies]
+sha2 = "0.10"

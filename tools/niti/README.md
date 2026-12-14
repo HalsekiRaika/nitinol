@@ -8,16 +8,28 @@ being updated.
 
 ## Install
 
-niti runs the compiler's own libraries, so it is built with, and runs on, a
-nightly toolchain that has the `rustc-dev` component:
+niti runs the compiler's own libraries through `niti-driver`, which is
+built with, and runs on, a nightly toolchain that has the `rustc-dev`
+component:
 
 ```sh
 rustup toolchain install nightly-2026-10-30 --component rustc-dev llvm-tools
-cargo +nightly-2026-10-30 install niti --locked
+cargo +nightly-2026-10-30 install niti niti-driver --locked
 ```
 
-This installs three binaries next to each other: `niti`, `cargo-niti` and
-`niti-driver`, which niti runs in place of the compiler.
+This installs three binaries next to each other: `niti` and `cargo-niti` of
+the `niti` package, and `niti-driver`, which niti runs in place of the
+compiler. Install both packages of one version with one toolchain.
+
+niti runs the `niti-driver` beside it, or the one `NITI_DRIVER` names:
+
+```sh
+NITI_DRIVER=/path/to/niti-driver niti lock check
+```
+
+Without rustup, put the nightly toolchain's `cargo` and `rustc` first on
+`PATH`: niti runs the `cargo` and `rustc` on `PATH` when no rustup toolchain
+is named.
 
 ## Usage
 
@@ -92,13 +104,28 @@ nitinol is not one this niti understands.
 
 ## Toolchain
 
-niti runs on the toolchain it was built with. With `cargo +<toolchain> niti`,
-or with `RUSTUP_TOOLCHAIN` set, niti runs on that toolchain, and stops with
-exit code 2 before compiling anything when its compiler is not the one niti
-was built with. Otherwise niti chooses the toolchain it was built with
+`niti-driver -V` names the version of niti it is of, the toolchain it was
+built with and the compiler it links. Before compiling anything, niti stops
+with exit code 2 when the driver is of another version of niti, or when the
+compiler of the toolchain niti runs on is not the one the driver links.
+
+With `cargo +<toolchain> niti`, or with `RUSTUP_TOOLCHAIN` set, niti runs on
+that toolchain. Otherwise niti chooses the toolchain it was built with
 itself, so `cargo niti` and `niti` work wherever rustup's default toolchain
 is another one.
 
 The toolchain moves with niti's releases: a new release of niti is built
 with a newer nightly, and installing it means installing that toolchain
 first.
+
+## Development
+
+`tools/niti` is a workspace of its own, of three packages: `niti`, the
+command line, which builds on stable; `niti-driver`, which links the
+compiler; and `niti-internal`, what the two share. Its `rust-toolchain.toml`
+builds all three with the nightly. `niti`'s tests run the `niti-driver`
+built beside `niti`, so test the whole workspace:
+
+```sh
+cargo test --workspace
+```
