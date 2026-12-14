@@ -5,10 +5,10 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use niti::Declaration;
+use crate::Declaration;
 
-use crate::error::NitiError;
-use crate::layout;
+use crate::cli::error::NitiError;
+use crate::cli::layout;
 
 /// Where `declaration` is written in a directory of documents:
 /// `<crate>/<kind>/<path>.json`, by the crate name it was compiled under.
@@ -65,7 +65,7 @@ pub fn write_stdout(declarations: &[Declaration]) -> Result<(), NitiError> {
 
 #[cfg(test)]
 mod tests {
-    use niti::{Info, Kind, ShapeNode};
+    use crate::{Info, Kind, ShapeNode};
 
     use super::*;
 

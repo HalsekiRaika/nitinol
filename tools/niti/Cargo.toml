@@ -7,16 +7,25 @@
 name = "niti"
 version = "0.1.0"
 edition = "2021"
-publish = false
 license = "MIT OR Apache-2.0"
-description = "Development tool that dumps the wire shape of nitinol declarations from inside the compiler"
+description = "Schema lock for nitinol declarations: checks the wire shape of events and snapshots from inside the compiler"
+repository = "https://github.com/HalsekiRaika/nitinol"
+readme = "README.md"
+keywords = ["nitinol", "event-sourcing", "schema", "lock", "cargo-subcommand"]
+categories = ["development-tools::cargo-plugins", "development-tools"]
+# The fixture workspaces depend on nitinol by path.
+exclude = ["/tests"]
 
 [lib]
 path = "src/lib.rs"
 
 [[bin]]
 name = "niti"
-path = "src/bin/niti/main.rs"
+path = "src/bin/niti.rs"
+
+[[bin]]
+name = "cargo-niti"
+path = "src/bin/cargo-niti.rs"
 
 [[bin]]
 name = "niti-driver"

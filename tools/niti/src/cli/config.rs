@@ -32,11 +32,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use niti::Declaration;
+use crate::Declaration;
 use serde::Deserialize;
 
-use crate::error::{NitiError, NotDeclared};
-use crate::workspace::{Member, Workspace};
+use crate::cli::error::{NitiError, NotDeclared};
+use crate::cli::workspace::{Member, Workspace};
 
 const CONFIG_FILE: &str = "niti.toml";
 

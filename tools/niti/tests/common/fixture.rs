@@ -68,9 +68,14 @@ impl Fixture {
         fs::write(&path, contents).expect("write a fixture file");
     }
 
+    /// The manifest of the fixture copy's workspace root.
+    pub fn manifest_path(&self) -> PathBuf {
+        self.root.join("Cargo.toml")
+    }
+
     /// `niti <words…> --manifest-path <fixture>`, not yet run.
     pub fn niti(&self, words: &[&str]) -> Command {
-        niti(&self.root.join("Cargo.toml"), words)
+        niti(&self.manifest_path(), words)
     }
 
     /// Runs `niti shape dump --out` and reads back every file it wrote, by
@@ -197,6 +202,23 @@ fn restore(root: &Path) {
     .expect("write the fixture manifest");
 }
 
+/// Copies the committed workspace `tests/<name>` to
+/// `CARGO_TARGET_TMPDIR/<name>`, in place of what was there, and returns the
+/// copy's directory.
+pub fn copy_fixture(name: &str) -> PathBuf {
+    let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if copy.exists() {
+        fs::remove_dir_all(&copy).expect("remove the previous fixture copy");
+    }
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(name),
+        &copy,
+    );
+    copy
+}
+
 fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("create a fixture copy directory");
     for entry in fs::read_dir(from).expect("read the committed fixture") {
@@ -216,7 +238,7 @@ fn copy_tree(from: &Path, to: &Path) {
 
 /// `LD_LIBRARY_PATH` with the toolchain's `lib` in front, which a binary
 /// linked against the compiler's libraries needs to start.
-fn library_path() -> String {
+pub fn library_path() -> String {
     let output = Command::new("rustc")
         .args([&format!("+{TOOLCHAIN}"), "--print", "sysroot"])
         .output()

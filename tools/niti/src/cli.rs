@@ -1,3 +1,6 @@
+//! The command line of `niti`, which the `niti` binary and `cargo niti` both
+//! run.
+//!
 //! `niti shape dump [--manifest-path <Cargo.toml>] [--out <dir>]`
 //!
 //! Checks the workspace with `niti-driver` in place of the compiler and writes
@@ -25,6 +28,11 @@
 //! `[workspace.lock.crates]` of the workspace root's `niti.toml` says
 //! otherwise.
 //!
+//! The commands that read declarations refuse a workspace whose dependency
+//! graph has no nitinol-contract, and run on the toolchain niti was built
+//! with: `RUSTUP_TOOLCHAIN`, unless rustup set it to its default, must name
+//! that toolchain, and without it niti chooses that toolchain itself.
+//!
 //! Exit code 0 is success, 1 a check that found a mismatch or a change of a
 //! crate set to `error`, and 2 a failure of the environment, of `cargo` or of
 //! a file `niti` reads.
@@ -39,6 +47,8 @@ mod error;
 mod functions;
 mod layout;
 mod lock;
+mod rustc_version;
+mod toolchain;
 mod workspace;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,20 +57,24 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::Parser;
-use niti::{read_functions, read_shapes, Declaration, FunctionHash, FunctionPath};
+use crate::cli::args::{Command, LockCommand, ShapeCommand};
+use crate::cli::cargo::DriverRun;
+use crate::cli::config::CratePolicies;
+use crate::cli::crates::Crates;
+use crate::cli::error::NitiError;
+use crate::cli::toolchain::Selection;
+use crate::cli::workspace::Workspace;
+use crate::{read_functions, read_shapes, Declaration, FunctionHash, FunctionPath};
 
-use crate::args::{Cli, Command, LockCommand, ShapeCommand};
-use crate::cargo::DriverRun;
-use crate::config::CratePolicies;
-use crate::crates::Crates;
-use crate::error::NitiError;
-use crate::workspace::Workspace;
+pub use crate::cli::args::Cli;
 
 /// The directory, under the workspace root, that holds what `niti` keeps in
 /// the repository.
 const NITINOL_DIR: &str = ".nitinol";
 const LOCK_DIR: &str = "lock";
+
+/// The package whose traits make the declarations niti reads.
+const CONTRACT_PACKAGE: &str = "nitinol-contract";
 
 /// How a command that ran to its end came out.
 enum Outcome {
@@ -87,14 +101,17 @@ struct Dump {
     function_hashes: Vec<FunctionHash>,
 }
 
-/// The pinned toolchain and the compiler `niti` runs on the members.
+/// The toolchain niti runs, and the compiler `niti` runs on the members.
 struct Toolchain {
+    selection: Selection,
     sysroot: PathBuf,
     driver: PathBuf,
 }
 
-fn main() -> ExitCode {
-    match run(Cli::parse().command) {
+/// Runs the command `cli` holds, prints the error that ended it, and gives
+/// the exit code it ended with.
+pub fn run(cli: Cli) -> ExitCode {
+    match execute(cli.command) {
         Ok(Outcome::Clean) => ExitCode::SUCCESS,
         Ok(Outcome::Mismatch) => ExitCode::from(1),
         Err(error) => {
@@ -104,12 +121,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: Command) -> Result<Outcome, NitiError> {
+fn execute(command: Command) -> Result<Outcome, NitiError> {
+    let selection = Selection::from_env();
     match command {
         Command::Shape(ShapeCommand::Dump { manifest_path, out }) => {
-            let toolchain = toolchain()?;
+            let toolchain = toolchain(selection)?;
             let manifest_path = manifest_path.as_deref();
-            let workspace = cargo::workspace(manifest_path)?;
+            let workspace = declaring_workspace(&toolchain.selection, manifest_path)?;
             let declarations = dump(&toolchain, &workspace, manifest_path, &[])?.declarations;
             match &out {
                 Some(out) => documents::write_files(out, &declarations)?,
@@ -121,19 +139,19 @@ fn run(command: Command) -> Result<Outcome, NitiError> {
             path,
             manifest_path,
         }) => {
-            let workspace = cargo::workspace(manifest_path.as_deref())?;
+            let workspace = cargo::workspace(&selection, manifest_path.as_deref())?;
             lock::show(&lock_dir(&workspace.root), &path)?;
             Ok(Outcome::Clean)
         }
         Command::Lock(LockCommand::Update { manifest_path }) => {
-            let run = lock_run(manifest_path.as_deref())?;
+            let run = lock_run(selection, manifest_path.as_deref())?;
             lock::update(&run.lock_dir, &run.declarations, &run.unlocked)?;
             functions::update(&run.lock_dir, &run.function_hashes)?;
             crates::update(&run.lock_dir, &run.crates)?;
             Ok(Outcome::Clean)
         }
         Command::Lock(LockCommand::Check { manifest_path }) => {
-            let run = lock_run(manifest_path.as_deref())?;
+            let run = lock_run(selection, manifest_path.as_deref())?;
             let mismatches = lock::check(&run.lock_dir, &run.declarations, &run.unlocked)?
                 + functions::check(&run.lock_dir, &run.function_hashes)?
                 + crates::check(&run.lock_dir, &run.crates, &run.crate_policies)?;
@@ -154,9 +172,9 @@ fn run(command: Command) -> Result<Outcome, NitiError> {
 /// Nothing is written or compared unless every opted-out path is a
 /// declaration of its package and every declared function was found exactly
 /// once.
-fn lock_run(manifest_path: Option<&Path>) -> Result<LockRun, NitiError> {
-    let toolchain = toolchain()?;
-    let workspace = cargo::workspace(manifest_path)?;
+fn lock_run(selection: Selection, manifest_path: Option<&Path>) -> Result<LockRun, NitiError> {
+    let toolchain = toolchain(selection)?;
+    let workspace = declaring_workspace(&toolchain.selection, manifest_path)?;
     let configs = config::read(&workspace)?;
     let declared = functions::declared(&configs.packages)?;
     let dump = dump(&toolchain, &workspace, manifest_path, &declared)?;
@@ -173,12 +191,29 @@ fn lock_run(manifest_path: Option<&Path>) -> Result<LockRun, NitiError> {
     })
 }
 
-/// Fails first when the toolchain is missing, before `cargo` is run on it.
-fn toolchain() -> Result<Toolchain, NitiError> {
+/// Fails first when the toolchain is missing or not the one niti was built
+/// with, before `cargo` is run on it.
+fn toolchain(selection: Selection) -> Result<Toolchain, NitiError> {
     Ok(Toolchain {
-        sysroot: cargo::sysroot()?,
+        sysroot: toolchain::sysroot(&selection)?,
         driver: driver_path()?,
+        selection,
     })
+}
+
+/// The workspace, which fails unless its dependency graph has the package
+/// whose traits make declarations: without it, every crate would pass for one
+/// that declares nothing.
+fn declaring_workspace(
+    selection: &Selection,
+    manifest_path: Option<&Path>,
+) -> Result<Workspace, NitiError> {
+    let workspace = cargo::workspace(selection, manifest_path)?;
+    if workspace.has_package(CONTRACT_PACKAGE) {
+        Ok(workspace)
+    } else {
+        Err(NitiError::NoContractDependency)
+    }
 }
 
 /// Every declaration of the workspace members, ordered by kind and path, and a
@@ -194,10 +229,11 @@ fn dump(
     let functions_dir = target_dir.join("functions");
     // Cleaning first lets `cargo` create the target directory: it refuses to
     // clean one it did not create.
-    cargo::clean_members(workspace, &target_dir, manifest_path)?;
+    cargo::clean_members(&toolchain.selection, workspace, &target_dir, manifest_path)?;
     reset_dir(&shapes_dir)?;
     reset_dir(&functions_dir)?;
     cargo::check(
+        &toolchain.selection,
         workspace,
         &DriverRun {
             driver: &toolchain.driver,
@@ -219,7 +255,8 @@ fn lock_dir(workspace_root: &Path) -> PathBuf {
     workspace_root.join(NITINOL_DIR).join(LOCK_DIR)
 }
 
-/// `niti-driver`, which is built next to `niti`.
+/// `niti-driver`, which is built and installed next to `niti` and
+/// `cargo-niti`.
 fn driver_path() -> Result<PathBuf, NitiError> {
     let niti = std::env::current_exe().map_err(|source| NitiError::Io {
         path: PathBuf::from("niti"),

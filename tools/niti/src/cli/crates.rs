@@ -14,14 +14,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use niti::{Declaration, ShapeNode};
+use crate::{Declaration, ShapeNode};
 use serde::{Deserialize, Serialize};
 
-use crate::config::{CratePolicies, Policy};
-use crate::error::NitiError;
-use crate::layout::{self, read_if_present, CRATES_FILE};
-use crate::lock::print;
-use crate::workspace::Workspace;
+use crate::cli::config::{CratePolicies, Policy};
+use crate::cli::error::NitiError;
+use crate::cli::layout::{self, read_if_present, CRATES_FILE};
+use crate::cli::lock::print;
+use crate::cli::workspace::Workspace;
 
 /// The version of a crate whose package is not known for certain.
 const UNKNOWN_VERSION: &str = "unknown";
@@ -279,7 +279,7 @@ fn parse(file: &Path, bytes: &[u8]) -> Result<Crates, NitiError> {
 mod tests {
     use std::path::PathBuf;
 
-    use niti::{ArrayLen, Field, FieldName, Info, Kind, Variant};
+    use crate::{ArrayLen, Field, FieldName, Info, Kind, Variant};
 
     use super::*;
 

@@ -1,4 +1,4 @@
-//! The `rustc` and `cargo` processes `niti` runs, all on the pinned toolchain.
+//! The `cargo` processes `niti` runs, all of the toolchain it selected.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
@@ -7,34 +7,13 @@ use std::process::{Command, Stdio};
 
 use serde::Deserialize;
 
-use niti::{
+use crate::cli::error::NitiError;
+use crate::cli::toolchain::Selection;
+use crate::cli::workspace::{Member, Workspace};
+use crate::{
     FunctionPath, FUNCTIONS_DIR_ENV, FUNCTIONS_ENV, FUNCTIONS_SEPARATOR, SHAPES_DIR_ENV,
-    SYSROOT_ENV, TOOLCHAIN, WORKSPACE_CRATES_ENV, WORKSPACE_CRATES_SEPARATOR,
+    SYSROOT_ENV, WORKSPACE_CRATES_ENV, WORKSPACE_CRATES_SEPARATOR,
 };
-
-use crate::error::NitiError;
-use crate::workspace::{Member, Workspace};
-
-/// The sysroot of the pinned toolchain, which fails when it is not installed.
-pub fn sysroot() -> Result<PathBuf, NitiError> {
-    let output = Command::new("rustc")
-        .arg(format!("+{TOOLCHAIN}"))
-        .args(["--print", "sysroot"])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|source| NitiError::Toolchain {
-            detail: format!("could not run rustc: {source}"),
-        })?;
-    if !output.status.success() {
-        return Err(NitiError::Toolchain {
-            detail: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        });
-    }
-    let sysroot = String::from_utf8(output.stdout).map_err(|_| NitiError::Toolchain {
-        detail: "rustc printed a sysroot that is not UTF-8".to_owned(),
-    })?;
-    Ok(PathBuf::from(sysroot.trim()))
-}
 
 #[derive(Deserialize)]
 struct Metadata {
@@ -60,8 +39,11 @@ struct Target {
 
 /// The workspace members, and the version of every other package of the
 /// dependency graph, read with `cargo metadata`, which resolves the graph.
-pub fn workspace(manifest_path: Option<&Path>) -> Result<Workspace, NitiError> {
-    let mut command = cargo("metadata");
+pub fn workspace(
+    selection: &Selection,
+    manifest_path: Option<&Path>,
+) -> Result<Workspace, NitiError> {
+    let mut command = selection.cargo("metadata");
     command.args(["--format-version", "1"]);
     with_manifest_path(&mut command, manifest_path);
     let output = command
@@ -127,11 +109,12 @@ fn member(package: Package) -> Member {
 /// compiles every member again: `cargo` does not run the compiler, and so not
 /// `niti-driver` either, for a crate whose artifacts are up to date.
 pub fn clean_members(
+    selection: &Selection,
     workspace: &Workspace,
     target_dir: &Path,
     manifest_path: Option<&Path>,
 ) -> Result<(), NitiError> {
-    let mut command = cargo("clean");
+    let mut command = selection.cargo("clean");
     command.arg("--target-dir").arg(target_dir);
     with_manifest_path(&mut command, manifest_path);
     for member in &workspace.members {
@@ -157,8 +140,12 @@ pub struct DriverRun<'a> {
 ///
 /// `RUSTC_WRAPPER` is emptied: a wrapper such as sccache would run the
 /// compiler itself rather than the workspace wrapper.
-pub fn check(workspace: &Workspace, run: &DriverRun<'_>) -> Result<(), NitiError> {
-    let mut command = cargo("check");
+pub fn check(
+    selection: &Selection,
+    workspace: &Workspace,
+    run: &DriverRun<'_>,
+) -> Result<(), NitiError> {
+    let mut command = selection.cargo("check");
     command
         .args(["--workspace", "--target-dir"])
         .arg(run.target_dir);
@@ -187,12 +174,6 @@ pub fn check(workspace: &Workspace, run: &DriverRun<'_>) -> Result<(), NitiError
                 .join(&WORKSPACE_CRATES_SEPARATOR.to_string()),
         );
     run_to_stderr(command, "check")
-}
-
-fn cargo(subcommand: &str) -> Command {
-    let mut command = Command::new("cargo");
-    command.arg(format!("+{TOOLCHAIN}")).arg(subcommand);
-    command
 }
 
 fn with_manifest_path(command: &mut Command, manifest_path: Option<&Path>) {

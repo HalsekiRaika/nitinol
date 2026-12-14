@@ -11,12 +11,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use niti::{FunctionHash, FunctionPath};
+use crate::{FunctionHash, FunctionPath};
 
-use crate::config::PackageConfig;
-use crate::error::{FunctionProblem, NitiError};
-use crate::layout::{self, read_if_present};
-use crate::lock::print;
+use crate::cli::config::PackageConfig;
+use crate::cli::error::{FunctionProblem, NitiError};
+use crate::cli::layout::{self, read_if_present};
+use crate::cli::lock::print;
 
 /// The hash of each function by path.
 type Hashes = BTreeMap<String, String>;
@@ -236,7 +236,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::workspace::Member;
+    use crate::cli::workspace::Member;
 
     fn path(text: &str) -> FunctionPath {
         FunctionPath::parse(text).expect("a function path")

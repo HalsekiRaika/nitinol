@@ -1,12 +1,15 @@
 //! The parts of `niti` that do not need the compiler: the shape tree of a
 //! declaration's type, the document a declaration is written, dumped and
 //! locked as, the paths and hashes of the functions locked beside the
-//! declarations, and the files `niti-driver` hands both to `niti` in.
+//! declarations, the files `niti-driver` hands both to `niti` in, and the
+//! command line of `niti`.
 //!
-//! Both binaries link this library. Only `niti-driver` links the compiler's
-//! own crates, so that `niti` starts, and can say which toolchain is missing,
-//! on a machine where that toolchain is not installed.
+//! All three binaries link this library: `niti` and `cargo-niti`, which run
+//! [`cli`], and `niti-driver`. Only `niti-driver` links the compiler's own
+//! crates, so that `niti` starts, and can say which toolchain is missing, on a
+//! machine where that toolchain is not installed.
 
+pub mod cli;
 mod digest;
 mod document;
 mod functions;
@@ -20,9 +23,6 @@ pub use shapes::{
     read_functions, read_shapes, write_compilation_functions, write_crate_shapes, ShapesError,
 };
 
-/// The toolchain `niti` drives `cargo` with and `niti-driver` is built by.
-pub const TOOLCHAIN: &str = "nightly-2026-10-30";
-
 /// The directory `niti-driver` writes one `<crate>.json` per crate into.
 pub const SHAPES_DIR_ENV: &str = "NITI_SHAPES_DIR";
 
@@ -33,7 +33,8 @@ pub const WORKSPACE_CRATES_ENV: &str = "NITI_WORKSPACE_CRATES";
 /// Separates the names in [`WORKSPACE_CRATES_ENV`].
 pub const WORKSPACE_CRATES_SEPARATOR: char = ',';
 
-/// The sysroot of [`TOOLCHAIN`], passed to the compiler `niti-driver` runs.
+/// The sysroot of the toolchain `niti` runs on, passed to the compiler
+/// `niti-driver` runs.
 pub const SYSROOT_ENV: &str = "NITI_SYSROOT";
 
 /// The paths of the functions to hash, as `[lock] functions` names them,

@@ -7,15 +7,14 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
-use niti::{Kind, ShapesError, TOOLCHAIN};
+use crate::cli::toolchain::ToolchainError;
+use crate::{Kind, ShapesError};
 
 #[derive(Debug)]
 pub enum NitiError {
-    /// `rustc +<toolchain>` could not be run, so the toolchain is taken to be
-    /// missing.
-    Toolchain {
-        detail: String,
-    },
+    /// The toolchain niti runs on is missing, or not of the compiler niti
+    /// was built with.
+    Toolchain(ToolchainError),
     CargoSpawn(io::Error),
     /// A `cargo` command exited unsuccessfully; it has written its own
     /// diagnostics to stderr already.
@@ -24,6 +23,9 @@ pub enum NitiError {
         status: ExitStatus,
     },
     Metadata(serde_json::Error),
+    /// No package of the workspace's dependency graph is nitinol-contract,
+    /// whose traits make the declarations niti reads.
+    NoContractDependency,
     DriverMissing(PathBuf),
     Io {
         path: PathBuf,
@@ -171,16 +173,14 @@ impl fmt::Display for NotDeclared {
 impl fmt::Display for NitiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            NitiError::Toolchain { detail } => write!(
-                f,
-                "the {TOOLCHAIN} toolchain could not be run: {detail}\n\
-                 install it with:\n    \
-                 rustup toolchain install {TOOLCHAIN} --component rustc-dev llvm-tools"
-            ),
+            NitiError::Toolchain(source) => write!(f, "{source}"),
             NitiError::CargoSpawn(source) => write!(f, "could not run cargo: {source}"),
             NitiError::Cargo { command, status } => write!(f, "`cargo {command}` failed: {status}"),
             NitiError::Metadata(source) => {
                 write!(f, "could not read the output of `cargo metadata`: {source}")
+            }
+            NitiError::NoContractDependency => {
+                write!(f, "no workspace member depends on nitinol-contract")
             }
             NitiError::DriverMissing(path) => write!(
                 f,
@@ -274,8 +274,9 @@ impl std::error::Error for NitiError {
             | NitiError::FunctionsLock { source, .. }
             | NitiError::CratesLock { source, .. } => Some(source),
             NitiError::Shapes(source) => Some(source),
+            NitiError::Toolchain(source) => Some(source),
             NitiError::Config { source, .. } => Some(source),
-            NitiError::Toolchain { .. }
+            NitiError::NoContractDependency
             | NitiError::Cargo { .. }
             | NitiError::DriverMissing(_)
             | NitiError::UnwritableDeclaration { .. }
@@ -297,6 +298,12 @@ impl NitiError {
             path: PathBuf::from("<stdout>"),
             source,
         }
+    }
+}
+
+impl From<ToolchainError> for NitiError {
+    fn from(source: ToolchainError) -> NitiError {
+        NitiError::Toolchain(source)
     }
 }
 

@@ -557,8 +557,8 @@ fn a_generic_type_nested_in_itself_is_expanded_not_taken_for_recursion() {
     );
 }
 
-/// A path with a control character is refused, naming the declaration, with
-/// exit code 2.
+/// A path with a control character fails the declaration's const evaluation,
+/// naming the declaration, with exit code 2.
 #[test]
 fn a_path_with_a_control_character_exits_2_naming_the_declaration() {
     let fixture = Fixture::acquire();
@@ -576,8 +576,9 @@ fn a_path_with_a_control_character_exits_2_naming_the_declaration() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("invalid declaration identity: ")
-            && stderr.contains("LedgerMoved: path contains a control character"),
+        stderr.contains("error[E0080]")
+            && stderr.contains("the Event declaration of niti_fixture::LedgerMoved")
+            && stderr.contains("EVENT_TYPE could not be evaluated"),
         "stderr:\n{stderr}"
     );
 }

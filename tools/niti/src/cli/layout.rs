@@ -11,9 +11,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use niti::{Kind, FILE_EXTENSION};
+use crate::{Kind, FILE_EXTENSION};
 
-use crate::error::NitiError;
+use crate::cli::error::NitiError;
 
 /// The lock of the crates from outside the workspace that the locked
 /// declarations depend on, beside the crates' directories.

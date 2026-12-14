@@ -20,12 +20,12 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use niti::{Declaration, Kind};
+use crate::{Declaration, Kind};
 
-use crate::diff;
-use crate::documents;
-use crate::error::NitiError;
-use crate::layout::{self, io_error, read_if_present};
+use crate::cli::diff;
+use crate::cli::documents;
+use crate::cli::error::NitiError;
+use crate::cli::layout::{self, io_error, read_if_present};
 
 /// A declaration by its kind and file name, `<path>.json`: what a lock file
 /// is known by, in the order `update` and `shape dump` write in.

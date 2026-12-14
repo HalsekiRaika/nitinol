@@ -1045,6 +1045,46 @@ fn lock_check_without_the_toolchain_exits_2_with_the_install_command() {
     );
 }
 
+/// `RUSTUP_TOOLCHAIN` names the toolchain niti runs on, whether rustup set it
+/// for a toolchain chosen on the command line, in the environment, by a
+/// toolchain file or by a directory override, or nothing says how it was
+/// chosen. When it is not installed, the check exits 2 with the command that
+/// installs the toolchain niti was built with.
+#[test]
+fn lock_check_with_rustup_toolchain_not_installed_exits_2_with_the_install_command() {
+    let fixture = Fixture::acquire();
+
+    for source in [
+        None,
+        Some("cli"),
+        Some("env"),
+        Some("toolchain-file"),
+        Some("path-override"),
+    ] {
+        let mut command = fixture.niti(&["lock", "check"]);
+        command
+            .env("RUSTUP_TOOLCHAIN", "niti-no-such-toolchain")
+            .env("RUSTUP_AUTO_INSTALL", "0");
+        match source {
+            Some(source) => command.env("RUSTUP_TOOLCHAIN_SOURCE", source),
+            None => command.env_remove("RUSTUP_TOOLCHAIN_SOURCE"),
+        };
+        let checked = Run::of(command.output().expect("start niti"));
+
+        assert_eq!(checked.code, Some(2), "{source:?}:\n{checked}");
+        for text in [
+            &format!("rustup toolchain install {TOOLCHAIN}")[..],
+            "rustc-dev",
+            "llvm-tools",
+        ] {
+            assert!(
+                checked.stderr.contains(text),
+                "{source:?}: `{text}` is not in\n{checked}"
+            );
+        }
+    }
+}
+
 /// Function (1): a free function, an associated function and a method of a
 /// trait implementation, the trait named by the crate the fixture depends on
 /// it through, are each hashed into `functions.json` as a lowercase hex
@@ -1867,23 +1907,47 @@ fn workspace_table_in_a_member_config_exits_2_naming_the_file() {
     assert_not_checked(&checked);
 }
 
+/// Writes a package named `nitinol-contract` to
+/// `CARGO_TARGET_TMPDIR/<name>-nitinol-contract`, in place of what was there,
+/// and returns the `[dependencies]` line that names it: niti refuses a
+/// workspace no member of which depends on nitinol-contract. It depends on
+/// nothing, so that a workspace written by a test resolves without a
+/// registry.
+fn nitinol_contract_dependency(name: &str) -> String {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-nitinol-contract"));
+    if dir.exists() {
+        fs::remove_dir_all(&dir).expect("remove the previous nitinol-contract");
+    }
+    fs::create_dir_all(dir.join("src")).expect("create the nitinol-contract package");
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"nitinol-contract\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n",
+    )
+    .expect("write the nitinol-contract manifest");
+    fs::write(dir.join("src/lib.rs"), "").expect("write the nitinol-contract source");
+    let dir = dir.to_str().expect("the nitinol-contract path is UTF-8");
+    format!("nitinol-contract = {{ path = {dir:?} }}\n")
+}
+
 /// A fresh workspace under `CARGO_TARGET_TMPDIR/<name>` whose root is not a
-/// package, with one member, `niti-virtual-member`, that does not compile:
-/// a run that gets as far as checking it fails there. Returns its manifest.
+/// package, with one member, `niti-virtual-member`, that depends on
+/// nitinol-contract and does not compile: a run that gets as far as checking
+/// it fails there. Returns its manifest.
 fn virtual_workspace(name: &str) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     if root.exists() {
         fs::remove_dir_all(&root).expect("remove the previous virtual workspace");
     }
+    let member_manifest = format!(
+        "[package]\nname = \"niti-virtual-member\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\n{}",
+        nitinol_contract_dependency(name)
+    );
     let files = [
         (
             "Cargo.toml",
             "[workspace]\nmembers = [\"member\"]\nresolver = \"2\"\n",
         ),
-        (
-            "member/Cargo.toml",
-            "[package]\nname = \"niti-virtual-member\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n",
-        ),
+        ("member/Cargo.toml", member_manifest.as_str()),
         (
             "member/src/lib.rs",
             "pub fn checksum() {}\ncompile_error!(\"not to be compiled\");\n",
@@ -2003,22 +2067,23 @@ fn crate_policies_at_the_root_of_a_virtual_workspace_are_taken() {
 
 /// A workspace under `CARGO_TARGET_TMPDIR/<name>` whose root is a package
 /// that `cargo metadata` lists after its member, neither of which compiles.
-/// Returns its manifest.
+/// The member depends on nitinol-contract. Returns its manifest.
 fn root_package_listed_last(name: &str) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     if root.exists() {
         fs::remove_dir_all(&root).expect("remove the previous workspace");
     }
+    let member_manifest = format!(
+        "[package]\nname = \"niti-listed-first\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\n{}",
+        nitinol_contract_dependency(name)
+    );
     let files = [
         (
             "Cargo.toml",
             "[package]\nname = \"niti-listed-last\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\nmembers = [\"member\"]\nresolver = \"2\"\n",
         ),
         ("src/lib.rs", "compile_error!(\"not to be compiled\");\n"),
-        (
-            "member/Cargo.toml",
-            "[package]\nname = \"niti-listed-first\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n",
-        ),
+        ("member/Cargo.toml", member_manifest.as_str()),
         (
             "member/src/lib.rs",
             "compile_error!(\"not to be compiled\");\n",

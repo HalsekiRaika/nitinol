@@ -42,13 +42,20 @@ const DECLARING_TRAITS: [DeclaringTrait; 3] = [
     },
 ];
 
+/// The declarations of this crate. A crate that sees a crate of a declaring
+/// trait without that trait fails: it is of a version niti cannot read, and
+/// its declarations would pass unread.
 pub fn collect(
     tcx: TyCtxt<'_>,
     workspace_crates: &BTreeSet<String>,
 ) -> Result<Vec<Declaration>, String> {
     let mut declarations = Vec::new();
     for declaring in &DECLARING_TRAITS {
-        for trait_did in find_traits(tcx, declaring.krate, declaring.name) {
+        let traits = find_traits(tcx, declaring.krate, declaring.name);
+        if traits.is_empty() && crates_named(tcx, declaring.krate).next().is_some() {
+            return Err(unknown_version(tcx, declaring));
+        }
+        for trait_did in traits {
             for impl_did in tcx.all_impls(trait_did).filter(|did| did.is_local()) {
                 let declaration =
                     declaration(tcx, workspace_crates, declaring, trait_did, impl_did).map_err(
@@ -74,6 +81,22 @@ pub fn collect(
         }
     }
     Ok(declarations)
+}
+
+/// That the crate `declaring.krate`, which this crate is or depends on, has
+/// no trait `declaring.name`.
+fn unknown_version(tcx: TyCtxt<'_>, declaring: &DeclaringTrait) -> String {
+    let local = tcx.crate_name(LOCAL_CRATE);
+    let package = declaring.krate.replace('_', "-");
+    let missing = if local.as_str() == declaring.krate {
+        format!("{} has no trait `{}`", declaring.krate, declaring.name)
+    } else {
+        format!(
+            "{} is a dependency of `{local}` but has no trait `{}`",
+            declaring.krate, declaring.name
+        )
+    };
+    format!("{missing}; this niti does not understand this version of {package}")
 }
 
 /// The path of the type an impl is made for, as it is written in the impl.
@@ -180,12 +203,18 @@ fn impl_codec<'tcx>(
     )
 }
 
+/// Every crate named `krate` this crate sees, itself included.
+fn crates_named<'tcx>(tcx: TyCtxt<'tcx>, krate: &str) -> impl Iterator<Item = CrateNum> + 'tcx {
+    let krate = krate.to_owned();
+    std::iter::once(LOCAL_CRATE)
+        .chain(tcx.crates(()).iter().copied())
+        .filter(move |cnum: &CrateNum| tcx.crate_name(*cnum).as_str() == krate)
+}
+
 /// The traits named `name` of every crate named `krate` this crate sees,
 /// itself included.
 fn find_traits(tcx: TyCtxt<'_>, krate: &str, name: &str) -> Vec<DefId> {
-    std::iter::once(LOCAL_CRATE)
-        .chain(tcx.crates(()).iter().copied())
-        .filter(|cnum: &CrateNum| tcx.crate_name(*cnum).as_str() == krate)
+    crates_named(tcx, krate)
         .flat_map(|cnum| tcx.traits(cnum).iter().copied())
         .filter(|did| tcx.item_name(*did).as_str() == name)
         .collect()

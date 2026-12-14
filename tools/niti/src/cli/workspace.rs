@@ -32,6 +32,13 @@ impl Workspace {
             .map(String::as_str)
     }
 
+    /// Whether the dependency graph holds a package named `name`, as a member
+    /// or as a dependency.
+    pub fn has_package(&self, name: &str) -> bool {
+        self.members.iter().any(|member| member.name == name)
+            || self.dependency_versions.contains_key(name)
+    }
+
     /// The version of the package outside the workspace that the crate
     /// `crate_name` is of: that of the one package named `crate_name`, or,
     /// with none, of the one whose name is `crate_name` with `_` written as
@@ -71,6 +78,33 @@ mod tests {
             members: Vec::new(),
             dependency_versions,
         }
+    }
+
+    fn member(name: &str) -> Member {
+        Member {
+            name: name.to_owned(),
+            dir: PathBuf::from("/workspace").join(name),
+            crate_names: vec![name.replace('-', "_")],
+        }
+    }
+
+    #[test]
+    fn a_member_or_a_dependency_is_a_package_of_the_graph() {
+        let mut with_member = workspace(&[("bytes", "1.11.1")]);
+        with_member.members.push(member("nitinol-contract"));
+        let with_dependency = workspace(&[("nitinol-contract", "0.1.0")]);
+
+        assert!(with_member.has_package("nitinol-contract"));
+        assert!(with_dependency.has_package("nitinol-contract"));
+    }
+
+    #[test]
+    fn a_package_neither_member_nor_dependency_is_not_of_the_graph() {
+        let mut workspace = workspace(&[("nitinol-contract-extra", "0.1.0")]);
+        workspace.members.push(member("nitinol"));
+
+        assert!(!workspace.has_package("nitinol-contract"));
+        assert!(!workspace.has_package("nitinol_contract"));
     }
 
     #[test]
