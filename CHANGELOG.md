@@ -91,6 +91,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   boundaries) and `segments`, also reached from a `MaterializedPath` through
   `Deref`.
 
+- (repository): the wire shape of every declaration of the workspace is
+  locked under `.nitinol/lock/`, and checked and updated by `niti`, the
+  schema lock tool in `tools/niti` (a workspace of its own, published as the
+  `niti`, `niti-driver` and `niti-internal` crates). A change of a shape, a
+  revision or a content type without a lock update fails the check.
+
 ### Changed
 
 - **BREAKING** (`nitinol-contract`): `Codec<T>` has `Format` as a supertrait,
@@ -189,6 +195,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `types: &[&'static EventType]`, `EventRegistry::lookup` takes the path as
   `&EventType` (a declaration, or `&*row.event_type`), and
   `LoadQuery::by_event_type` takes `&EventType`.
+- **BREAKING** (`nitinol-contract`): a segment of an event type path is an
+  ASCII letter followed by ASCII letters, digits, `_` and `-`; whitespace,
+  control characters and every other byte are refused, by `EventType::new`
+  at compile time and by `EventType::try_from_str` and
+  `MaterializedPath::from_str` at run time. `EventTypeParseError` gains
+  `ForbiddenByte { input, position }` and
+  `SegmentNotLedByLetter { input, index }`, which an exhaustive `match` on
+  it has to cover.
+- **BREAKING** (`nitinol-contract`): the value of a `MediaType` parameter is
+  a token (RFC 7230 `tchar`) or a quoted-string; `MediaType::new` refuses a
+  bare value holding whitespace, `"` or a byte outside ASCII, such as
+  `text/plain; profile=x `. `text/plain; charset="utf 8"` is accepted.
+
+### Fixed
+
+- (`nitinol-macros`): the crate enables syn's `clone-impls` feature itself
+  instead of relying on another dependency to enable it. A dependency graph
+  in which no other crate enables it, such as one with `thiserror` 2.0.21,
+  no longer fails to build `nitinol-macros` with `no method named clone`.
 
 ## [0.10.0] - 2026-12-03
 
