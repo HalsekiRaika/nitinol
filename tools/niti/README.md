@@ -31,6 +31,36 @@ Without rustup, put the nightly toolchain's `cargo` and `rustc` first on
 `PATH`: niti runs the `cargo` and `rustc` on `PATH` when no rustup toolchain
 is named.
 
+### Nix
+
+`tools/niti` is a flake of its own that packages niti together with the
+nightly it is built with, so nothing is installed through rustup:
+
+```sh
+nix run github:HalsekiRaika/nitinol?dir=tools/niti -- lock check
+```
+
+To have `niti` and `cargo niti` in another project's development shell, take
+the flake as an input and add its package:
+
+```nix
+inputs.niti = {
+  url = "github:HalsekiRaika/nitinol?dir=tools/niti";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+# in a devShell:
+buildInputs = [ inputs.niti.packages.${system}.default ];
+```
+
+The flake also offers `overlays.default`, which adds `pkgs.niti`. The
+package wraps `niti` and `cargo-niti` so that they run the pinned nightly's
+`cargo` and `rustc`, whichever toolchain the shell's `PATH` starts with. The
+nightly is pinned by date in `flake.nix` next to `rust-toolchain.toml`; the
+two move together.
+
+The nitinol repository's own flake takes this package as an input: there,
+`nix run .#niti -- lock check` and `nix develop` use it.
+
 ## Usage
 
 ```sh
@@ -93,6 +123,24 @@ A workspace whose dependency graph has no `nitinol-contract`, or a crate that
 depends on a `nitinol_contract` or `nitinol_eventsource` without the trait
 niti looks for, fails rather than passes with no declaration: that version of
 nitinol is not one this niti understands.
+
+### What the `info` of a document says of serde
+
+Each locked document ends with an `info` block that `lock check` does not
+compare: the Rust type, its codec, its crate, and `serialize` /
+`deserialize`, which say how the declaring crate implements serde's
+`Serialize` / `Deserialize` for the type: `derived` by `#[derive]`, `manual`
+by hand, or `absent`. The note is for whoever reads a lock diff: a `manual`
+implementation decides the bytes outside the shape niti records, so it is a
+candidate for `[lock] functions`.
+
+serde's attributes get no other treatment: every derive helper attribute
+other than nitinol's own `event` and `snapshot` (`serde`, `prost`, `borsh`,
+…) is recorded in the shape as its tokens, and none is interpreted.
+
+niti looks for the traits in the `serde_core` crate, where serde keeps them
+since 1.0.220. A workspace on an older serde shows `absent` for a type that
+does derive them.
 
 ## Exit codes
 

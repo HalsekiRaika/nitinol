@@ -16,9 +16,15 @@
       url = "github:sadjow/claude-code-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # niti, the schema lock of nitinol declarations, packaged by its own flake
+    # in tools/niti so that other projects can take it from there too.
+    niti = {
+      url = "path:./tools/niti";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, flake-utils, takt, codex-cli-nix, claude-code-nix }:
+  outputs = { self, nixpkgs, flake-utils, takt, codex-cli-nix, claude-code-nix, niti }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs {
@@ -26,8 +32,13 @@
           config.allowUnfree = true;
         };
       in {
+        # `nix run .#niti -- lock check`
+        packages.niti = niti.packages.${system}.default;
+
         devShells.default = pkgs.mkShell {
           buildInputs = [
+            niti.packages.${system}.default
+
             takt.packages.${system}.default
 
             codex-cli-nix.packages.${system}.default
