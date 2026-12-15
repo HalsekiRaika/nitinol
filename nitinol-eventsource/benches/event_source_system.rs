@@ -39,17 +39,15 @@ use criterion::{
     criterion_group, criterion_main, BenchmarkId, Criterion, SamplingMode, Throughput,
 };
 use jiff::Timestamp;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    Aggregate, Event, Latest, Never, ProjectionContext, ProjectionId, Projector, Query,
+    Aggregate, Event, Latest, Never, ProjectionContext, ProjectionId, Projector, Query, Snapshot,
     Snapshotable,
 };
 use nitinol_persistence::provider::{PersistenceProvider, SnapshotSlot, Store};
 use nitinol_persistence::store::InMemoryStore;
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, PersistedSnapshot, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, PersistedSnapshot};
 use nitinol_runtime::ProcessSystem;
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
@@ -82,10 +80,7 @@ static PROJECTIONS: AtomicU64 = AtomicU64::new(0);
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("bench.eventsource"),
-        TypeName::new("Incremented"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("bench.eventsource.Incremented");
 
     type Codec = CountCodec;
 }
@@ -95,6 +90,10 @@ impl Event for Incremented {
 /// A payload would put serialization in numbers that are about activation and
 /// catch-up.
 struct CountCodec;
+
+impl Format for CountCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for CountCodec {
     type Error = std::convert::Infallible;
@@ -112,17 +111,18 @@ impl Codec<Incremented> for CountCodec {
 #[error("a snapshot of a counter is 8 bytes, got {0}")]
 struct CountDecodeError(usize);
 
-impl Codec<u64> for CountCodec {
+impl Codec<CounterSnapshot> for CountCodec {
     type Error = CountDecodeError;
 
-    fn encode(value: &u64) -> Result<Bytes, Self::Error> {
-        Ok(Bytes::from(value.to_be_bytes().to_vec()))
+    fn encode(value: &CounterSnapshot) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from(value.0.to_be_bytes().to_vec()))
     }
 
-    fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<CounterSnapshot, Self::Error> {
         payload
             .try_into()
             .map(u64::from_be_bytes)
+            .map(CounterSnapshot)
             .map_err(|_| CountDecodeError(payload.len()))
     }
 }
@@ -158,17 +158,24 @@ impl Aggregate for SnapshotCounter {
     }
 }
 
-impl Snapshotable for SnapshotCounter {
-    type Snapshot = u64;
+/// What a [`SnapshotCounter`] is captured as: its value.
+struct CounterSnapshot(u64);
+
+impl Snapshot for CounterSnapshot {
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("bench.eventsource.CounterSnapshot");
 
     type Codec = CountCodec;
+}
 
-    fn capture(&self) -> u64 {
-        self.value
+impl Snapshotable for SnapshotCounter {
+    type Snapshot = CounterSnapshot;
+
+    fn capture(&self) -> CounterSnapshot {
+        CounterSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: CounterSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 
@@ -225,12 +232,7 @@ fn runtime() -> Runtime {
 /// accepts.
 fn batch(count: u64) -> Vec<AppendingEvent> {
     (1..=count)
-        .map(|sequence| AppendingEvent {
-            sequence,
-            event_type: <Incremented as Event>::EVENT_TYPE,
-            payload: Bytes::new(),
-            occurred_at: Timestamp::now(),
-        })
+        .map(|sequence| AppendingEvent::of::<Incremented>(sequence, Bytes::new(), Timestamp::now()))
         .collect()
 }
 
@@ -259,8 +261,12 @@ async fn seeded_with_snapshot(id: &AggregateId, count: u64) -> InMemoryStore {
         .save(PersistedSnapshot {
             aggregate_id: id.clone(),
             sequence: count,
-            payload: CountCodec::encode(&count).expect("a counter's value is eight bytes"),
+            payload: CountCodec::encode(&CounterSnapshot(count))
+                .expect("a counter's value is eight bytes"),
             created_at: Timestamp::now(),
+            snapshot_type: CounterSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: CountCodec::CONTENT_TYPE.as_str().to_owned(),
+            revision: CounterSnapshot::REVISION,
         })
         .await
         .expect("saving the one snapshot of a seeded stream must be taken");

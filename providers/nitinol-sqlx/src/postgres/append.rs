@@ -85,16 +85,21 @@ async fn store(
     let stored: Vec<i64> = sqlx::query_scalar(
         r#"
         INSERT INTO nitinol_journal
-            (persistence_id, sequence_number, global_sequence, event_type, payload, occurred_at)
+            (persistence_id, sequence_number, global_sequence, event_type, content_type,
+             revision, payload, occurred_at)
         SELECT $1,
                appended.sequence_number,
                $2 + appended.ordinal - 1,
                appended.event_type,
+               appended.content_type,
+               appended.revision,
                appended.payload,
                appended.occurred_at
-          FROM unnest($3::bigint[], $4::text[], $5::bytea[], $6::timestamptz[])
+          FROM unnest($3::bigint[], $4::text[], $5::text[], $6::int[], $7::bytea[],
+                      $8::timestamptz[])
                WITH ORDINALITY
-               AS appended(sequence_number, event_type, payload, occurred_at, ordinal)
+               AS appended(sequence_number, event_type, content_type, revision, payload,
+                           occurred_at, ordinal)
         RETURNING global_sequence
         "#,
     )
@@ -102,6 +107,8 @@ async fn store(
     .bind(first_global_sequence)
     .bind(columns.sequence_numbers.as_slice())
     .bind(columns.event_types.as_slice())
+    .bind(columns.content_types.as_slice())
+    .bind(columns.revisions.as_slice())
     .bind(columns.payloads.as_slice())
     .bind(columns.occurred_at.as_slice())
     .fetch_all(&mut *appending)
@@ -151,7 +158,9 @@ fn assigned(mut stored: Vec<i64>) -> Result<Vec<u64>, Failure> {
 /// in.
 struct Columns {
     sequence_numbers: Vec<i64>,
-    event_types: Vec<String>,
+    event_types: Vec<&'static str>,
+    content_types: Vec<&'static str>,
+    revisions: Vec<i32>,
     payloads: Vec<Vec<u8>>,
     occurred_at: Vec<Instant>,
 }
@@ -161,6 +170,8 @@ impl Columns {
         let mut columns = Self {
             sequence_numbers: Vec::with_capacity(events.len()),
             event_types: Vec::with_capacity(events.len()),
+            content_types: Vec::with_capacity(events.len()),
+            revisions: Vec::with_capacity(events.len()),
             payloads: Vec::with_capacity(events.len()),
             occurred_at: Vec::with_capacity(events.len()),
         };
@@ -169,9 +180,11 @@ impl Columns {
             columns
                 .sequence_numbers
                 .push(numbering::to_bigint("sequence_number", event.sequence)?);
+            columns.event_types.push(event.event_type.as_str());
+            columns.content_types.push(event.content_type.as_str());
             columns
-                .event_types
-                .push(event.event_type.to_path().to_string());
+                .revisions
+                .push(numbering::to_integer("revision", event.revision)?);
             columns.payloads.push(event.payload.to_vec());
             columns
                 .occurred_at

@@ -48,7 +48,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSystemExt, Subscription,
@@ -62,8 +62,7 @@ struct Ping {
 }
 
 impl Event for Ping {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("producer_components"), TypeName::new("Ping"));
+    const EVENT_TYPE: &'static EventType = EventType::new("producer_components.Ping");
     type Codec = JsonCodec;
 }
 
@@ -73,8 +72,7 @@ struct Pong {
 }
 
 impl Event for Pong {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("producer_components"), TypeName::new("Pong"));
+    const EVENT_TYPE: &'static EventType = EventType::new("producer_components.Pong");
     type Codec = JsonCodec;
 }
 
@@ -130,14 +128,13 @@ async fn append_ping(store: &Journal, at: &str) {
     store
         .append(
             at,
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: Ping::EVENT_TYPE,
-                payload: serde_json::to_vec(&Ping { at: at.to_owned() })
+            vec![AppendingEvent::of::<Ping>(
+                1,
+                serde_json::to_vec(&Ping { at: at.to_owned() })
                     .map(Bytes::from)
                     .expect("encode Ping must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Ping must succeed");

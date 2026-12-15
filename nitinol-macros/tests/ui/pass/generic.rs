@@ -8,7 +8,7 @@
 //! this would be doing type inference rather than attribute parsing.
 
 use bytes::Bytes;
-use nitinol::contract::Codec;
+use nitinol::contract::{Codec, Format, MediaType};
 use nitinol::eventsource::Event;
 
 #[derive(Clone, Event)]
@@ -19,6 +19,10 @@ struct Wrapper<T: Clone + Default + Send + Sync + 'static> {
 
 struct WrapperCodec;
 
+impl Format for WrapperCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl<T: Clone + Default + Send + Sync + 'static> Codec<Wrapper<T>> for WrapperCodec {
     type Error = std::convert::Infallible;
 
@@ -27,7 +31,9 @@ impl<T: Clone + Default + Send + Sync + 'static> Codec<Wrapper<T>> for WrapperCo
     }
 
     fn decode(_payload: &[u8]) -> Result<Wrapper<T>, Self::Error> {
-        Ok(Wrapper { inner: T::default() })
+        Ok(Wrapper {
+            inner: T::default(),
+        })
     }
 }
 

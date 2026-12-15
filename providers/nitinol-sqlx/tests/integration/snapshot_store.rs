@@ -13,6 +13,11 @@
 //!     When the same aggregate is saved at sequence 9
 //!     Then load_latest answers with sequence 9
 //!
+//!   Scenario: what a snapshot states about itself reads back
+//!     Given a snapshot saved with a type, a content type and a revision
+//!     When the same aggregate is saved again with three others
+//!     Then load_latest answers with the three the last save stated
+//!
 //!   Scenario: an aggregate nothing has saved for
 //!     Given an aggregate that has never been snapshotted
 //!     When load_latest is called
@@ -52,7 +57,7 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use nitinol_persistence::error::SnapshotError;
 use nitinol_persistence::store::SnapshotStore;
-use nitinol_persistence::{AggregateId, PersistedSnapshot};
+use nitinol_persistence::{AggregateId, EventType, MaterializedPath, PersistedSnapshot};
 use nitinol_sqlx::PostgresSnapshotStore;
 
 /// Every observable field of a snapshot the store served back.
@@ -67,6 +72,9 @@ struct Served {
     sequence: u64,
     payload: Bytes,
     created_at: Timestamp,
+    snapshot_type: MaterializedPath,
+    content_type: String,
+    revision: u32,
 }
 
 impl From<PersistedSnapshot> for Served {
@@ -76,9 +84,17 @@ impl From<PersistedSnapshot> for Served {
             sequence: snapshot.sequence,
             payload: snapshot.payload,
             created_at: snapshot.created_at,
+            snapshot_type: snapshot.snapshot_type,
+            content_type: snapshot.content_type,
+            revision: snapshot.revision,
         }
     }
 }
+
+/// The type a fixture snapshot is stored as when a clause is not itself about
+/// what a snapshot states about itself. Its bytes are raw, so its content type
+/// says no more than that.
+const FIXTURE_SNAPSHOT: &EventType = EventType::new("sqlx.snapshot.Fixture");
 
 /// What a clause requires the store to serve for an aggregate it saved.
 fn served(aggregate_id: &AggregateId, sequence: u64, payload: &'static [u8]) -> Option<Served> {
@@ -87,6 +103,9 @@ fn served(aggregate_id: &AggregateId, sequence: u64, payload: &'static [u8]) -> 
         sequence,
         payload: Bytes::from_static(payload),
         created_at: fixture::fixed_instant(),
+        snapshot_type: FIXTURE_SNAPSHOT.to_path(),
+        content_type: fixture::RAW_BYTES.as_str().to_owned(),
+        revision: 1,
     })
 }
 
@@ -115,6 +134,9 @@ fn taken_at(
         sequence,
         payload: Bytes::from_static(payload),
         created_at,
+        snapshot_type: FIXTURE_SNAPSHOT.to_path(),
+        content_type: fixture::RAW_BYTES.as_str().to_owned(),
+        revision: 1,
     }
 }
 
@@ -338,8 +360,10 @@ async fn a_row_holding_an_instant_the_store_cannot_serve_is_reported() {
 
     sqlx::query(
         r#"
-        INSERT INTO nitinol_snapshot (aggregate_id, sequence, payload, created_at)
-        VALUES ($1, 5, '\x00'::bytea, '10000-01-01 00:00:00+00'::timestamptz)
+        INSERT INTO nitinol_snapshot
+            (aggregate_id, sequence, payload, created_at, snapshot_type, content_type, revision)
+        VALUES ($1, 5, '\x00'::bytea, '10000-01-01 00:00:00+00'::timestamptz,
+                'sqlx.snapshot.Fixture', 'application/octet-stream', 1)
         "#,
     )
     .bind(snapshotted.as_str())
@@ -355,4 +379,64 @@ async fn a_row_holding_an_instant_the_store_cannot_serve_is_reported() {
              snapshot; the store answered {answer:?}"
         ),
     }
+}
+
+/// Acceptance: "what a snapshot states about itself reads back".
+///
+/// The second save states a different type, content type and revision from
+/// the first, so an upsert whose update left any of the three columns out
+/// would answer with the second save's state beside the first save's envelope
+/// — a snapshot a reader would then judge by values it was never written with.
+#[tokio::test]
+async fn the_type_content_type_and_revision_of_the_last_save_read_back_with_it() {
+    let Some(backend) = harness::postgres_backend().await else {
+        return;
+    };
+    let schema = backend.migrated_schema().await;
+    let store = PostgresSnapshotStore::new(schema.pool());
+    let snapshotted = AggregateId::new("sqlx.snapshot.envelope");
+    let first_type = EventType::new("sqlx.snapshot.First");
+    let second_type = EventType::new("sqlx.snapshot.deep.Second");
+
+    saved(
+        &store,
+        PersistedSnapshot {
+            snapshot_type: first_type.to_path(),
+            content_type: "application/json".to_owned(),
+            revision: 2,
+            ..snapshot(&snapshotted, 5, b"at-five")
+        },
+    )
+    .await;
+    let after_one_save = latest(&store, &snapshotted)
+        .await
+        .map(|answer| (answer.snapshot_type, answer.content_type, answer.revision));
+    assert_eq!(
+        after_one_save,
+        Some((first_type.to_path(), "application/json".to_owned(), 2)),
+        "a snapshot reads back with the type, content type and revision it was saved with"
+    );
+
+    saved(
+        &store,
+        PersistedSnapshot {
+            snapshot_type: second_type.to_path(),
+            content_type: "application/vnd.sqlx.snapshot+cbor; v=3".to_owned(),
+            revision: 3,
+            ..snapshot(&snapshotted, 9, b"at-nine")
+        },
+    )
+    .await;
+
+    assert_eq!(
+        latest(&store, &snapshotted).await,
+        Some(Served {
+            snapshot_type: second_type.to_path(),
+            content_type: "application/vnd.sqlx.snapshot+cbor; v=3".to_owned(),
+            revision: 3,
+            ..served(&snapshotted, 9, b"at-nine").expect("the fixture answer is present")
+        }),
+        "the save that came last replaces the type, the content type and the revision along with \
+         the position and the state"
+    );
 }

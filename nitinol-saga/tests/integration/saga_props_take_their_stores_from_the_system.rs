@@ -54,12 +54,12 @@ use bytes::Bytes;
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::{ContingentSystem, EventSourceSystem};
 use nitinol_eventsource::{Aggregate, AggregateProxy, Decider, Decision, Event, Never, Query};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaComponents, SagaContext, SagaDelivery, SagaEffect, SagaHostProxy, SagaId,
@@ -69,6 +69,10 @@ use nitinol_saga::{
 // Fixtures: codec
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -90,10 +94,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.props.from.system"),
-        TypeName::new("OrderPlaced"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.props.from.system.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -128,10 +129,8 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.props.from.system"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType =
+        EventType::new("saga.props.from.system.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -143,10 +142,7 @@ struct Reserved {
 }
 
 impl Event for Reserved {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.props.from.system"),
-        TypeName::new("Reserved"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.props.from.system.Reserved");
     type Codec = JsonCodec;
 }
 

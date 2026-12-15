@@ -18,14 +18,14 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{Event, ProjectionContext, ProjectionId, Projector, ProjectorProps};
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{
     DeliveryMode, EventStore, InMemoryEventStore, InMemoryOffsetStore, OffsetScope, OffsetStore,
 };
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: event
@@ -34,7 +34,7 @@ use nitinol_runtime::ProcessSystem;
 struct Evt;
 
 impl Event for Evt {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("e2e.ckpt"), TypeName::new("Evt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.ckpt.Evt");
 
     type Codec = UnitCodec;
 }
@@ -42,6 +42,10 @@ impl Event for Evt {
 // Fixtures: pass-through codec
 
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Evt> for UnitCodec {
     type Error = std::convert::Infallible;
@@ -134,12 +138,11 @@ async fn append_evt(store: &InMemoryEventStore, agg_id: &AggregateId, sequence: 
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Evt>(
                 sequence,
-                event_type: EventType::new(Family::new("e2e.ckpt"), TypeName::new("Evt")),
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append must succeed");

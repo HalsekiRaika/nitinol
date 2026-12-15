@@ -60,12 +60,12 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::InMemoryStore;
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 use nitinol_runtime::ProcessSystem;
 
 /// What a downstream crate is free to define once the names are released.
@@ -162,6 +162,10 @@ const PROBE_LABEL: &str = "downstream-label";
 
 struct UnitCodec;
 
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Signal> for UnitCodec {
     type Error = std::convert::Infallible;
 
@@ -190,10 +194,8 @@ impl Codec<Noted> for UnitCodec {
 struct Signal;
 
 impl Event for Signal {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_standalone_spawn_api_removed"),
-        TypeName::new("Signal"),
-    );
+    const EVENT_TYPE: &'static EventType =
+        EventType::new("saga_standalone_spawn_api_removed.Signal");
     type Codec = UnitCodec;
 }
 
@@ -201,10 +203,8 @@ impl Event for Signal {
 struct Noted;
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_standalone_spawn_api_removed"),
-        TypeName::new("Noted"),
-    );
+    const EVENT_TYPE: &'static EventType =
+        EventType::new("saga_standalone_spawn_api_removed.Noted");
     type Codec = UnitCodec;
 }
 

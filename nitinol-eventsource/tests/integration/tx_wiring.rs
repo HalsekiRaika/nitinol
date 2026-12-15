@@ -19,12 +19,13 @@ use tokio::sync::Notify;
 
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Event, ProjectionContext, ProjectionId, Projector, ProjectorProps, TxProvider,
+    codec::{Codec, Format, MediaType},
+    Event, ProjectionContext, ProjectionId, Projector, ProjectorProps, TxProvider,
 };
 use nitinol_persistence::error::OffsetError;
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, OffsetScope, OffsetStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: minimal event type
@@ -33,12 +34,16 @@ use nitinol_runtime::ProcessSystem;
 struct TickEvent;
 
 impl Event for TickEvent {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("TickEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("TickEvent");
 
     type Codec = TickCodec;
 }
 
 struct TickCodec;
+
+impl Format for TickCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<TickEvent> for TickCodec {
     type Error = std::convert::Infallible;
@@ -239,12 +244,11 @@ async fn append_tick(store: &InMemoryEventStore, agg_id: &AggregateId, seq: u64)
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
-                sequence: seq,
-                event_type: EventType::new(Family::new(""), TypeName::new("TickEvent")),
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+            vec![AppendingEvent::of::<TickEvent>(
+                seq,
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append must succeed");

@@ -2,7 +2,7 @@ use std::fmt::Debug;
 
 use futures_util::TryStreamExt;
 use jiff::Timestamp;
-use nitinol_contract::{Aggregate, Decider, Decision, Event, Query};
+use nitinol_contract::{Aggregate, Decider, Decision, Query};
 use nitinol_persistence::store::{InMemoryEventStore, Journal};
 use nitinol_persistence::{AggregateId, AppendingEvent, LoadQuery, LoadedEvent};
 
@@ -824,11 +824,8 @@ async fn seed(store: &Journal, ledger: &AggregateId, facts: &[LedgerEvent]) {
     let appending: Vec<AppendingEvent> = facts
         .iter()
         .enumerate()
-        .map(|(index, fact)| AppendingEvent {
-            sequence: index as u64 + 1,
-            event_type: LedgerEvent::EVENT_TYPE,
-            payload: fact.encode(),
-            occurred_at: Timestamp::now(),
+        .map(|(index, fact)| {
+            AppendingEvent::of::<LedgerEvent>(index as u64 + 1, fact.encode(), Timestamp::now())
         })
         .collect();
 

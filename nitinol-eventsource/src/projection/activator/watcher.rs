@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use nitinol_persistence::store::Journal;
-use nitinol_persistence::{EventType, LoadedEvent};
+use nitinol_persistence::{LoadedEvent, MaterializedPath};
 
 /// How long the watcher waits between reads unless the system names an
 /// interval: forty times a projector's default poll.
@@ -52,7 +52,7 @@ impl WatcherSource {
 /// which type. The payload is dropped as it is read.
 pub(crate) struct Seen {
     pub(crate) stream_key: String,
-    pub(crate) event_type: EventType,
+    pub(crate) event_type: MaterializedPath,
     pub(crate) global_sequence: u64,
     /// Its sequence in its own stream.
     pub(crate) sequence: u64,

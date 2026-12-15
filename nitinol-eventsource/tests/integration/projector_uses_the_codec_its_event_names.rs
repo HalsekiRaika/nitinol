@@ -21,12 +21,12 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{Event, ProjectionContext, ProjectionId, Projector, ProjectorProps};
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, InMemoryOffsetStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Fixture: a counted event, encoded as a big-endian number behind a tag.
@@ -45,6 +45,10 @@ impl CountedCodec {
 #[derive(Debug, thiserror::Error)]
 #[error("payload is not a `c/` record")]
 struct NotCounted;
+
+impl Format for CountedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Counted> for CountedCodec {
     type Error = NotCounted;
@@ -66,8 +70,7 @@ impl Codec<Counted> for CountedCodec {
 }
 
 impl Event for Counted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("named.projection"), TypeName::new("Counted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("named.projection.Counted");
 
     type Codec = CountedCodec;
 }
@@ -89,6 +92,10 @@ impl LabelledCodec {
 #[error("payload is not an `l/` record")]
 struct NotLabelled;
 
+impl Format for LabelledCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Labelled> for LabelledCodec {
     type Error = NotLabelled;
 
@@ -108,8 +115,7 @@ impl Codec<Labelled> for LabelledCodec {
 }
 
 impl Event for Labelled {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("named.projection"), TypeName::new("Labelled"));
+    const EVENT_TYPE: &'static EventType = EventType::new("named.projection.Labelled");
 
     type Codec = LabelledCodec;
 }
@@ -210,7 +216,7 @@ async fn seed(
     store: &InMemoryEventStore,
     agg_id: &AggregateId,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
     payload: Bytes,
 ) {
     store
@@ -219,6 +225,8 @@ async fn seed(
             vec![AppendingEvent {
                 sequence,
                 event_type,
+                content_type: MediaType::new("application/octet-stream"),
+                revision: 1,
                 payload,
                 occurred_at: jiff::Timestamp::now(),
             }],

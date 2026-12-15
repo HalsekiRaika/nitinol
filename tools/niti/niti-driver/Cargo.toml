@@ -1,0 +1,19 @@
+[package]
+name = "niti-driver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "An internal crate of niti: the compiler niti runs on each workspace member; not meant to be used directly"
+exclude = ["/tests"]
+
+[[bin]]
+name = "niti-driver"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+niti-internal = { version = "=0.1.0", path = "../niti-internal" }
+
+[package.metadata.rust-analyzer]
+rustc_private = true

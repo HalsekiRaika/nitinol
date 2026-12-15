@@ -43,12 +43,12 @@ use bytes::Bytes;
 use criterion::{criterion_group, criterion_main, Criterion, SamplingMode};
 use serde::{Deserialize, Serialize};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{Aggregate, AggregateProxy, Decider, Decision, Event, Never, Query};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::InMemoryStore;
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaDelivery, SagaEffect, SagaHostProxy, SagaId, SagaSubscribe,
@@ -83,6 +83,10 @@ static PLACED: AtomicU64 = AtomicU64::new(0);
 
 struct JsonCodec;
 
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
+
 impl<E> Codec<E> for JsonCodec
 where
     E: Serialize + for<'de> Deserialize<'de>,
@@ -104,8 +108,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("bench.saga"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("bench.saga.OrderPlaced");
 
     type Codec = JsonCodec;
 }
@@ -142,10 +145,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("bench.saga"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("bench.saga.ReservationRequested");
 
     type Codec = JsonCodec;
 }
@@ -158,8 +158,7 @@ struct Reserved {
 }
 
 impl Event for Reserved {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("bench.saga"), TypeName::new("Reserved"));
+    const EVENT_TYPE: &'static EventType = EventType::new("bench.saga.Reserved");
 
     type Codec = JsonCodec;
 }

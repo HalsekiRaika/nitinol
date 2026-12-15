@@ -15,13 +15,13 @@
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::error::{AskError, CodecError, PersistError, Retryability};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{Aggregate, AggregateProps, Decider, Decision, Event, Never};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryEventStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: test event type
@@ -40,6 +40,10 @@ struct MyEvent {
 /// Never constructed: `Codec`'s methods are associated functions, so a codec is
 /// reached through its type rather than through a value.
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -60,6 +64,10 @@ struct AlwaysFailCodec;
 #[derive(Debug, thiserror::Error)]
 #[error("forced codec failure")]
 struct ForcedError;
+
+impl Format for AlwaysFailCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<MyEvent> for AlwaysFailCodec {
     type Error = ForcedError;
@@ -165,7 +173,7 @@ fn codec_roundtrip_zero_value_event_preserved() {
 /// An event whose named codec refuses every encode, so the only thing the
 /// append can report is the codec's failure.
 impl Event for MyEvent {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("codec"), TypeName::new("MyEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("codec.MyEvent");
 
     type Codec = AlwaysFailCodec;
 }

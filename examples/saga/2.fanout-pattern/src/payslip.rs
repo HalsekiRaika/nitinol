@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 use nitinol_eventsource::{Aggregate, Decider, Decision, Event, Never, Query};
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 
 use crate::codec::JsonCodec;
 
@@ -28,8 +28,7 @@ use crate::codec::JsonCodec;
 pub struct PayslipIssued;
 
 impl Event for PayslipIssued {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga.fanout"), TypeName::new("PayslipIssued"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.fanout.PayslipIssued");
 
     type Codec = JsonCodec;
 }

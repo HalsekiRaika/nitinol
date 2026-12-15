@@ -13,7 +13,7 @@ use tokio::sync::Notify;
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -25,10 +25,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.ctx.upstream"),
-        TypeName::new("OrderPlaced"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.ctx.upstream.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -38,10 +35,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.ctx.upstream"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.ctx.upstream.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -112,12 +106,11 @@ async fn append_order_placed(store: &Journal, agg_id: &AggregateId, sequence: u6
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");

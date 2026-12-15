@@ -12,10 +12,10 @@
 //! `event_type_identity.rs` pins that side.
 
 use bytes::Bytes;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::error::CodecError;
 use nitinol_eventsource::{Event, EventAppending};
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 
 #[derive(Clone)]
 struct Noted;
@@ -23,6 +23,10 @@ struct Noted;
 /// A codec whose bytes are distinguishable from an empty payload, so a row that
 /// lost them is not mistaken for a row that carried them.
 struct TextCodec;
+
+impl Format for TextCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Noted> for TextCodec {
     type Error = std::convert::Infallible;
@@ -37,7 +41,7 @@ impl Codec<Noted> for TextCodec {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("shop.order"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.order.Noted");
 
     type Codec = TextCodec;
 }
@@ -50,6 +54,10 @@ struct Unwritable;
 struct RefusedToEncode;
 
 struct RefusingCodec;
+
+impl Format for RefusingCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Unwritable> for RefusingCodec {
     type Error = RefusedToEncode;
@@ -64,10 +72,41 @@ impl Codec<Unwritable> for RefusingCodec {
 }
 
 impl Event for Unwritable {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shop.order"), TypeName::new("Unwritable"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.order.Unwritable");
 
     type Codec = RefusingCodec;
+}
+
+#[derive(Clone)]
+struct Repriced;
+
+/// A format other than the one every other fixture here names, so a row that
+/// carried a fixed content type rather than the codec's own is seen.
+struct VendorJson;
+
+impl Format for VendorJson {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/vnd.shop.order+json");
+}
+
+impl Codec<Repriced> for VendorJson {
+    type Error = std::convert::Infallible;
+
+    fn encode(_: &Repriced) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from_static(b"{}"))
+    }
+
+    fn decode(_: &[u8]) -> Result<Repriced, Self::Error> {
+        Ok(Repriced)
+    }
+}
+
+/// Declared at a raised revision, so a row that only ever carried the default
+/// is seen.
+impl Event for Repriced {
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.order.Repriced");
+    const REVISION: u32 = 3;
+
+    type Codec = VendorJson;
 }
 
 /// Given an event and the position and instant it is being written at, When it
@@ -98,6 +137,33 @@ fn the_row_a_user_event_builds_carries_its_declaration_and_its_codecs_bytes() {
         appending.payload,
         <TextCodec as Codec<Noted>>::encode(&Noted).expect("direct encode must succeed"),
         "the row must carry the codec's bytes verbatim — nothing wraps or re-encodes them"
+    );
+}
+
+/// Given an event whose codec names a content type and whose declaration
+/// states a revision, When it builds its row, Then the row carries both — the
+/// user writes neither, and there is no default to fall back on.
+#[test]
+fn the_row_a_user_event_builds_carries_its_codecs_content_type_and_its_revision() {
+    let occurred_at = jiff::Timestamp::from_second(0).expect("epoch must be a valid timestamp");
+
+    let revised = Repriced
+        .appending(1, occurred_at)
+        .expect("an event whose codec succeeds must build its row");
+    let unrevised = Noted
+        .appending(1, occurred_at)
+        .expect("an event whose codec succeeds must build its row");
+
+    assert_eq!(
+        (revised.content_type, revised.revision),
+        (MediaType::new("application/vnd.shop.order+json"), 3),
+        "the row must carry the content type its codec names and the revision its \
+         declaration states"
+    );
+    assert_eq!(
+        (unrevised.content_type, unrevised.revision),
+        (MediaType::new("application/octet-stream"), 1),
+        "an event stating no revision is written at revision 1"
     );
 }
 

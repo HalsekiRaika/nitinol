@@ -11,7 +11,7 @@
 //! umbrella path `nitinol::eventsource::Event` (trait namespace vs. macro
 //! namespace). This is the compatibility re-export path; the generated code
 //! itself references the canonical `::nitinol::contract::{Event, EventType,
-//! Family, TypeName, EventRegistryEntry}` and places the entry in
+//! EventRegistryEntry}` and places the entry in
 //! `::nitinol::persistence::EVENT_REGISTRY`.
 //!
 //! `Event` also names the codec that writes the event down, so equivalence
@@ -22,9 +22,9 @@
 //! would fail there rather than silently write the wrong format.
 
 use bytes::Bytes;
-use nitinol::contract::Codec;
+use nitinol::contract::{Codec, Format, MediaType};
 use nitinol::eventsource::Event;
-use nitinol::persistence::{EventType, Family, TypeName};
+use nitinol::persistence::EventType;
 
 /// Passes only if `E`'s associated codec *is* `C`, not merely some type that
 /// could encode `E`.
@@ -42,6 +42,10 @@ struct Incremented;
 
 struct IncrementedCodec;
 
+impl Format for IncrementedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Incremented> for IncrementedCodec {
     type Error = std::convert::Infallible;
 
@@ -56,17 +60,14 @@ impl Codec<Incremented> for IncrementedCodec {
 
 /// Given a struct with `#[derive(Event)]` and an explicit family, When its
 /// `EVENT_TYPE` is read, Then it equals the hand-written
-/// `EventType::new(Family::new(family), TypeName::new(<type ident>))`.
+/// `EventType::new("<family>.<type ident>")`.
 #[test]
 fn struct_event_type_matches_handwritten_const() {
-    let expected = EventType::new(Family::new("shop.orders"), TypeName::new("Incremented"));
+    let expected = EventType::new("shop.orders.Incremented");
 
     assert_eq!(Incremented::EVENT_TYPE, expected);
-    assert_eq!(Incremented::EVENT_TYPE.family(), Family::new("shop.orders"));
-    assert_eq!(
-        Incremented::EVENT_TYPE.type_name(),
-        TypeName::new("Incremented")
-    );
+    assert_eq!(Incremented::EVENT_TYPE.family().as_str(), "shop.orders");
+    assert_eq!(Incremented::EVENT_TYPE.type_name().as_str(), "Incremented");
 }
 
 // struct: empty family
@@ -76,6 +77,10 @@ fn struct_event_type_matches_handwritten_const() {
 struct EmptyFamily;
 
 struct EmptyFamilyCodec;
+
+impl Format for EmptyFamilyCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<EmptyFamily> for EmptyFamilyCodec {
     type Error = std::convert::Infallible;
@@ -94,11 +99,8 @@ impl Codec<EmptyFamily> for EmptyFamilyCodec {
 /// rendered form omits the family prefix.
 #[test]
 fn struct_empty_family_is_preserved_verbatim() {
-    assert_eq!(EmptyFamily::EVENT_TYPE.family(), Family::new(""));
-    assert_eq!(
-        EmptyFamily::EVENT_TYPE.type_name(),
-        TypeName::new("EmptyFamily")
-    );
+    assert_eq!(EmptyFamily::EVENT_TYPE.family().as_str(), "");
+    assert_eq!(EmptyFamily::EVENT_TYPE.type_name().as_str(), "EmptyFamily");
 
     // Display omits the empty family prefix (persistence contract), proving the
     // derived const carries a genuinely empty family.
@@ -119,6 +121,10 @@ enum OrderEvent {
 
 struct OrderEventCodec;
 
+impl Format for OrderEventCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<OrderEvent> for OrderEventCodec {
     type Error = std::convert::Infallible;
 
@@ -136,7 +142,7 @@ impl Codec<OrderEvent> for OrderEventCodec {
 /// because which arm a value holds is the payload's business.
 #[test]
 fn enum_event_type_is_named_after_the_enum() {
-    let expected = EventType::new(Family::new("saga.upstream"), TypeName::new("OrderEvent"));
+    let expected = EventType::new("saga.upstream.OrderEvent");
 
     assert_eq!(OrderEvent::EVENT_TYPE, expected);
     assert_eq!(
@@ -161,6 +167,10 @@ enum Mixed {
 
 struct MixedCodec;
 
+impl Format for MixedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Mixed> for MixedCodec {
     type Error = std::convert::Infallible;
 
@@ -178,10 +188,7 @@ impl Codec<Mixed> for MixedCodec {
 /// named after the enum.
 #[test]
 fn enum_with_every_arm_shape_derives_one_identity() {
-    assert_eq!(
-        Mixed::EVENT_TYPE,
-        EventType::new(Family::new("domain"), TypeName::new("Mixed"))
-    );
+    assert_eq!(Mixed::EVENT_TYPE, EventType::new("domain.Mixed"));
 }
 
 // generics: split_for_impl passes type params / where-clause through
@@ -201,6 +208,10 @@ struct Wrapper<T: Clone + Default + Send + Sync + 'static> {
 }
 
 struct WrapperCodec;
+
+impl Format for WrapperCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl<T: Clone + Default + Send + Sync + 'static> Codec<Wrapper<T>> for WrapperCodec {
     type Error = std::convert::Infallible;
@@ -223,7 +234,7 @@ impl<T: Clone + Default + Send + Sync + 'static> Codec<Wrapper<T>> for WrapperCo
 fn generic_struct_derive_uses_bare_type_name() {
     assert_eq!(
         <Wrapper<u32> as Event>::EVENT_TYPE,
-        EventType::new(Family::new("generic"), TypeName::new("Wrapper")),
+        EventType::new("generic.Wrapper"),
     );
 }
 
@@ -254,13 +265,16 @@ fn codec_is_the_type_the_attribute_named() {
 struct HandWritten;
 
 impl Event for HandWritten {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shop.orders"), TypeName::new("HandWritten"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.orders.HandWritten");
 
     type Codec = HandWrittenCodec;
 }
 
 struct HandWrittenCodec;
+
+impl Format for HandWrittenCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<HandWritten> for HandWrittenCodec {
     type Error = std::convert::Infallible;
@@ -284,6 +298,120 @@ fn a_hand_written_impl_names_its_codec_the_same_way() {
 
     assert_eq!(
         HandWritten::EVENT_TYPE,
-        EventType::new(Family::new("shop.orders"), TypeName::new("HandWritten"))
+        EventType::new("shop.orders.HandWritten")
     );
+}
+
+// revision: `#[event(revision = N)]` is sugar for `const REVISION: u32 = N`
+
+#[derive(Clone, Event)]
+#[event(family = "shop.orders", codec = RevisedCodec, revision = 3)]
+struct Revised;
+
+// The arms exist so the derive has more than one to expand over; the tests read
+// the declaration's revision, never a value.
+#[allow(dead_code)]
+#[derive(Clone, Event)]
+#[event(family = "shop.orders", codec = RevisedCodec, revision = 3)]
+enum RevisedChoice {
+    Kept,
+    Dropped,
+}
+
+/// One format for the revision fixtures: they differ in what they declare,
+/// not in how they are written down.
+struct RevisedCodec;
+
+impl Format for RevisedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<Revised> for RevisedCodec {
+    type Error = std::convert::Infallible;
+
+    fn encode(_event: &Revised) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::new())
+    }
+
+    fn decode(_payload: &[u8]) -> Result<Revised, Self::Error> {
+        Ok(Revised)
+    }
+}
+
+impl Codec<RevisedChoice> for RevisedCodec {
+    type Error = std::convert::Infallible;
+
+    fn encode(_event: &RevisedChoice) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::new())
+    }
+
+    fn decode(_payload: &[u8]) -> Result<RevisedChoice, Self::Error> {
+        Ok(RevisedChoice::Kept)
+    }
+}
+
+/// The same raised revision written out by hand.
+#[derive(Clone)]
+struct HandRevised;
+
+impl Event for HandRevised {
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.orders.HandRevised");
+    const REVISION: u32 = 3;
+
+    type Codec = HandRevisedCodec;
+}
+
+struct HandRevisedCodec;
+
+impl Format for HandRevisedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<HandRevised> for HandRevisedCodec {
+    type Error = std::convert::Infallible;
+
+    fn encode(_event: &HandRevised) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::new())
+    }
+
+    fn decode(_payload: &[u8]) -> Result<HandRevised, Self::Error> {
+        Ok(HandRevised)
+    }
+}
+
+/// Given derived events whose attribute names no revision, When `REVISION` is
+/// read, Then it is 1 — the same value a hand-written impl that states no
+/// revision has, across struct, enum and generic forms.
+#[test]
+fn a_derive_without_a_revision_is_at_the_revision_a_hand_written_impl_defaults_to() {
+    assert_eq!(<HandWritten as Event>::REVISION, 1);
+    assert_eq!(
+        <Incremented as Event>::REVISION,
+        <HandWritten as Event>::REVISION
+    );
+    assert_eq!(<OrderEvent as Event>::REVISION, 1);
+    assert_eq!(<Wrapper<u32> as Event>::REVISION, 1);
+}
+
+/// Given a struct and an enum deriving with `revision = 3`, When `REVISION` is
+/// read, Then each is 3 — the number a hand-written impl states for the same
+/// declaration.
+#[test]
+fn a_derive_with_a_revision_is_at_that_revision() {
+    assert_eq!(<Revised as Event>::REVISION, 3);
+    assert_eq!(<RevisedChoice as Event>::REVISION, 3);
+    assert_eq!(
+        <Revised as Event>::REVISION,
+        <HandRevised as Event>::REVISION
+    );
+}
+
+/// Given a derive that names a revision, When its identity and codec are read,
+/// Then they are what they would be without one — the revision is a separate
+/// fact about the declaration, not part of its path or its format.
+#[test]
+fn a_revision_leaves_the_identity_and_the_codec_alone() {
+    assert_eq!(Revised::EVENT_TYPE, EventType::new("shop.orders.Revised"));
+    codec_of::<Revised, RevisedCodec>();
+    codec_of::<RevisedChoice, RevisedCodec>();
 }

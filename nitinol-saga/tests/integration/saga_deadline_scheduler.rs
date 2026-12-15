@@ -50,7 +50,7 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::error::{AppendError, LoadError};
@@ -58,9 +58,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider, SagaOffset
 use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, InMemoryStore, Journal,
 };
-use nitinol_persistence::{
-    AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaDeliveryId, SagaEffect, SagaId,
@@ -71,6 +69,10 @@ use nitinol_saga::{
 // couple to the shared `common` module for its domain.
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de> + 'static> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -122,8 +124,7 @@ impl Trigger {
 }
 
 impl Event for Trigger {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_it"), TypeName::new("Trigger"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_it.Trigger");
     type Codec = JsonCodec;
 }
 
@@ -133,8 +134,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_it"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_it.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -150,6 +150,10 @@ struct Reminder {
 /// the note itself, so a payload produced by `serde_json` instead of this codec
 /// is visibly different on the stream.
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -271,6 +275,10 @@ struct GenerationReminder {
 
 struct GenerationReminderCodec;
 
+impl Format for GenerationReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<GenerationReminder> for GenerationReminderCodec {
     type Error = std::convert::Infallible;
 
@@ -360,7 +368,7 @@ impl Saga for OnceRescheduleSaga {
 
 #[derive(Clone, Debug)]
 struct RecordedRow {
-    event_type: EventType,
+    event_type: &'static EventType,
 }
 
 type Batches = Arc<Mutex<Vec<Vec<RecordedRow>>>>;
@@ -429,12 +437,11 @@ async fn append_trigger(store: &Journal, stream_key: &str, sequence: u64, trigge
     store
         .append(
             stream_key,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Trigger>(
                 sequence,
-                event_type: Trigger::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Trigger must succeed");
@@ -514,6 +521,8 @@ async fn seed_an_inert_boot_record(
             vec![AppendingEvent {
                 sequence: saga_sequence,
                 event_type: common::CONSUMED_MARKER,
+                content_type: common::FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_consumed_fact(
                     upstream_key,
                     BOOT_SEQUENCE,
@@ -858,6 +867,8 @@ async fn replay_rearms_an_unfired_deadline_and_fires_it() {
             vec![AppendingEvent {
                 sequence: 1,
                 event_type: common::SCHEDULE_MARKER,
+                content_type: common::FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_schedule_scheduled(
                     &saga_id,
                     &name,

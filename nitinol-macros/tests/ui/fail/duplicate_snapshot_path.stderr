@@ -1,0 +1,7 @@
+error: symbol `_nitinol_snapshot_collision.snapshot.Duplicate` is already defined
+  --> tests/ui/fail/duplicate_snapshot_path.rs:39:14
+   |
+39 |     #[derive(Snapshot)]
+   |              ^^^^^^^^
+   |
+   = note: this error originates in the derive macro `Snapshot` (in Nightly builds, run with -Z macro-backtrace for more info)

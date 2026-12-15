@@ -12,13 +12,19 @@ use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use nitinol_persistence::store::{EventStore, InMemoryEventStore};
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, MaterializedPath, TypeName,
+    AggregateId, AppendingEvent, EventType, LoadQuery, MaterializedPath, MediaType,
 };
 
-fn make_event(sequence: u64, event_type: EventType, payload: &'static [u8]) -> AppendingEvent {
+fn make_event(
+    sequence: u64,
+    event_type: &'static EventType,
+    payload: &'static [u8],
+) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type,
+        content_type: MediaType::new("application/octet-stream"),
+        revision: 1,
         payload: Bytes::from_static(payload),
         occurred_at: Timestamp::now(),
     }
@@ -31,23 +37,17 @@ fn prefix(s: &str) -> MaterializedPath {
 
 /// Two sibling declarations of one family, so the family level has more than one
 /// descendant to gather.
-fn order_placed() -> EventType {
-    EventType::new(Family::new("saga.upstream"), TypeName::new("OrderPlaced"))
+fn order_placed() -> &'static EventType {
+    EventType::new("saga.upstream.OrderPlaced")
 }
 
-fn order_cancelled() -> EventType {
-    EventType::new(
-        Family::new("saga.upstream"),
-        TypeName::new("OrderCancelled"),
-    )
+fn order_cancelled() -> &'static EventType {
+    EventType::new("saga.upstream.OrderCancelled")
 }
 
 /// A declaration of a different family, which no `saga.upstream` prefix reaches.
-fn payment_captured() -> EventType {
-    EventType::new(
-        Family::new("saga.downstream"),
-        TypeName::new("PaymentCaptured"),
-    )
+fn payment_captured() -> &'static EventType {
+    EventType::new("saga.downstream.PaymentCaptured")
 }
 
 /// Append the three fixture events (two upstream siblings + one downstream) to a
@@ -68,7 +68,7 @@ async fn seeded_store(agg: &AggregateId) -> InMemoryEventStore {
     store
 }
 
-async fn load_all(store: &InMemoryEventStore, query: LoadQuery) -> Vec<EventType> {
+async fn load_all(store: &InMemoryEventStore, query: LoadQuery) -> Vec<MaterializedPath> {
     let stream = store.load(query).await.expect("load should succeed");
     let events: Vec<_> = stream.try_collect().await.expect("collect should succeed");
     events.into_iter().map(|e| e.event_type).collect()
@@ -91,9 +91,9 @@ async fn prefix_search_by_family_returns_all_descendants() {
 
     // Then: both upstream declarations match; the downstream one does not
     assert_eq!(types.len(), 2);
-    assert!(types.contains(&order_placed()));
-    assert!(types.contains(&order_cancelled()));
-    assert!(!types.contains(&payment_captured()));
+    assert!(types.contains(&order_placed().to_path()));
+    assert!(types.contains(&order_cancelled().to_path()));
+    assert!(!types.contains(&payment_captured().to_path()));
 }
 
 /// Given a prefix that shares a raw string prefix but crosses no segment
@@ -129,7 +129,7 @@ async fn by_event_type_returns_the_rows_of_that_event_type_and_no_sibling() {
     let types = load_all(&store, LoadQuery::by_event_type(order_placed())).await;
 
     // Then: only that declaration's row is served
-    assert_eq!(types, vec![order_placed()]);
+    assert_eq!(types, vec![order_placed().to_path()]);
 }
 
 /// Given a family that no declaration in the store belongs to, When queried by
@@ -139,7 +139,7 @@ async fn by_event_type_returns_nothing_for_an_undeclared_identity() {
     let agg = AggregateId::new("agg-1");
     let store = seeded_store(&agg).await;
 
-    let absent = EventType::new(Family::new("saga.upstream"), TypeName::new("OrderAmended"));
+    let absent = EventType::new("saga.upstream.OrderAmended");
     let types = load_all(&store, LoadQuery::by_event_type(absent)).await;
 
     assert!(types.is_empty());
@@ -189,6 +189,6 @@ async fn prefix_search_spans_all_streams() {
 
     // Then: events from both streams are returned
     assert_eq!(types.len(), 2);
-    assert!(types.contains(&order_placed()));
-    assert!(types.contains(&order_cancelled()));
+    assert!(types.contains(&order_placed().to_path()));
+    assert!(types.contains(&order_cancelled().to_path()));
 }

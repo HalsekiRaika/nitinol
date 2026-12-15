@@ -1,8 +1,8 @@
 //! The contract every `SnapshotStore` owes, made executable for any backend.
 //!
 //! [`SnapshotStore`](nitinol_persistence::store::SnapshotStore) states it as
-//! clauses `SNAP-1` … `SNAP-4`; this module is those clauses as something to
-//! run.
+//! clauses `SNAP-1` … `SNAP-4` and `ENV-2`; this module is those clauses as
+//! something to run.
 //!
 //! # One entry point, and why there is no second
 //!
@@ -22,9 +22,10 @@
 
 use bytes::Bytes;
 use futures_core::future::BoxFuture;
-use jiff::Timestamp;
 use nitinol_persistence::store::Album;
-use nitinol_persistence::{AggregateId, PersistedSnapshot};
+use nitinol_persistence::{AggregateId, MaterializedPath, PersistedSnapshot};
+
+use crate::fixture;
 
 /// The snapshot backend a run of the `SNAP` clauses is about.
 ///
@@ -43,12 +44,13 @@ pub trait SnapshotStoreUnderTest: Send + Sync {
 /// Put a snapshot store through every clause of the snapshot contract.
 ///
 /// The clauses run in the order below, and the first one broken panics naming
-/// its `SNAP` label.
+/// its label.
 pub async fn verify<S: SnapshotStoreUnderTest>(store: &S) {
     an_aggregate_with_no_snapshot_is_answered_rather_than_failed(store).await;
     one_save_reads_back_whole(store).await;
     the_save_that_came_last_is_what_a_load_answers_with(store).await;
     one_aggregates_snapshot_is_never_anothers(store).await;
+    a_snapshot_comes_back_stating_the_envelope_it_was_saved_with(store).await;
 }
 
 /// SNAP-1. An aggregate the store holds no snapshot for is answered with
@@ -78,7 +80,12 @@ async fn one_save_reads_back_whole<S: SnapshotStoreUnderTest>(store: &S) {
 
     let backend = store.bring_up().await;
     let aggregate = AggregateId::new("snap.conformance.roundtrip");
-    saved(CLAUSE, &backend, snapshot(&aggregate, 42, b"state-at-42")).await;
+    saved(
+        CLAUSE,
+        &backend,
+        fixture::snapshot(&aggregate, 42, b"state-at-42"),
+    )
+    .await;
 
     let found = present(CLAUSE, &backend, &aggregate, "the one save it was handed").await;
 
@@ -118,9 +125,24 @@ async fn the_save_that_came_last_is_what_a_load_answers_with<S: SnapshotStoreUnd
 
     let backend = store.bring_up().await;
     let aggregate = AggregateId::new("snap.conformance.latest");
-    saved(CLAUSE, &backend, snapshot(&aggregate, 1, b"state-at-1")).await;
-    saved(CLAUSE, &backend, snapshot(&aggregate, 5, b"state-at-5")).await;
-    saved(CLAUSE, &backend, snapshot(&aggregate, 10, b"state-at-10")).await;
+    saved(
+        CLAUSE,
+        &backend,
+        fixture::snapshot(&aggregate, 1, b"state-at-1"),
+    )
+    .await;
+    saved(
+        CLAUSE,
+        &backend,
+        fixture::snapshot(&aggregate, 5, b"state-at-5"),
+    )
+    .await;
+    saved(
+        CLAUSE,
+        &backend,
+        fixture::snapshot(&aggregate, 10, b"state-at-10"),
+    )
+    .await;
 
     let found = present(CLAUSE, &backend, &aggregate, "three saves it was handed").await;
 
@@ -149,7 +171,12 @@ async fn one_aggregates_snapshot_is_never_anothers<S: SnapshotStoreUnderTest>(st
     let mine = AggregateId::new("snap.conformance.isolation.mine");
     let anothers = AggregateId::new("snap.conformance.isolation.anothers");
 
-    saved(CLAUSE, &backend, snapshot(&anothers, 7, b"anothers-state")).await;
+    saved(
+        CLAUSE,
+        &backend,
+        fixture::snapshot(&anothers, 7, b"anothers-state"),
+    )
+    .await;
     absent(
         CLAUSE,
         &backend,
@@ -158,7 +185,7 @@ async fn one_aggregates_snapshot_is_never_anothers<S: SnapshotStoreUnderTest>(st
     )
     .await;
 
-    saved(CLAUSE, &backend, snapshot(&mine, 3, b"my-state")).await;
+    saved(CLAUSE, &backend, fixture::snapshot(&mine, 3, b"my-state")).await;
     for (aggregate, sequence, state) in [
         (&mine, 3u64, b"my-state".as_slice()),
         (&anothers, 7, b"anothers-state".as_slice()),
@@ -179,26 +206,74 @@ async fn one_aggregates_snapshot_is_never_anothers<S: SnapshotStoreUnderTest>(st
     }
 }
 
-// Staging and judging a clause
-
-/// One snapshot to save, carrying `payload` so a clause can tell which save it
-/// is reading back.
+/// ENV-2. A snapshot comes back stating the snapshot type, the content type
+/// and the revision it was saved with, unchanged.
 ///
-/// `created_at` is stamped because the type carries it, and no clause judges
-/// it: no consumer in the framework reads it, so a backend's precision there is
-/// its own business rather than something a third party may rely on.
-fn snapshot(
-    aggregate_id: &AggregateId,
-    sequence: u64,
-    payload: &'static [u8],
-) -> PersistedSnapshot {
-    PersistedSnapshot {
-        aggregate_id: aggregate_id.clone(),
-        sequence,
-        payload: Bytes::from_static(payload),
-        created_at: Timestamp::now(),
+/// One aggregate is saved twice with two different envelopes, so a store that
+/// kept the first save's beside the second's state is caught; the second
+/// content type carries upper-case letters and a parameter, which a store that
+/// parsed and re-wrote the string would lose. Another aggregate keeps the
+/// first envelope, so a store answering with one fixed value is caught too.
+async fn a_snapshot_comes_back_stating_the_envelope_it_was_saved_with<S: SnapshotStoreUnderTest>(
+    store: &S,
+) {
+    const CLAUSE: &str = "ENV-2";
+
+    let backend = store.bring_up().await;
+    let revised = AggregateId::new("snap.conformance.envelope.revised");
+    let kept = AggregateId::new("snap.conformance.envelope.kept");
+    let revised_type: MaterializedPath = "snap.conformance.Revised"
+        .parse()
+        .expect("a dotted path of identifiers is a materialized path");
+    let revised_envelope = (
+        revised_type,
+        "application/vnd.Conformance.state+json; charset=utf-8".to_owned(),
+        4,
+    );
+
+    saved(
+        CLAUSE,
+        &backend,
+        fixture::snapshot(&revised, 1, b"state-at-1"),
+    )
+    .await;
+    saved(
+        CLAUSE,
+        &backend,
+        PersistedSnapshot {
+            snapshot_type: revised_envelope.0.clone(),
+            content_type: revised_envelope.1.clone(),
+            revision: revised_envelope.2,
+            ..fixture::snapshot(&revised, 2, b"state-at-2")
+        },
+    )
+    .await;
+    saved(CLAUSE, &backend, fixture::snapshot(&kept, 1, b"kept-state")).await;
+
+    for (aggregate, expected) in [
+        (&revised, revised_envelope),
+        (
+            &kept,
+            (
+                fixture::snapshot_type(),
+                fixture::RAW_BYTES.as_str().to_owned(),
+                fixture::FIRST_REVISION,
+            ),
+        ),
+    ] {
+        let found = present(CLAUSE, &backend, aggregate, "a save of its own").await;
+        let envelope = (found.snapshot_type, found.content_type, found.revision);
+        assert_eq!(
+            envelope, expected,
+            "{CLAUSE} is broken: the snapshot of {aggregate:?} was saved last stating the type, \
+             content type and revision {expected:?} and a load answered stating {envelope:?}; \
+             an activation treats a snapshot that does not state what its value declares as \
+             absent, so a snapshot has to come back stating what it was saved with"
+        );
     }
 }
+
+// Staging and judging a clause
 
 /// A save a clause requires to succeed.
 async fn saved(clause: &str, backend: &Album, snapshot: PersistedSnapshot) {

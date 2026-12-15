@@ -7,8 +7,15 @@
 //!     Given a migrated schema
 //!     When its tables are read
 //!     Then one table named nitinol_snapshot holds an aggregate_id, a
-//!          sequence, a payload and a created_at, none of them nullable
+//!          sequence, a payload, a created_at, a snapshot_type, a
+//!          content_type and a revision, none of them nullable
 //!     And the aggregate_id alone is its primary key
+//!
+//!   Scenario: a revision is at least 1
+//!     Given a migrated schema
+//!     When a snapshot row with revision 0 is inserted
+//!     Then the database refuses it with a check violation
+//!     And the same row at revision 1 is taken
 //! ```
 //!
 //! The rest of this provider's snapshot clauses are read through the store's
@@ -22,7 +29,7 @@
 //! for a shortcut that is never a record. The key is what makes a save replace
 //! rather than accumulate, so the key is what is read.
 //!
-//! The second is that the four values a snapshot is made of are all required.
+//! The second is that the values a snapshot is made of are all required.
 //! A nullable column would let a row exist that no save ever wrote whole, and
 //! a state and a position that did not belong together is the one way a
 //! snapshot loses events with no error raised anywhere.
@@ -95,14 +102,17 @@ async fn the_snapshot_table_holds_a_state_and_the_position_it_belongs_to() {
         columns_of(&pool, "nitinol_snapshot").await,
         vec![
             required("aggregate_id", "text"),
+            required("content_type", "text"),
             required("created_at", "timestamp with time zone"),
             required("payload", "bytea"),
+            required("revision", "integer"),
             required("sequence", "bigint"),
+            required("snapshot_type", "text"),
         ],
         "the migrations must leave a table a snapshot is kept whole in: the aggregate it is \
-         for, the position it was taken at, the state at that position, and the instant the \
-         caller took it — every one of them required, because a row missing any of the four \
-         is a snapshot no save ever wrote"
+         for, the position it was taken at, the state at that position, the instant the caller \
+         took it, and the type, content type and revision the state is written as — every one \
+         of them required, because a row missing any of them is a snapshot no save ever wrote"
     );
 }
 
@@ -121,5 +131,59 @@ async fn the_snapshot_table_is_keyed_by_the_aggregate_alone() {
          a save replace the one before it rather than accumulate beside it; a key carrying the \
          sequence as well would keep every snapshot ever taken of a shortcut that is never a \
          record"
+    );
+}
+
+/// The SQLSTATE Postgres reports a row breaking a `CHECK` constraint with.
+const CHECK_VIOLATION: &str = "23514";
+
+/// Inserts one snapshot row past the store at `revision`, answering the
+/// SQLSTATE the database refused it with, or `None` where it was taken.
+async fn insert_at_revision(pool: &PgPool, aggregate_id: &str, revision: i32) -> Option<String> {
+    let outcome = sqlx::query(
+        r#"
+        INSERT INTO nitinol_snapshot
+            (aggregate_id, sequence, payload, created_at, snapshot_type, content_type, revision)
+        VALUES ($1, 1, '\x00'::bytea, '2023-11-14 22:13:20+00'::timestamptz,
+                'sqlx.snapshot-shape.Row', 'application/octet-stream', $2)
+        "#,
+    )
+    .bind(aggregate_id)
+    .bind(revision)
+    .execute(pool)
+    .await;
+    match outcome {
+        Ok(_) => None,
+        Err(refusal) => Some(
+            refusal
+                .as_database_error()
+                .and_then(|database| database.code())
+                .map(|code| code.into_owned())
+                .unwrap_or_else(|| panic!("the insert failed short of the database: {refusal}")),
+        ),
+    }
+}
+
+#[tokio::test]
+async fn a_snapshot_row_at_revision_zero_is_refused() {
+    let Some(backend) = harness::postgres_backend().await else {
+        return;
+    };
+    let schema = backend.migrated_schema().await;
+    let pool = schema.pool();
+
+    assert_eq!(
+        insert_at_revision(&pool, "sqlx.snapshot-shape.first", 1).await,
+        None,
+        "a snapshot row at revision 1 is taken, or the refusal below says nothing about the \
+         revision"
+    );
+    assert_eq!(
+        insert_at_revision(&pool, "sqlx.snapshot-shape.second", 0)
+            .await
+            .as_deref(),
+        Some(CHECK_VIOLATION),
+        "revisions are numbered from 1, so the snapshot table refuses a row at revision 0 with a \
+         check violation"
     );
 }

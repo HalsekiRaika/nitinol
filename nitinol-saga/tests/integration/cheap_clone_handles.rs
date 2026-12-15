@@ -55,12 +55,12 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
@@ -79,8 +79,7 @@ struct Probe {
 }
 
 impl Event for Probe {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("cheap_clone.saga"), TypeName::new("Probe"));
+    const EVENT_TYPE: &'static EventType = EventType::new("cheap_clone.saga.Probe");
 
     type Codec = JsonCodec;
 }
@@ -89,8 +88,7 @@ impl Event for Probe {
 struct Noted;
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("cheap_clone.saga"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("cheap_clone.saga.Noted");
 
     type Codec = JsonCodec;
 }
@@ -101,6 +99,10 @@ struct Reminder {
 }
 
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = Infallible;
@@ -222,14 +224,13 @@ async fn append_probe(store: &Journal, sequence: u64, set: Option<&str>) {
     store
         .append(
             UPSTREAM,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Probe>(
                 sequence,
-                event_type: Probe::EVENT_TYPE,
-                payload: serde_json::to_vec(&probe)
+                serde_json::to_vec(&probe)
                     .map(Bytes::from)
                     .expect("encoding a fixture probe succeeds"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending a fixture probe succeeds");

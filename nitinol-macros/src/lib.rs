@@ -1,15 +1,17 @@
 //! Derive macros for the `nitinol` event-sourcing framework.
 //!
-//! Two derives live here, and they differ in kind. `#[derive(Event)]` is sugar:
-//! it writes an impl a person could have written, and a hand-written one is
-//! equally valid. `#[derive(SagaSubscribe)]` writes a *type* as well — the
-//! binding typestate carrying one slot per declared source. Both are documented
-//! on their own derive.
+//! Three derives live here, and they differ in kind. `#[derive(Event)]` and
+//! `#[derive(Snapshot)]` are sugar: each writes an impl a person could have
+//! written, and a hand-written one is equally valid. `#[derive(SagaSubscribe)]`
+//! writes a *type* as well — the binding typestate carrying one slot per
+//! declared source. Each is documented on its own derive.
 //!
 //! `#[derive(Event)]` is pure sugar for the hand-written `impl Event` pattern:
-//! it generates the `EVENT_TYPE` const and the associated `Codec`. It provides
+//! it generates the `EVENT_TYPE` const, the `REVISION` const when
+//! `#[event(revision = N)]` names one, and the associated `Codec`. It provides
 //! no macro-specific behaviour — hand-written implementations remain equally
-//! valid.
+//! valid. `#[derive(Snapshot)]` is the same for a snapshot value, with
+//! `#[snapshot(...)]` and `SNAPSHOT_TYPE`.
 //!
 //! An enum is named after the enum, not after whichever arm a value happens to
 //! hold: a row carries the declaration's path, and which arm it holds is
@@ -18,9 +20,10 @@
 //! Alongside the impl it places one
 //! `nitinol::contract::EventRegistryEntry` in
 //! `nitinol::persistence::EVENT_REGISTRY`, carrying the one canonical path a
-//! stored row of this type can carry. That is what lets a store restore the
-//! type with nothing registered by hand, and a hand-written `impl Event` places
-//! the same entry itself.
+//! stored row of this type can carry, the revision, and the content type the
+//! codec's `Format` names. That is what lists the declaration in
+//! `nitinol::persistence::linked_registry()` with nothing registered by hand,
+//! and a hand-written `impl Event` places the same entry itself.
 //!
 //! It also exports one symbol named after that path, which is what makes a
 //! second declaration of the same path a build failure rather than a
@@ -48,29 +51,28 @@
 //! compile error reported at the derive site, not a runtime surprise.
 //!
 //! A hand-written `impl Event` bypasses this derive, but not the rule: it still
-//! has to build its `EventType` through `Family::new` and its registry entry
-//! through `EventRegistryEntry::new`, and both panic while the constant holding
-//! them is evaluated if the family names the reserved namespace — a compile
+//! has to build its `EventType` through `EventType::new` and its registry entry
+//! through `EventRegistryEntry::event`, and both panic while the constant holding
+//! them is evaluated if the path lies in the reserved namespace — a compile
 //! error of a different shape, not a documentation-only convention.
 
 #![warn(missing_docs)]
 
+mod declaration;
 mod subscribe;
 
 use proc_macro::TokenStream;
-use quote::{format_ident, quote};
-use syn::{parse_macro_input, Data, DeriveInput, Lit, LitStr, Type};
-
-use nitinol_contract::{is_within_reserved_namespace, RESERVED_NAMESPACE};
-use nitinol_persistence::__private::{
-    is_verbatim_event_symbol_byte, EVENT_UNIQUENESS_SYMBOL_PREFIX,
-};
+use syn::{parse_macro_input, DeriveInput};
 
 /// Derives `nitinol::contract::Event` for a struct or enum.
 ///
 /// Requires `#[event(family = "...", codec = ...)]`. A struct and an enum get
 /// the same shape of identity: the attribute's family, and the type's own
 /// identifier.
+///
+/// `#[event(revision = N)]` may follow, with `N` an integer literal of at least
+/// 1, and becomes `const REVISION: u32 = N`. Without it no `REVISION` is
+/// written and the trait's default of 1 applies.
 ///
 /// # One declaration per canonical path
 ///
@@ -117,7 +119,30 @@ use nitinol_persistence::__private::{
 #[proc_macro_derive(Event, attributes(event))]
 pub fn derive_event(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    expand(input)
+    declaration::expand(&declaration::EVENT, input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Derives `nitinol::contract::Snapshot` for a struct or enum snapshot value.
+///
+/// Requires `#[snapshot(family = "...", codec = ...)]`, and takes an optional
+/// `revision = N` as `#[event(...)]` does. The path is the attribute's family
+/// and the type's own identifier, by the grammar an event's path follows, and a
+/// family inside the `nitinol` reserved namespace is refused at the attribute.
+/// A union is refused.
+///
+/// Alongside the impl it places one `nitinol::contract::EventRegistryEntry` of
+/// kind `Snapshot` in `nitinol::persistence::EVENT_REGISTRY`, and exports one
+/// symbol named `_nitinol_snapshot_` and the path, so two declarations of one
+/// snapshot path fail the build as two event declarations of one path do.
+///
+/// A hand-written `impl Snapshot` is equally valid; it places its own entry and
+/// symbol if it wants them.
+#[proc_macro_derive(Snapshot, attributes(snapshot))]
+pub fn derive_snapshot(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    declaration::expand(&declaration::SNAPSHOT, input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
@@ -162,220 +187,4 @@ pub fn derive_saga_subscribe(input: TokenStream) -> TokenStream {
     subscribe::expand(input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
-}
-
-fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
-    let EventAttrs { family, codec } = extract_attrs(&input)?;
-    let ident = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-
-    // A union has no `Codec` a caller could name and no identity to derive from
-    // its shape, so it is refused rather than expanded over.
-    if let Data::Union(_) = &input.data {
-        return Err(syn::Error::new_spanned(
-            ident,
-            "#[derive(Event)] does not support unions",
-        ));
-    }
-
-    let event_type = quote! {
-        ::nitinol::contract::EventType::new(
-            ::nitinol::contract::Family::new(#family),
-            ::nitinol::contract::TypeName::new(stringify!(#ident)),
-        )
-    };
-
-    // The canonical path this type is written down as, placed where the linker
-    // gathers it. One declaration, one path: a row of an enum carries this too,
-    // and which arm it holds is the payload's to say.
-    let entry = format_ident!("_NITINOL_EVENT_REGISTRY_{}", ident);
-    let registry_entry = quote! {
-        #[::nitinol::__private::linkme::distributed_slice(::nitinol::persistence::EVENT_REGISTRY)]
-        #[linkme(crate = ::nitinol::__private::linkme)]
-        #[doc(hidden)]
-        #[allow(non_upper_case_globals)]
-        static #entry: ::nitinol::contract::EventRegistryEntry =
-            ::nitinol::contract::EventRegistryEntry::new(
-                concat!(module_path!(), "::", stringify!(#ident)),
-                &[#event_type],
-            );
-    };
-
-    // One symbol per canonical path, so a second declaration of the same path
-    // is a definition rustc or the linker already refuses. `#[used]` is what
-    // keeps it in the object file a declaration that claims nothing else of the
-    // binary still has to be caught through.
-    let claim = format_ident!("_NITINOL_EVENT_CLAIM_{}", ident);
-    let symbol = uniqueness_symbol(&family.value(), &ident.to_string());
-    let path_claim = quote! {
-        #[doc(hidden)]
-        #[allow(non_upper_case_globals)]
-        #[used]
-        #[export_name = #symbol]
-        static #claim: u8 = 0;
-    };
-
-    Ok(quote! {
-        impl #impl_generics ::nitinol::contract::Event for #ident #ty_generics #where_clause {
-            const EVENT_TYPE: ::nitinol::contract::EventType = #event_type;
-
-            type Codec = #codec;
-        }
-
-        #registry_entry
-
-        #path_claim
-    })
-}
-
-/// The symbol a declaration claims its canonical path with.
-///
-/// The prefix and the verbatim byte set belong to `nitinol-persistence`, which
-/// is also where the encoding and its injectivity are written down; what is
-/// here is the escape that rule leaves to the caller. A byte outside the set is
-/// written as `..` and two hex digits, which no path produces on its own: a
-/// family rejects consecutive dots and a type name rejects dots outright.
-fn uniqueness_symbol(family: &str, type_name: &str) -> String {
-    let mut symbol = String::from(EVENT_UNIQUENESS_SYMBOL_PREFIX);
-    let path = if family.is_empty() {
-        type_name.to_owned()
-    } else {
-        format!("{family}.{type_name}")
-    };
-
-    for byte in path.bytes() {
-        if is_verbatim_event_symbol_byte(byte) {
-            symbol.push(byte as char);
-        } else {
-            symbol.push_str("..");
-            symbol.push_str(&format!("{byte:02X}"));
-        }
-    }
-
-    symbol
-}
-
-/// What `#[event(...)]` must state for the derive to write an `impl Event`.
-struct EventAttrs {
-    family: LitStr,
-    codec: Type,
-}
-
-/// Extracts the mandatory `family` and `codec` keys of `#[event(...)]`, refusing
-/// a family that names the framework's reserved namespace.
-///
-/// A missing key, a non-string family, or a reserved family is a hard error
-/// (Fail Fast): the derive never falls back to a default family, never lets a
-/// user event take an identity `nitinol`'s own records answer to, and never
-/// invents a codec — stable Rust has no associated-type defaults, so an omitted
-/// `codec` would otherwise be reported as a missing associated type rather than
-/// as the attribute the author left out.
-fn extract_attrs(input: &DeriveInput) -> syn::Result<EventAttrs> {
-    let mut family: Option<LitStr> = None;
-    let mut codec: Option<Type> = None;
-
-    for attr in &input.attrs {
-        if !attr.path().is_ident("event") {
-            continue;
-        }
-        attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("family") {
-                let value = meta.value()?;
-                return match value.parse::<Lit>()? {
-                    Lit::Str(lit) => {
-                        family = Some(lit);
-                        Ok(())
-                    }
-                    other => Err(syn::Error::new_spanned(
-                        other,
-                        "expected a string literal for `#[event(family = \"...\")]`",
-                    )),
-                };
-            }
-            if meta.path.is_ident("codec") {
-                codec = Some(meta.value()?.parse::<Type>()?);
-                return Ok(());
-            }
-            Err(meta.error("unknown `event` attribute key; expected `family` or `codec`"))
-        })?;
-    }
-
-    let family = family.ok_or_else(|| {
-        syn::Error::new_spanned(
-            &input.ident,
-            "#[derive(Event)] requires a `#[event(family = \"...\")]` attribute",
-        )
-    })?;
-
-    if is_within_reserved_namespace(&family.value()) {
-        return Err(syn::Error::new_spanned(
-            &family,
-            format!(
-                "`family` is within the `{RESERVED_NAMESPACE}` reserved namespace, \
-                 which is reserved for framework events"
-            ),
-        ));
-    }
-
-    let codec = codec.ok_or_else(|| {
-        syn::Error::new_spanned(
-            &input.ident,
-            "#[derive(Event)] requires a `#[event(codec = ...)]` attribute",
-        )
-    })?;
-
-    Ok(EventAttrs { family, codec })
-}
-
-#[cfg(test)]
-mod uniqueness_symbol_tests {
-    use super::{is_verbatim_event_symbol_byte, uniqueness_symbol};
-
-    /// The whole point of the symbol: two declarations get one name only when
-    /// they are written down as one path. A sanitizer folding `.` onto `_`
-    /// would name these two the same thing, and one of them would never be
-    /// built.
-    #[test]
-    fn two_families_a_dot_apart_are_named_apart() {
-        assert_ne!(
-            uniqueness_symbol("shop.registry.sub", "Leaf"),
-            uniqueness_symbol("shop.registry_sub", "Leaf"),
-        );
-    }
-
-    /// A family may hold bytes a symbol cannot. They are escaped rather than
-    /// dropped or folded, so the separators they sit beside stay separators and
-    /// the neighbours a naive sanitizer would collapse them onto stay apart.
-    #[test]
-    fn a_byte_outside_the_verbatim_set_is_escaped_and_stays_distinct() {
-        let escaped = uniqueness_symbol("shop-1.order", "Opened");
-
-        assert_eq!(escaped, "_nitinol_event_shop..2D1.order.Opened");
-        assert_ne!(escaped, uniqueness_symbol("shop.1.order", "Opened"));
-        assert_ne!(escaped, uniqueness_symbol("shop_1.order", "Opened"));
-    }
-
-    /// The symbol reaches a linker, so it holds only the bytes one accepts:
-    /// ASCII alphanumerics, `_` and `.`, whatever the family was written with.
-    #[test]
-    fn every_byte_of_a_symbol_is_one_a_linker_accepts() {
-        let symbol = uniqueness_symbol("shop-1.ordre\u{300}s", "Opened");
-
-        assert!(
-            symbol.bytes().all(is_verbatim_event_symbol_byte),
-            "a family may be written with any byte a string literal holds, and none of them \
-             reaches the symbol unescaped. It produced {symbol:?}"
-        );
-    }
-
-    /// An empty family is a supported value, and the path it produces is the
-    /// type name alone — not a leading separator the encoding would carry into
-    /// the symbol.
-    #[test]
-    fn an_empty_family_is_named_by_the_type_name_alone() {
-        assert_eq!(
-            uniqueness_symbol("", "Incremented"),
-            "_nitinol_event_Incremented",
-        );
-    }
 }

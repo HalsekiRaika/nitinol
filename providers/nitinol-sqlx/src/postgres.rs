@@ -9,16 +9,15 @@ mod store;
 mod timestamp;
 
 use async_trait::async_trait;
-use nitinol_persistence::__private::linked_event_registry;
 use nitinol_persistence::error::{AppendError, LoadError};
 use nitinol_persistence::store::{EventStore, EventStream};
 use nitinol_persistence::{
-    AppendOutcome, AppendingEvent, EventRegistry, EventRegistryError, LoadQuery,
+    linked_registry, AppendOutcome, AppendingEvent, EventRegistryError, LoadQuery,
 };
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::PgPool;
 
-pub use self::load::UnknownEventType;
+pub use self::load::MalformedEventType;
 pub use self::offset::{OffsetConflict, PostgresOffsetStore};
 pub use self::snapshot::PostgresSnapshotStore;
 pub use self::store::PostgresStore;
@@ -30,38 +29,35 @@ static MIGRATOR: Migrator = sqlx::migrate!();
 
 /// A [`EventStore`] over a Postgres journal.
 ///
-/// Cloning copies the pool handle and the registry reference, which reach the
-/// same rows in the same database: a clone is the same data region, which is
-/// what `PRV-1` asks of a store distributed by being cloned.
+/// Cloning copies the pool handle, which reaches the same rows in the same
+/// database: a clone is the same data region, which is what `PRV-1` asks of a
+/// store distributed by being cloned.
+///
+/// A load serves every row with the path its event type column carries,
+/// parsed once here at the boundary, whether or not this binary declares the
+/// type.
 ///
 /// [`EventStore`]: nitinol_persistence::store::EventStore
 #[derive(Clone)]
 pub struct PostgresEventStore {
     pool: PgPool,
-    event_types: &'static EventRegistry,
 }
 
 impl PostgresEventStore {
-    /// A store over `pool`, serving the event types this binary linked.
+    /// A store over `pool`.
     ///
-    /// There is no registry to hand over, and so none to forget to hand over:
-    /// what a load can restore is what
-    /// [`EVENT_REGISTRY`](nitinol_persistence::EVENT_REGISTRY) collected, which
-    /// is every `#[derive(Event)]` type the binary links and every record the
-    /// framework journals on a saga's own stream. The store refers to the one
-    /// the process built rather than building another.
+    /// The registry of the declarations this binary linked
+    /// ([`linked_registry`](nitinol_persistence::linked_registry)) is consulted
+    /// only to detect collisions, never to restore rows.
     ///
     /// # Errors
     ///
-    /// Returns [`EventRegistryError`] if two event declarations in this binary
-    /// claim one canonical path. Opening the store is where that is refused,
-    /// rather than at the row that would have been restored as the wrong one of
-    /// them.
+    /// Returns [`EventRegistryError`] if two declarations of one kind in this
+    /// binary claim one canonical path. Opening the store is where that is
+    /// refused, rather than at the first row a reader could not tell apart.
     pub fn new(pool: PgPool) -> Result<Self, EventRegistryError> {
-        Ok(Self {
-            pool,
-            event_types: linked_event_registry().map_err(Clone::clone)?,
-        })
+        linked_registry().map_err(Clone::clone)?;
+        Ok(Self { pool })
     }
 
     /// Bring the database `pool` is connected to up to the schema this crate
@@ -97,7 +93,7 @@ impl EventStore for PostgresEventStore {
     }
 
     async fn load(&self, query: LoadQuery) -> Result<EventStream<'_>, LoadError> {
-        load::load(&self.pool, self.event_types, query)
+        load::load(&self.pool, query)
     }
 
     async fn head(&self) -> Result<Option<u64>, LoadError> {

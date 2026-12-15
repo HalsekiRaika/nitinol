@@ -1,0 +1,23 @@
+{
+  "kind": "system_event",
+  "path": "nitinol.saga.lifecycle",
+  "revision": 1,
+  "content_type": "application/protobuf",
+  "shape_sha256": "f364e93935bf36d66a1b984b4f0cf03ac6df90c1d736a8e5e9de2c6d1edd3299",
+  "shape": {
+    "node": "enum",
+    "variants": [
+      {
+        "name": "Ended",
+        "fields": []
+      }
+    ]
+  },
+  "info": {
+    "type": "nitinol_saga::lifecycle::LifecycleEvent",
+    "codec": "nitinol_saga::lifecycle::LifecycleEvent",
+    "crate": "nitinol_saga",
+    "serialize": "absent",
+    "deserialize": "absent"
+  }
+}

@@ -199,6 +199,21 @@ pub trait EventStore: EventStoreClone + Send + Sync {
     /// Fixed by `nitinol-store-conformance` for any backend, and by
     /// `nitinol-persistence/tests/event_store_load_query_conjunction.rs`
     /// against the reference implementation.
+    ///
+    /// # ENV-1: a row states what it was appended stating
+    ///
+    /// Every event served carries the `content_type` and the `revision` its
+    /// [`AppendingEvent`] was appended with, unchanged: the content type as the
+    /// same string, parameters and case included, and the revision as the same
+    /// number.
+    ///
+    /// A reader compares the two with the declaration it reads into before it
+    /// decodes a payload, so a store that normalised either one, or answered
+    /// with a value of its own, would have rows refused that were written by
+    /// that very declaration, or decoded under one they were not written for.
+    ///
+    /// Fixed by `each_row_comes_back_stating_the_envelope_it_was_appended_with`
+    /// in the deterministic half of `nitinol-store-conformance`.
     async fn load(&self, query: LoadQuery) -> Result<EventStream<'_>, LoadError>;
 
     /// The highest `global_sequence` this store has assigned, or `None` if it

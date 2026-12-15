@@ -2,8 +2,8 @@
 //!
 //! The trait itself lives in [`nitinol_contract`], next to the
 //! [`Event`](nitinol_contract::Event) and
-//! [`Snapshotable`](nitinol_contract::Snapshotable) traits that name one, and is
-//! re-exported here because this crate's API is stated in terms of it and this
+//! [`Snapshot`](nitinol_contract::Snapshot) traits that name one, and is
+//! re-exported here, with the [`Format`] it names a content type through, because this crate's API is stated in terms of it and this
 //! is the path downstream code already imports.
 //!
 //! What this module adds is the interpreter's half. A failure of a codec is one
@@ -16,7 +16,7 @@ use bytes::Bytes;
 
 use crate::error::CodecError;
 
-pub use nitinol_contract::Codec;
+pub use nitinol_contract::{Codec, Format, MediaType};
 
 /// Encode `value` through `C` — the codec its type named.
 ///

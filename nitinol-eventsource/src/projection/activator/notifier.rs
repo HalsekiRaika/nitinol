@@ -17,14 +17,15 @@ pub(crate) struct Appended {
     pub(crate) head: u64,
     /// The stream's sequence after the append: that of its last event.
     pub(crate) stream_version: u64,
-    pub(crate) types: Vec<EventType>,
+    /// The type of each event, in the order appended, repeats kept.
+    pub(crate) types: Vec<&'static EventType>,
 }
 
 impl Appended {
     /// The notice an append to `key`, accepted as `outcome`, of events of
     /// `types`, is told as; `None` for an append of no events, which moved no
     /// position and so has nothing to wake.
-    fn of(key: &str, outcome: &AppendOutcome, types: &[EventType]) -> Option<Self> {
+    fn of(key: &str, outcome: &AppendOutcome, types: &[&'static EventType]) -> Option<Self> {
         let &head = outcome.assigned_sequences.last()?;
         Some(Self {
             key: Arc::from(key),
@@ -54,7 +55,7 @@ impl ActivatorNotifier {
 
 #[async_trait]
 impl AppendObserver for ActivatorNotifier {
-    async fn appended(&self, key: &str, outcome: &AppendOutcome, types: &[EventType]) {
+    async fn appended(&self, key: &str, outcome: &AppendOutcome, types: &[&'static EventType]) {
         let Some(appended) = Appended::of(key, outcome, types) else {
             return;
         };
@@ -77,10 +78,8 @@ impl AppendObserver for ActivatorNotifier {
 mod tests {
     use super::*;
 
-    use nitinol_persistence::{Family, TypeName};
-
-    const FIRST: EventType = EventType::new(Family::new("notifier.test"), TypeName::new("First"));
-    const SECOND: EventType = EventType::new(Family::new("notifier.test"), TypeName::new("Second"));
+    const FIRST: &EventType = EventType::new("notifier.test.First");
+    const SECOND: &EventType = EventType::new("notifier.test.Second");
 
     fn outcome(assigned_sequences: Vec<u64>) -> AppendOutcome {
         AppendOutcome {

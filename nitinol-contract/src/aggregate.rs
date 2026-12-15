@@ -1,6 +1,6 @@
-use crate::codec::Codec;
 use crate::event::Event;
 use crate::recover::Recovery;
+use crate::snapshot::Snapshot;
 
 /// Core trait for event-sourced aggregates.
 ///
@@ -25,12 +25,15 @@ use crate::recover::Recovery;
 ///
 /// ```rust,no_run
 /// use bytes::Bytes;
-/// use nitinol_contract::{Aggregate, Codec, Event, EventType, Family, Never, TypeName};
+/// use nitinol_contract::{Aggregate, Codec, Event, EventType, Format, MediaType, Never};
 ///
 /// #[derive(Clone)]
 /// enum CounterEvent { Incremented }
 ///
 /// struct CounterEventCodec;
+/// impl Format for CounterEventCodec {
+///     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+/// }
 /// impl Codec<CounterEvent> for CounterEventCodec {
 ///     type Error = std::convert::Infallible;
 ///     fn encode(_: &CounterEvent) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -38,7 +41,7 @@ use crate::recover::Recovery;
 /// }
 ///
 /// impl Event for CounterEvent {
-///     const EVENT_TYPE: EventType = EventType::new(Family::new("counter"), TypeName::new("incremented"));
+///     const EVENT_TYPE: &'static EventType = EventType::new("counter.incremented");
 ///     type Codec = CounterEventCodec;
 /// }
 ///
@@ -67,7 +70,7 @@ pub trait Aggregate: Default + Send + Sync + 'static {
     ///
     /// Declared by the aggregate rather than at the wiring, because whether a
     /// snapshot exists to recover from is a property of the type — it is the
-    /// same type that names the snapshot value and the codec which writes it.
+    /// same type that names the snapshot value.
     /// Stating it twice would leave two places to disagree.
     ///
     /// There is no default. An aggregate says which of the two it is, and
@@ -81,9 +84,12 @@ pub trait Aggregate: Default + Send + Sync + 'static {
 
 /// Enables an aggregate to be checkpointed as a serializable snapshot value.
 ///
-/// `type Snapshot` is the pure domain value captured and recovered, and
-/// `type Codec` is the format it is written in — named here, next to the value
-/// it writes, for the same reason [`Event::Codec`] is named on the event.
+/// `type Snapshot` is the pure domain value captured and recovered. The format
+/// it is written in is not named here but by the value type, through
+/// [`Snapshot::Codec`]: as for an event, a value and its bytes are one
+/// decision, so the declaration sits on the value type. A primitive such as
+/// `u64` therefore cannot be a snapshot value directly; wrap it in a type that
+/// declares [`Snapshot`].
 ///
 /// # Replay acceleration
 ///
@@ -100,15 +106,8 @@ pub trait Aggregate: Default + Send + Sync + 'static {
 /// boundary the application chooses.
 pub trait Snapshotable: Sized {
     /// The pure domain value that represents a point-in-time snapshot of this
-    /// aggregate's state.
-    type Snapshot;
-
-    /// The codec that writes this aggregate's snapshot down and reads it back.
-    ///
-    /// Independent of [`Event::Codec`]: a snapshot is a different value in a
-    /// different format, and an activation that recovers from one reaches for
-    /// this type rather than for the one that reads the stream.
-    type Codec: Codec<Self::Snapshot>;
+    /// aggregate's state, and that names the codec it is written in.
+    type Snapshot: Snapshot;
 
     /// Capture the current state as a snapshot value.
     fn capture(&self) -> Self::Snapshot;
@@ -124,31 +123,38 @@ pub trait Snapshotable: Sized {
     ///
     /// ```compile_fail
     /// # use bytes::Bytes;
-    /// # use nitinol_contract::{Codec, Snapshotable};
+    /// # use nitinol_contract::{Codec, EventType, Format, MediaType, Snapshot, Snapshotable};
     /// # struct CountCodec;
-    /// # impl Codec<u64> for CountCodec {
+    /// # impl Format for CountCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
+    /// # impl Codec<Count> for CountCodec {
     /// #     type Error = std::convert::Infallible;
-    /// #     fn encode(_: &u64) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
-    /// #     fn decode(_: &[u8]) -> Result<u64, Self::Error> { Ok(0) }
+    /// #     fn encode(_: &Count) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
+    /// #     fn decode(_: &[u8]) -> Result<Count, Self::Error> { Ok(Count(0)) }
+    /// # }
+    /// # struct Count(u64);
+    /// # impl Snapshot for Count {
+    /// #     const SNAPSHOT_TYPE: &'static EventType = EventType::new("counter.Count");
+    /// #     type Codec = CountCodec;
     /// # }
     /// struct Counter {
     ///     value: u64,
     /// }
     ///
     /// impl Snapshotable for Counter {
-    ///     type Snapshot = u64;
-    ///     type Codec = CountCodec;
+    ///     type Snapshot = Count;
     ///
-    ///     fn capture(&self) -> u64 {
-    ///         self.value
+    ///     fn capture(&self) -> Count {
+    ///         Count(self.value)
     ///     }
     ///
-    ///     fn recover(snapshot: u64) -> Self {
-    ///         Self { value: snapshot }
+    ///     fn recover(snapshot: Count) -> Self {
+    ///         Self { value: snapshot.0 }
     ///     }
     /// }
     ///
-    /// let _ = <Counter as Snapshotable>::restore(0);
+    /// let _ = <Counter as Snapshotable>::restore(Count(0));
     /// ```
     fn recover(snapshot: Self::Snapshot) -> Self;
 }

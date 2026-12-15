@@ -30,7 +30,7 @@
 //! Run with:
 //! `cargo test -p nitinol-eventsource --test integration codec_injection_api_removed::`.
 
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 
 /// What a downstream crate is free to define once the names are released. Each
@@ -71,6 +71,10 @@ struct Bumped;
 
 struct BumpedCodec;
 
+impl Format for BumpedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Bumped> for BumpedCodec {
     type Error = std::convert::Infallible;
 
@@ -84,7 +88,7 @@ impl Codec<Bumped> for BumpedCodec {
 }
 
 impl Event for Bumped {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("probe"), TypeName::new("Bumped"));
+    const EVENT_TYPE: &'static EventType = EventType::new("probe.Bumped");
 
     type Codec = BumpedCodec;
 }

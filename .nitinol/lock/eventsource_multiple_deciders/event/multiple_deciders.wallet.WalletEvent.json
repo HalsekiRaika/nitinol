@@ -1,0 +1,62 @@
+{
+  "kind": "event",
+  "path": "multiple_deciders.wallet.WalletEvent",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "a782b3b682bfc64d0465b609287d6b931dd122e023b5fcd561aeb1415fa386c7",
+  "shape": {
+    "node": "enum",
+    "attrs": [
+      "serde(tag = \"kind\")"
+    ],
+    "variants": [
+      {
+        "name": "Deposited",
+        "fields": [
+          {
+            "name": 0,
+            "type": {
+              "node": "struct",
+              "fields": [
+                {
+                  "name": "amount",
+                  "type": {
+                    "node": "prim",
+                    "name": "u64"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "Withdrawn",
+        "fields": [
+          {
+            "name": 0,
+            "type": {
+              "node": "struct",
+              "fields": [
+                {
+                  "name": "amount",
+                  "type": {
+                    "node": "prim",
+                    "name": "u64"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "info": {
+    "type": "eventsource_multiple_deciders::wallet::WalletEvent",
+    "codec": "eventsource_multiple_deciders::codec::JsonCodec",
+    "crate": "eventsource_multiple_deciders",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

@@ -36,7 +36,7 @@
 use super::common;
 use common::{
     encode_consumed_fact, encode_schedule_scheduled, CancelledMarkerPayload, ScheduleKind,
-    ScheduleMarkerPayload, CONSUMED_MARKER, SCHEDULE_MARKER,
+    ScheduleMarkerPayload, CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE, SCHEDULE_MARKER,
 };
 
 use std::sync::{Arc, Mutex};
@@ -47,12 +47,12 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -62,6 +62,10 @@ use nitinol_saga::{
 // Domain
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de> + 'static> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -83,8 +87,7 @@ struct Trigger {
 }
 
 impl Event for Trigger {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_cancel"), TypeName::new("Trigger"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_cancel.Trigger");
     type Codec = JsonCodec;
 }
 
@@ -94,8 +97,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_cancel"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_cancel.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -105,6 +107,10 @@ struct Reminder {
 }
 
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -206,6 +212,8 @@ async fn seed_row(store: &Journal, saga_id: &SagaId, sequence: u64, payload: Byt
             vec![AppendingEvent {
                 sequence,
                 event_type: SCHEDULE_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload,
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -254,6 +262,8 @@ async fn seed_an_inert_boot_record(
             vec![AppendingEvent {
                 sequence: saga_sequence,
                 event_type: CONSUMED_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_consumed_fact(upstream_key, 1, &Trigger::EVENT_TYPE.to_string()),
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -271,12 +281,11 @@ async fn seed_an_inert_boot_record(
     journal
         .append(
             upstream_key,
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: Trigger::EVENT_TYPE,
+            vec![AppendingEvent::of::<Trigger>(
+                1,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending the boot record must succeed");

@@ -12,7 +12,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use nitinol_eventsource::{SystemEvent, SystemEventDecodeError};
 use nitinol_persistence::store::Journal;
-use nitinol_persistence::{reserved_event, EventType};
+use nitinol_persistence::{reserved_event, EventType, MediaType};
 
 use crate::consumed::{
     append_consumed_position, finalize_consumed_position, ConsumedPositionEvent, ConsumedPositions,
@@ -31,13 +31,13 @@ use self::proto::{Cancelled, Fired, ScheduleMarker, Scheduled};
 reserved_event! {
     /// The one identity every schedule marker is written down as.
     ///
-    /// What a binary linking this crate collects for the scheduler, so that a
-    /// load of a saga's own stream restores its timer markers rather than
-    /// failing on them.
+    /// What a binary linking this crate collects for the scheduler, so that
+    /// the registry lists it among the binary's declarations.
     pub(crate) const SCHEDULE_MARKER {
         family = "nitinol.saga",
         type_name = "schedule",
         declared_by = ScheduleEvent,
+        content_type = "application/protobuf",
     }
 
     // The transitions a schedule marker records — the scheduler's whole arm
@@ -90,7 +90,9 @@ impl ScheduleEvent {
 }
 
 impl SystemEvent for ScheduleEvent {
-    const EVENT_TYPE: EventType = SCHEDULE_MARKER;
+    const EVENT_TYPE: &'static EventType = SCHEDULE_MARKER;
+    const CONTENT_TYPE: MediaType = self::CONTENT_TYPE;
+    const REVISION: u32 = self::REVISION;
 
     fn encode(&self) -> Bytes {
         let kind = match self {
@@ -165,7 +167,7 @@ impl SystemEvent for ScheduleEvent {
 // it.  The trait is named by path rather than imported so `EVENT_TYPE` in this
 // module keeps resolving to the one `SystemEvent` states.
 impl nitinol_eventsource::DeclaresEventType for ScheduleEvent {
-    const EVENT_TYPE: EventType = <Self as SystemEvent>::EVENT_TYPE;
+    const EVENT_TYPE: &'static EventType = <Self as SystemEvent>::EVENT_TYPE;
 }
 
 /// Append a single schedule marker at `*sequence + 1` — plus the consumed

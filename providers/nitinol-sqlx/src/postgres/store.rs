@@ -50,10 +50,10 @@ impl PostgresStore {
     ///
     /// # Errors
     ///
-    /// Returns [`EventRegistryError`] if two event declarations in this binary
-    /// claim one canonical path, which is what [`PostgresEventStore::new`]
-    /// reports — the one failure that belongs at assembly rather than at the
-    /// row it would have restored wrongly.
+    /// Returns [`EventRegistryError`] if two declarations of one kind in this
+    /// binary claim one canonical path, which is what
+    /// [`PostgresEventStore::new`] reports — the one failure that belongs at
+    /// assembly rather than at the first row a reader could not tell apart.
     pub fn new(pool: PgPool) -> Result<Self, EventRegistryError> {
         Ok(Self {
             events: Journal::from(PostgresEventStore::new(pool.clone())?),

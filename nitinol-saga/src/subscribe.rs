@@ -35,7 +35,9 @@ use std::time::Duration;
 
 use nitinol_eventsource::error::CodecError;
 use nitinol_eventsource::{Event, SequenceCursor};
-use nitinol_persistence::EventType;
+use nitinol_persistence::envelope::decode_event;
+use nitinol_persistence::error::LoadError;
+use nitinol_persistence::{EventType, LoadedEvent};
 
 use crate::components::DeadlineMessage;
 use crate::saga::Saga;
@@ -91,6 +93,10 @@ pub enum ReadDeadlineError {
 /// Read a deadline message through the [`Codec`](nitinol_eventsource::codec::Codec)
 /// its own type named, after checking that `message_type` / `message_codec` —
 /// the identity the schedule fact persisted — are still what `M` declares.
+///
+/// The bytes read here are not a row: they sit inside a schedule fact's
+/// payload, and the content type and revision a row states belong to that
+/// outer record, which the replay checks before this is reached.
 ///
 /// Private: the only caller is [`HasDeadline`]'s [`DeclaresDeadline`] impl
 /// below, which is also the only place a [`ReadDeadline`] is built. Neither the
@@ -314,11 +320,12 @@ pub trait AllSourcesSubscribed<A> {
     fn into_sources(self) -> Vec<SubscribedSource<A>>;
 }
 
-/// How the bytes of one declared source are read as the alphabet it belongs to.
+/// How a row of one declared source is read as the alphabet it belongs to,
+/// once it states the content type and revision its event type declares.
 ///
 /// Shared rather than owned because every partition of a source reads with it,
 /// and the alphabet is not `Clone`.
-pub(crate) type DecodeSource<A> = Arc<dyn Fn(&[u8]) -> Result<A, CodecError> + Send + Sync>;
+pub(crate) type DecodeSource<A> = Arc<dyn Fn(&LoadedEvent) -> Result<A, LoadError> + Send + Sync>;
 
 /// One declared source, resolved: which event type it reads, how that type is
 /// read as the alphabet, and where it is read from.
@@ -327,7 +334,7 @@ pub(crate) type DecodeSource<A> = Arc<dyn Fn(&[u8]) -> Result<A, CodecError> + S
 /// partition.
 #[doc(hidden)]
 pub struct SubscribedSource<A> {
-    event_type: EventType,
+    event_type: &'static EventType,
     decode: DecodeSource<A>,
     binding: SourceBinding,
 }
@@ -347,16 +354,14 @@ impl<A: 'static> SubscribedSource<A> {
             // A variant constructor is a plain `fn` pointer, so the closure
             // capturing it is `Send + Sync + 'static` without the alphabet
             // having to be.
-            decode: Arc::new(move |payload: &[u8]| {
-                nitinol_eventsource::codec::decode::<E::Codec, E>(payload).map(wrap)
-            }),
+            decode: Arc::new(move |row: &LoadedEvent| decode_event::<E>(row).map(wrap)),
             binding: bound.0,
         }
     }
 
     /// The declared source's event type: what a stored row has to name for this
     /// source to claim it.
-    pub(crate) fn event_type(&self) -> EventType {
+    pub(crate) fn event_type(&self) -> &'static EventType {
         self.event_type
     }
 
@@ -370,7 +375,7 @@ impl<A: 'static> SubscribedSource<A> {
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
-    use nitinol_eventsource::codec::Codec;
+    use nitinol_eventsource::codec::{Codec, Format, MediaType};
 
     use super::*;
 
@@ -378,6 +383,10 @@ mod tests {
     struct Probe(u32);
 
     struct ProbeCodec;
+
+    impl Format for ProbeCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<Probe> for ProbeCodec {
         type Error = std::convert::Infallible;

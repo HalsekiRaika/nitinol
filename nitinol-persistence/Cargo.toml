@@ -19,7 +19,7 @@ bench = false
 [dependencies]
 # The event identity a stored row carries is defined by the contract, as part
 # of what a domain promises the machinery; this crate re-exports it as the shape
-# of its rows and owns the machinery that collects and restores it.
+# of its rows and owns the machinery that collects the declarations of it.
 nitinol-contract = { path = "../nitinol-contract", version = "0.6.1" }
 bytes = "1"
 jiff = "0.2"
@@ -29,7 +29,7 @@ async-trait = "0.1"
 # reporting a batch of ordinary size allocates nothing.
 smallvec = "1"
 thiserror = "2"
-# The event types a binary can restore are gathered by the linker rather than
+# The declarations a binary links are gathered by the linker rather than
 # registered by hand: `EVENT_REGISTRY` is the slice every declaration places its
 # entry in. Native targets only — `link_section` is what this rests on.
 linkme = "0.3"

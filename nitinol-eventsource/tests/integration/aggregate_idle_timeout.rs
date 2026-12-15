@@ -61,7 +61,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
     Aggregate, AggregateProps, AggregateProxy, Decider, Decision, Event, IdleTimeout, Never,
@@ -69,7 +69,7 @@ use nitinol_eventsource::{
 };
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 /// The idle timeout under test, whether named on the props or as the system
@@ -90,6 +90,10 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// to exist.
 struct EventCodec;
 
+impl Format for EventCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Incremented> for EventCodec {
     type Error = std::convert::Infallible;
 
@@ -106,10 +110,7 @@ impl Codec<Incremented> for EventCodec {
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("aggregate.idle.timeout"),
-        TypeName::new("Incremented"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("aggregate.idle.timeout.Incremented");
 
     type Codec = EventCodec;
 }
@@ -492,12 +493,11 @@ async fn append(journal: &Journal, stream: &AggregateId, sequence: u64) {
     journal
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Incremented>(
                 sequence,
-                event_type: Incremented::EVENT_TYPE,
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending the next sequence of a stream must succeed");

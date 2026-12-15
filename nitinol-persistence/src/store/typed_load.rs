@@ -7,8 +7,9 @@ use std::task::{ready, Context, Poll};
 
 use futures_core::Stream;
 use jiff::Timestamp;
-use nitinol_contract::{Codec, Event};
+use nitinol_contract::Event;
 
+use crate::envelope::decode_event;
 use crate::error::LoadError;
 use crate::event::LoadedEvent;
 use crate::query::{LoadQuery, Typed};
@@ -75,12 +76,15 @@ pub struct TypedEvent<E> {
 /// A read is handed a query from [`LoadQuery::of`]:
 ///
 /// ```
-/// # use nitinol_contract::{Event, EventType, Family, TypeName};
+/// # use nitinol_contract::{Event, EventType};
 /// # use nitinol_persistence::store::{InMemoryEventStore, TypedLoad};
 /// # use nitinol_persistence::LoadQuery;
 /// # #[derive(Clone)]
 /// # struct Opened;
 /// # struct Nothing;
+/// # impl nitinol_contract::Format for Nothing {
+/// #     const CONTENT_TYPE: nitinol_contract::MediaType = nitinol_contract::MediaType::new("application/octet-stream");
+/// # }
 /// # impl nitinol_contract::Codec<Opened> for Nothing {
 /// #     type Error = std::convert::Infallible;
 /// #     fn encode(_: &Opened) -> Result<bytes::Bytes, Self::Error> {
@@ -89,8 +93,8 @@ pub struct TypedEvent<E> {
 /// #     fn decode(_: &[u8]) -> Result<Opened, Self::Error> { Ok(Opened) }
 /// # }
 /// # impl Event for Opened {
-/// #     const EVENT_TYPE: EventType =
-/// #         EventType::new(Family::new("shop.order"), TypeName::new("Opened"));
+/// #     const EVENT_TYPE: &'static EventType =
+/// #         EventType::new("shop.order.Opened");
 /// #     type Codec = Nothing;
 /// # }
 /// # async fn reads(store: &InMemoryEventStore) {
@@ -105,8 +109,8 @@ pub trait TypedLoad: sealed::Sealed {
     ///
     /// `read(q)` is what [`EventStore::load`] serves for
     /// [`q.into_untyped()`](LoadQuery::into_untyped), keeping the rows whose
-    /// `event_type` is `E::EVENT_TYPE` and reading each through `E::Codec`, in
-    /// the order and at the positions `load` serves them.
+    /// `event_type` equals `E::EVENT_TYPE` and reading each through `E::Codec`,
+    /// in the order and at the positions `load` serves them.
     ///
     /// It follows from `LOAD-1` and is not something a backend implements:
     ///
@@ -120,6 +124,11 @@ pub trait TypedLoad: sealed::Sealed {
     ///   row's place, and the rows after it are still read. Skipping it would
     ///   let a consumer that moves its progress past the rows it was served
     ///   lose the row without ever being told.
+    /// - A row stating a content type or revision other than the ones `E`
+    ///   declares is a [`LoadError::ContentTypeMismatch`] or a
+    ///   [`LoadError::UnsupportedRevision`] in that row's place, raised before
+    ///   its payload is decoded, and the rows after it are still read, for the
+    ///   same reason.
     ///
     /// Fixed by `nitinol-persistence/tests/integration/typed_load.rs` against
     /// the reference implementation.
@@ -171,21 +180,14 @@ impl<E: Event> Stream for TypedRows<'_, E> {
 }
 
 fn decoded<E: Event>(row: LoadedEvent) -> Result<TypedEvent<E>, LoadError> {
-    match <E::Codec as Codec<E>>::decode(&row.payload) {
-        Ok(event) => Ok(TypedEvent {
-            stream_key: row.stream_key,
-            sequence: row.sequence,
-            global_sequence: row.global_sequence,
-            occurred_at: row.occurred_at,
-            event,
-        }),
-        Err(source) => Err(LoadError::Decode {
-            event_type: row.event_type,
-            stream_key: row.stream_key,
-            global_sequence: row.global_sequence,
-            source: Box::new(source),
-        }),
-    }
+    let event = decode_event::<E>(&row)?;
+    Ok(TypedEvent {
+        stream_key: row.stream_key,
+        sequence: row.sequence,
+        global_sequence: row.global_sequence,
+        occurred_at: row.occurred_at,
+        event,
+    })
 }
 
 mod sealed {
@@ -205,12 +207,15 @@ mod sealed {
 #[cfg(doctest)]
 mod compile_fail_fixtures {
     /// ```compile_fail
-    /// # use nitinol_contract::{Event, EventType, Family, TypeName};
+    /// # use nitinol_contract::{Event, EventType};
     /// # use nitinol_persistence::store::{InMemoryEventStore, TypedLoad};
     /// # use nitinol_persistence::LoadQuery;
     /// # #[derive(Clone)]
     /// # struct Opened;
     /// # struct Nothing;
+    /// # impl nitinol_contract::Format for Nothing {
+    /// #     const CONTENT_TYPE: nitinol_contract::MediaType = nitinol_contract::MediaType::new("application/octet-stream");
+    /// # }
     /// # impl nitinol_contract::Codec<Opened> for Nothing {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &Opened) -> Result<bytes::Bytes, Self::Error> {
@@ -219,8 +224,8 @@ mod compile_fail_fixtures {
     /// #     fn decode(_: &[u8]) -> Result<Opened, Self::Error> { Ok(Opened) }
     /// # }
     /// # impl Event for Opened {
-    /// #     const EVENT_TYPE: EventType =
-    /// #         EventType::new(Family::new("shop.order"), TypeName::new("Opened"));
+    /// #     const EVENT_TYPE: &'static EventType =
+    /// #         EventType::new("shop.order.Opened");
     /// #     type Codec = Nothing;
     /// # }
     /// # async fn reads(store: &InMemoryEventStore) {

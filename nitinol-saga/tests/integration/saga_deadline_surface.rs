@@ -40,9 +40,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::Event;
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 use nitinol_saga::{Deadline, DeadlineMessage, PendingDeadline, SagaEffect, TimerName};
 
 /// The saga's own event type the effects below are parameterised by.  Nothing
@@ -52,6 +52,10 @@ use nitinol_saga::{Deadline, DeadlineMessage, PendingDeadline, SagaEffect, Timer
 struct Recorded;
 
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Recorded> for UnitCodec {
     type Error = std::convert::Infallible;
@@ -66,8 +70,7 @@ impl Codec<Recorded> for UnitCodec {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_surface"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_surface.Recorded");
     type Codec = UnitCodec;
 }
 

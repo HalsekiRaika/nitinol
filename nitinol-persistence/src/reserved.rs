@@ -8,25 +8,25 @@
 //!   [`store::OffsetScope`](crate::store::OffsetScope),
 //!   `nitinol_eventsource::ProjectionId`, `nitinol_saga::SagaId` — runtime
 //!   strings. How the law is enforced: [`reject_reserved_id`] panics.
-//! - Event types. What carries the name: the `family` of an
+//! - Event types. What carries the name: the path of an
 //!   [`EventType`](crate::EventType) — a compile-time literal. How the law is
-//!   enforced: [`Family::new`](crate::Family::new) panics while the constant
-//!   holding it is evaluated.
+//!   enforced: [`EventType::new`](crate::EventType::new) panics while the
+//!   constant holding it is evaluated.
 //!
 //! The two differ only in *when* the name is known, and therefore in what a
 //! rejection can be, and each enforcement point sits with the side that knows
 //! the name.  The law itself — the root, and the boundary that decides
 //! membership — is part of the event identity a domain promises the machinery,
-//! so `nitinol-contract` defines it next to [`Family`](crate::Family), whose
-//! constructor is the compile-time enforcement point that needs it in the same
-//! evaluation.  This module re-exports [`RESERVED_NAMESPACE`] and
+//! so `nitinol-contract` defines it next to [`EventType`](crate::EventType),
+//! whose constructor is the compile-time enforcement point that needs it in the
+//! same evaluation.  This module re-exports [`RESERVED_NAMESPACE`] and
 //! [`is_within_reserved_namespace`] from there so callers can keep reaching
 //! them through `nitinol_persistence::reserved`, and it owns the
 //! runtime-string enforcement point, [`reject_reserved_id`].
 //!
 //! The framework persists records under the names it reserved, so it needs a
 //! way past the refusal.  That way is
-//! `nitinol_persistence::__private::{reserved_family, reserved_event_registry_entry}`,
+//! `nitinol_persistence::__private::{reserved_event_type, reserved_event_registry_entry}`,
 //! re-exported from the contract that defines them — `__private` because it is
 //! not a user surface: it exists so the records nitinol writes can carry the
 //! names nitinol reserved, and for nothing else.
@@ -47,7 +47,8 @@ pub use nitinol_contract::{is_within_reserved_namespace, RESERVED_NAMESPACE};
 /// A reserved identifier is a programming error, not a runtime condition: it
 /// can only come from a literal or a configuration value, never from data the
 /// framework itself produced.  It is therefore refused the way
-/// [`Family::new`](crate::Family) refuses a malformed family — by panicking.
+/// [`EventType::new`](crate::EventType::new) refuses a malformed path — by
+/// panicking.
 pub fn reject_reserved_id(kind: &str, id: &str) {
     assert!(
         !is_within_reserved_namespace(id),

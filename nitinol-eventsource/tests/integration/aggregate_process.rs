@@ -10,12 +10,13 @@ use bytes::Bytes;
 
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, Event,
-    Never, Query, TellError,
+    codec::{Codec, Format, MediaType},
+    Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, Event, Never, Query,
+    TellError,
 };
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryEventStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: event
@@ -25,7 +26,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Incremented");
 
     type Codec = TestCodec;
 }
@@ -108,6 +109,10 @@ impl Query<GetCount> for Counter {
 /// Pass-through codec for Incremented (unit struct — no data to encode).
 /// Encodes to empty bytes; decodes by returning Incremented regardless of payload.
 struct TestCodec;
+
+impl Format for TestCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for TestCodec {
     type Error = std::convert::Infallible;
@@ -328,7 +333,7 @@ enum CounterOp {
 }
 
 impl Event for CounterOp {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("CounterOp"));
+    const EVENT_TYPE: &'static EventType = EventType::new("CounterOp");
 
     type Codec = CounterOpCodec;
 }
@@ -362,6 +367,10 @@ impl Decider<SwingOp> for CounterEnum {
 }
 
 struct CounterOpCodec;
+
+impl Format for CounterOpCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<CounterOp> for CounterOpCodec {
     type Error = std::convert::Infallible;
@@ -413,7 +422,7 @@ async fn aggregate_persist_stores_the_declared_event_type_for_every_arm() {
     for event in &events {
         assert_eq!(
             event.event_type,
-            CounterOp::EVENT_TYPE,
+            CounterOp::EVENT_TYPE.to_path(),
             "a row of a declared event carries that declaration's canonical path"
         );
     }

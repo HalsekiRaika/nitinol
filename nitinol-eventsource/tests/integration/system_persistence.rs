@@ -59,7 +59,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use nitinol_eventsource::{
-    codec::Codec,
+    codec::{Codec, Format, MediaType},
     system::{ContingentSystem, EventSourceSystem},
     Aggregate, Decider, Decision, Event, Never, ProjectionContext, ProjectionId, Projector,
     ProjectorProps,
@@ -71,12 +71,16 @@ use nitinol_persistence::store::{
     Album, EventStore, InMemoryEventStore, InMemoryOffsetStore, InMemorySnapshotStore,
     InMemoryStore, Journal, OffsetScope, OffsetStore, SnapshotStore,
 };
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, PersistedSnapshot, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery, MaterializedPath, PersistedSnapshot};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -94,10 +98,7 @@ impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("system.persistence"),
-        TypeName::new("Incremented"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("system.persistence.Incremented");
 
     type Codec = JsonCodec;
 }
@@ -153,7 +154,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Reading the stream back out of a store the clause *named itself* is the only
 /// way to tell which store a spawn resolved: the proxy looks identical either
 /// way.
-async fn stream_event_types(store: &dyn EventStore, key: &AggregateId) -> Vec<EventType> {
+async fn stream_event_types(store: &dyn EventStore, key: &AggregateId) -> Vec<MaterializedPath> {
     let loaded: Vec<_> = store
         .load(LoadQuery::by_stream(key))
         .await
@@ -169,7 +170,7 @@ async fn stream_event_types(store: &dyn EventStore, key: &AggregateId) -> Vec<Ev
 /// A [`Journal`] delegates `load` as an inherent method rather than
 /// implementing [`EventStore`], so a framework handle needs a reader of its own
 /// rather than a `&dyn` coercion.
-async fn journal_event_types(journal: &Journal, key: &AggregateId) -> Vec<EventType> {
+async fn journal_event_types(journal: &Journal, key: &AggregateId) -> Vec<MaterializedPath> {
     let loaded: Vec<_> = journal
         .load(LoadQuery::by_stream(key))
         .await
@@ -186,6 +187,11 @@ fn a_snapshot(aggregate_id: &AggregateId, sequence: u64) -> PersistedSnapshot {
         sequence,
         payload: Bytes::from_static(b"state"),
         created_at: jiff::Timestamp::now(),
+        snapshot_type: "fixture.Snapshot"
+            .parse()
+            .expect("a dotted path of identifiers is a materialized path"),
+        content_type: "application/octet-stream".to_owned(),
+        revision: 1,
     }
 }
 
@@ -274,7 +280,7 @@ async fn spawn_aggregate_persists_onto_the_suppliers_event_store() {
     // Then
     assert_eq!(
         stream_event_types(&events, &id).await,
-        vec![Incremented::EVENT_TYPE],
+        vec![Incremented::EVENT_TYPE.to_path()],
         "a spawn resolves the supplier's event store, so that is where the \
          aggregate's events are"
     );
@@ -300,7 +306,7 @@ async fn aggregate_props_persists_onto_the_suppliers_event_store() {
     // Then
     assert_eq!(
         stream_event_types(&events, &id).await,
-        vec![Incremented::EVENT_TYPE],
+        vec![Incremented::EVENT_TYPE.to_path()],
         "props taken from the system carry the supplier's event store"
     );
 }
@@ -325,7 +331,7 @@ async fn aggregate_proxy_persists_onto_the_suppliers_event_store() {
     // Then
     assert_eq!(
         stream_event_types(&events, &id).await,
-        vec![Incremented::EVENT_TYPE],
+        vec![Incremented::EVENT_TYPE.to_path()],
         "a reference resolved at dispatch time activates onto the supplier's \
          event store"
     );
@@ -354,7 +360,7 @@ async fn the_supplier_the_system_carries_is_the_one_its_spawns_resolve() {
     let from_the_system: Journal = system.persistence().event_store();
     assert_eq!(
         journal_event_types(&from_the_system, &id).await,
-        vec![Incremented::EVENT_TYPE],
+        vec![Incremented::EVENT_TYPE.to_path()],
         "the store the accessor answers with is the store the spawn wrote to"
     );
 }
@@ -639,7 +645,7 @@ async fn the_contingent_system_reaches_the_journal_the_system_was_built_on() {
     // Then: the contingent system's journal is the store's
     assert_eq!(
         journal_event_types(&contingent.event_store(), &id).await,
-        vec![Incremented::EVENT_TYPE],
+        vec![Incremented::EVENT_TYPE.to_path()],
         "the contingent system reaches the journal the system it was taken from \
          was built on, so wiring that holds one reads what the aggregates wrote"
     );

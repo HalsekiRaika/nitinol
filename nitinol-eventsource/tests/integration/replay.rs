@@ -17,8 +17,9 @@ use bytes::Bytes;
 
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Aggregate, AggregateProps, AggregateProxy, Decider, Decision, Event, Latest,
-    Never, Query, Snapshotable,
+    codec::{Codec, Format, MediaType},
+    Aggregate, AggregateProps, AggregateProxy, Decider, Decision, Event, Latest, Never, Query,
+    Snapshot, Snapshotable,
 };
 use nitinol_persistence::error::{AppendError, LoadError};
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, SnapshotSlot, Store};
@@ -27,7 +28,7 @@ use nitinol_persistence::store::{
 };
 use nitinol_persistence::LoadQuery;
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, PersistedSnapshot, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, PersistedSnapshot,
 };
 use nitinol_runtime::ProcessSystem;
 
@@ -37,7 +38,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Incremented");
 
     type Codec = TestCodec;
 }
@@ -77,17 +78,24 @@ impl Aggregate for SnapshotableCounter {
     }
 }
 
-impl Snapshotable for SnapshotableCounter {
-    type Snapshot = u64;
+/// What a [`SnapshotableCounter`] is captured as: its raw u64 value.
+struct SnapshotableCounterSnapshot(u64);
+
+impl Snapshot for SnapshotableCounterSnapshot {
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("SnapshotableCounterSnapshot");
 
     type Codec = BigEndianU64Codec;
+}
 
-    fn capture(&self) -> u64 {
-        self.value
+impl Snapshotable for SnapshotableCounter {
+    type Snapshot = SnapshotableCounterSnapshot;
+
+    fn capture(&self) -> SnapshotableCounterSnapshot {
+        SnapshotableCounterSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: SnapshotableCounterSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 
@@ -137,6 +145,10 @@ impl Query<GetCount> for SnapshotableCounter {
 /// Pass-through codec for Incremented (unit struct — no data to encode).
 struct TestCodec;
 
+impl Format for TestCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Incremented> for TestCodec {
     type Error = std::convert::Infallible;
 
@@ -158,18 +170,22 @@ struct BigEndianU64Codec;
 #[error("snapshot payload must be 8 bytes, got {0}")]
 struct U64DecodeError(usize);
 
-impl Codec<u64> for BigEndianU64Codec {
+impl Format for BigEndianU64Codec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<SnapshotableCounterSnapshot> for BigEndianU64Codec {
     type Error = U64DecodeError;
 
-    fn encode(value: &u64) -> Result<Bytes, Self::Error> {
-        Ok(Bytes::from(value.to_be_bytes().to_vec()))
+    fn encode(value: &SnapshotableCounterSnapshot) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from(value.0.to_be_bytes().to_vec()))
     }
 
-    fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<SnapshotableCounterSnapshot, Self::Error> {
         let arr: [u8; 8] = payload
             .try_into()
             .map_err(|_| U64DecodeError(payload.len()))?;
-        Ok(u64::from_be_bytes(arr))
+        Ok(SnapshotableCounterSnapshot(u64::from_be_bytes(arr)))
     }
 }
 
@@ -310,6 +326,9 @@ async fn replay_with_snapshot_only_restores_snapshot_state() {
             sequence: 5,
             payload: Bytes::from(5u64.to_be_bytes().to_vec()),
             created_at: jiff::Timestamp::now(),
+            snapshot_type: SnapshotableCounterSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: BigEndianU64Codec::CONTENT_TYPE.as_str().to_owned(),
+            revision: SnapshotableCounterSnapshot::REVISION,
         })
         .await
         .expect("save snapshot must succeed");

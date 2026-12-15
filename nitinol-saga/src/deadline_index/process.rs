@@ -19,6 +19,7 @@ use crate::deadline_index::index::DeadlineIndex;
 use crate::delivery::partition_of;
 use crate::id::SagaId;
 use crate::lifecycle::LifecycleEvent;
+use crate::persisted::{framework_record, SagaPersistedDecodeError};
 use crate::process::manager::{ActivateInstance, SagaManagerProcess};
 use crate::saga::Saga;
 use crate::scheduler::ScheduleEvent;
@@ -141,7 +142,7 @@ impl<S: Saga> SagaDeadlineIndexPartition<S> {
     /// facts share: the family also holds a consumed position for every
     /// upstream record a saga ever consumed, and reading those would make a
     /// rebuild grow with the upstream's history rather than with the deadlines.
-    fn above(event_type: EventType, cursor: u64) -> LoadQuery {
+    fn above(event_type: &'static EventType, cursor: u64) -> LoadQuery {
         LoadQuery::by_event_type(event_type).with_from_global(cursor + 1)
     }
 
@@ -152,7 +153,7 @@ impl<S: Saga> SagaDeadlineIndexPartition<S> {
     }
 
     fn fold_schedule(&mut self, fact: &LoadedEvent) {
-        match ScheduleEvent::decode(&fact.payload) {
+        match framework_record::<ScheduleEvent>(fact, SagaPersistedDecodeError::Schedule) {
             Ok(ScheduleEvent::Scheduled {
                 token,
                 after,
@@ -176,7 +177,7 @@ impl<S: Saga> SagaDeadlineIndexPartition<S> {
     }
 
     fn fold_lifecycle(&mut self, fact: &LoadedEvent) {
-        match LifecycleEvent::decode(&fact.payload) {
+        match framework_record::<LifecycleEvent>(fact, SagaPersistedDecodeError::Lifecycle) {
             // A saga's id is its stream key, and one inside the reserved
             // namespace is no saga's: naming it as one would panic, and the
             // panic would end the partition for good.

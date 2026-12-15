@@ -54,12 +54,12 @@ use async_trait::async_trait;
 use bytes::Bytes;
 
 use nitinol::saga::SagaSubscribe;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription,
@@ -74,10 +74,7 @@ struct Nudge {
 }
 
 impl Event for Nudge {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("deadline_componentless"),
-        TypeName::new("Nudge"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_componentless.Nudge");
     type Codec = JsonCodec;
 }
 
@@ -87,10 +84,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("deadline_componentless"),
-        TypeName::new("Noted"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_componentless.Noted");
     type Codec = JsonCodec;
 }
 
@@ -100,6 +94,10 @@ impl Event for Noted {
 struct Reminder;
 
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -181,16 +179,15 @@ async fn append_nudge(store: &Journal, sequence: u64, note: &str) {
     store
         .append(
             UPSTREAM,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Nudge>(
                 sequence,
-                event_type: Nudge::EVENT_TYPE,
-                payload: serde_json::to_vec(&Nudge {
+                serde_json::to_vec(&Nudge {
                     note: note.to_owned(),
                 })
                 .map(Bytes::from)
                 .expect("encode Nudge must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Nudge must succeed");

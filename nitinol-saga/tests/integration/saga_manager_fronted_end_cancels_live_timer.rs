@@ -50,11 +50,11 @@ use bytes::Bytes;
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -76,8 +76,7 @@ const DEADLINE: Duration = Duration::from_millis(300);
 struct Ping;
 
 impl Event for Ping {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("end_cancels_timer"), TypeName::new("Ping"));
+    const EVENT_TYPE: &'static EventType = EventType::new("end_cancels_timer.Ping");
     type Codec = JsonCodec;
 }
 
@@ -85,8 +84,7 @@ impl Event for Ping {
 struct Noted;
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("end_cancels_timer"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("end_cancels_timer.Noted");
     type Codec = JsonCodec;
 }
 
@@ -96,6 +94,10 @@ impl Event for Noted {
 struct Due;
 
 struct DueCodec;
+
+impl Format for DueCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Due> for DueCodec {
     type Error = std::convert::Infallible;
@@ -174,12 +176,11 @@ async fn append_ping(store: &Journal, sequence: u64) {
     store
         .append(
             UPSTREAM_KEY,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Ping>(
                 sequence,
-                event_type: Ping::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Ping must succeed");

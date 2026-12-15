@@ -17,15 +17,19 @@
 use async_trait::async_trait;
 
 use bytes::Bytes;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::Event;
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
 
 /// The format the events below name.  Nothing in this file writes to a store —
 /// the probes are called directly — but `Event` names the codec that would
 /// write it, so one is declared.
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Probed> for UnitCodec {
     type Error = std::convert::Infallible;
@@ -58,10 +62,8 @@ const PROBE_RESTORE: &str = "probe-restore";
 struct Probed;
 
 impl Event for Probed {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_trait_snapshot_methods_removed"),
-        TypeName::new("Probed"),
-    );
+    const EVENT_TYPE: &'static EventType =
+        EventType::new("saga_trait_snapshot_methods_removed.Probed");
     type Codec = UnitCodec;
 }
 
@@ -69,10 +71,8 @@ impl Event for Probed {
 struct Upstream;
 
 impl Event for Upstream {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_trait_snapshot_methods_removed"),
-        TypeName::new("Upstream"),
-    );
+    const EVENT_TYPE: &'static EventType =
+        EventType::new("saga_trait_snapshot_methods_removed.Upstream");
     type Codec = UnitCodec;
 }
 

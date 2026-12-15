@@ -1,9 +1,10 @@
 //! Snapshotable counter aggregate.
 //!
 //! Implements both `Aggregate` and `Snapshotable`.  The snapshot value is the
-//! raw `u64` counter — trivially captured and restored.
+//! `u64` counter in a `CounterSnapshot` — trivially captured and restored. The
+//! snapshot value declares `Snapshot`, which names the codec it is written in.
 
-use nitinol::eventsource::Event;
+use nitinol::eventsource::{Event, Snapshot};
 use nitinol_eventsource::{Aggregate, Decider, Decision, Latest, Query, Snapshotable};
 
 use crate::codec::{EventCodec, SnapshotCodec};
@@ -26,19 +27,23 @@ impl Aggregate for Counter {
     }
 }
 
+/// The value a counter is checkpointed as.
+///
+/// It names the snapshot's own format, independent of the one that writes the
+/// stream: a restore reaches for this, a replay for `Incremented`'s.
+#[derive(Debug, PartialEq, Snapshot)]
+#[snapshot(family = "snapshot.counter", codec = SnapshotCodec)]
+pub struct CounterSnapshot(pub u64);
+
 impl Snapshotable for Counter {
-    type Snapshot = u64;
+    type Snapshot = CounterSnapshot;
 
-    /// The snapshot's own format, independent of the one that writes the
-    /// stream: a restore reaches for this, a replay for `Incremented`'s.
-    type Codec = SnapshotCodec;
-
-    fn capture(&self) -> u64 {
-        self.value
+    fn capture(&self) -> CounterSnapshot {
+        CounterSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: CounterSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 

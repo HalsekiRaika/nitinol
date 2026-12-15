@@ -46,6 +46,11 @@ fn make_snapshot(aggregate_id: &AggregateId, sequence: u64, value: u64) -> Persi
         sequence,
         payload: Bytes::from(value.to_be_bytes().to_vec()),
         created_at: jiff::Timestamp::now(),
+        snapshot_type: "fixture.Snapshot"
+            .parse()
+            .expect("a dotted path of identifiers is a materialized path"),
+        content_type: "application/octet-stream".to_owned(),
+        revision: 1,
     }
 }
 

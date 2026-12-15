@@ -1,0 +1,5 @@
+error: `family` is within the `nitinol` reserved namespace, which is reserved for framework events
+ --> tests/ui/fail/snapshot_reserved_family.rs:7:21
+  |
+7 | #[snapshot(family = "nitinol.saga", codec = ())]
+  |                     ^^^^^^^^^^^^^^

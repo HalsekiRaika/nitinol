@@ -55,8 +55,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::Bytes;
 use fixture::{committed, typed};
-use linkme::distributed_slice;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
     Event, ProjectionContext, ProjectionId, Projector, ProjectorHandle, ProjectorProps, TxProvider,
@@ -64,9 +63,7 @@ use nitinol_eventsource::{
 use nitinol_persistence::error::OffsetError;
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Unprovided};
 use nitinol_persistence::store::{Journal, OffsetScope, OffsetStore};
-use nitinol_persistence::{
-    AggregateId, EventRegistryEntry, EventType, Family, TypeName, EVENT_REGISTRY,
-};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_sqlx::{OffsetConflict, PostgresEventStore, PostgresOffsetStore};
 use sqlx::{PgPool, PgTransaction};
@@ -87,21 +84,13 @@ const RENDEZVOUS_DEADLINE: Duration = Duration::from_secs(30);
 
 // The event a projection counts.
 
-const INCREMENTED: EventType =
-    EventType::new(Family::new("sqlx.offset"), TypeName::new("Incremented"));
-
-/// What makes `INCREMENTED` restorable: a store resolves what its binary
-/// linked, so an event type a clause appends has to be declared to the
-/// collection the same way a domain event is.
-#[distributed_slice(EVENT_REGISTRY)]
-static INCREMENTED_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new(concat!(module_path!(), "::INCREMENTED"), &[INCREMENTED]);
+const INCREMENTED: &EventType = EventType::new("sqlx.offset.Incremented");
 
 #[derive(Clone)]
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = INCREMENTED;
+    const EVENT_TYPE: &'static EventType = INCREMENTED;
 
     type Codec = NoPayload;
 }
@@ -109,6 +98,10 @@ impl Event for Incremented {
 /// The event says all it has to say by existing, so there is nothing for a
 /// codec to carry.
 struct NoPayload;
+
+impl Format for NoPayload {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for NoPayload {
     type Error = std::convert::Infallible;

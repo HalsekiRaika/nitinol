@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use nitinol_persistence::EventType;
+use nitinol_persistence::{EventType, MaterializedPath};
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{
     FailedAt, Process, ProcessContext, ProcessProxy, Receive, Terminated, TerminatedReason,
@@ -90,7 +90,7 @@ pub(crate) struct ProjectionActivator {
     entries: HashMap<ProjectionId, Entry>,
     /// Projections following every stream, under each event type a handler of
     /// theirs takes.
-    by_type: HashMap<EventType, Vec<ProjectionId>>,
+    by_type: HashMap<MaterializedPath, Vec<ProjectionId>>,
     /// Projections following one stream, under that stream's key.
     by_stream: HashMap<Arc<str>, Vec<ProjectionId>>,
     /// Who is waiting for which projector, stopped through its handle, to end.
@@ -272,11 +272,11 @@ impl ProjectionActivator {
 
     /// Every registered projection that an append of `types` to the stream
     /// `key` is something to project for, each once.
-    fn interested_in(&self, key: &str, types: &[EventType]) -> Vec<ProjectionId> {
+    fn interested_in(&self, key: &str, types: &[&EventType]) -> Vec<ProjectionId> {
         let by_stream = self.by_stream.get(key).into_iter().flatten();
         let by_type = types
             .iter()
-            .filter_map(|event_type| self.by_type.get(event_type))
+            .filter_map(|&event_type| self.by_type.get(event_type))
             .flatten();
         let mut ids: Vec<ProjectionId> = Vec::new();
         for id in by_stream.chain(by_type) {
@@ -374,7 +374,7 @@ impl ProjectionActivator {
         ctx: &mut ProcessContext<Self>,
         key: &str,
         at: Position,
-        types: &[EventType],
+        types: &[&EventType],
     ) {
         for id in self.interested_in(key, types) {
             let entry = self.entry(&id);
@@ -594,7 +594,7 @@ impl Receive<Seen> for ProjectionActivator {
             global: seen.global_sequence,
             in_stream: seen.sequence,
         };
-        self.on_appended(ctx, &seen.stream_key, at, &[seen.event_type])
+        self.on_appended(ctx, &seen.stream_key, at, &[&*seen.event_type])
             .await;
         Ok(())
     }
@@ -681,10 +681,10 @@ mod tests {
     use bytes::Bytes;
     use nitinol_persistence::provider::PersistenceProvider;
     use nitinol_persistence::store::{InMemoryOffsetStore, InMemoryStore, OffsetStore};
-    use nitinol_persistence::{AggregateId, AppendingEvent, Family, LoadedEvent, TypeName};
+    use nitinol_persistence::{AggregateId, AppendingEvent, LoadedEvent};
     use nitinol_runtime::process::{AnyProxy, ProcessState};
 
-    use crate::codec::Codec;
+    use crate::codec::{Codec, Format, MediaType};
     use crate::durable_stream::{BatchPollerProcess, DEFAULT_POLL_INTERVAL};
     use crate::projection::process::ProjectorProcess;
     use crate::projection::{ProjectionContext, Projector, ProjectorHandle, ProjectorProps};
@@ -695,6 +695,10 @@ mod tests {
     struct Noted;
 
     struct UnitCodec;
+
+    impl Format for UnitCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<Noted> for UnitCodec {
         type Error = Infallible;
@@ -709,10 +713,7 @@ mod tests {
     }
 
     impl Event for Noted {
-        const EVENT_TYPE: EventType = EventType::new(
-            Family::new("projection.activator.test"),
-            TypeName::new("Noted"),
-        );
+        const EVENT_TYPE: &'static EventType = EventType::new("projection.activator.test.Noted");
 
         type Codec = UnitCodec;
     }
@@ -800,12 +801,11 @@ mod tests {
             .event_store()
             .append(
                 stream.as_str(),
-                vec![AppendingEvent {
+                vec![AppendingEvent::of::<Noted>(
                     sequence,
-                    event_type: Noted::EVENT_TYPE,
-                    payload: Bytes::new(),
-                    occurred_at: jiff::Timestamp::now(),
-                }],
+                    Bytes::new(),
+                    jiff::Timestamp::now(),
+                )],
             )
             .await
             .expect("appending to the stream must succeed");

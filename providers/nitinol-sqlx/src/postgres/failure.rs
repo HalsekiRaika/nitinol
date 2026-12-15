@@ -11,7 +11,7 @@ use std::num::TryFromIntError;
 
 use nitinol_persistence::error::{AppendError, LoadError, OffsetError, SnapshotError};
 
-use super::load::UnknownEventType;
+use super::load::MalformedEventType;
 use super::numbering::OutOfRange;
 use super::offset::OffsetConflict;
 use super::timestamp::InstantOutOfRange;
@@ -36,7 +36,7 @@ pub(super) enum Failure {
     #[error(transparent)]
     Numbering(#[from] OutOfRange),
     #[error(transparent)]
-    UnknownEventType(#[from] UnknownEventType),
+    MalformedEventType(#[from] MalformedEventType),
     #[error(transparent)]
     Timestamp(#[from] InstantOutOfRange),
     /// A query counts the events it asks for in `usize`, which on a target
@@ -52,14 +52,14 @@ impl Failure {
     /// The error the failing step raised, as it raised it.
     ///
     /// A caller that looks into a backend failure looks for a type it can name
-    /// — [`UnknownEventType`] is published for exactly that — so what is handed
+    /// — [`MalformedEventType`] is published for exactly that — so what is handed
     /// over is that error rather than a wrapper of this crate's own it would
     /// have to unwrap first.
     fn into_cause(self) -> Box<dyn std::error::Error + Send + Sync> {
         match self {
             Self::Database(cause) => Box::new(cause),
             Self::Numbering(cause) => Box::new(cause),
-            Self::UnknownEventType(cause) => Box::new(cause),
+            Self::MalformedEventType(cause) => Box::new(cause),
             Self::Timestamp(cause) => Box::new(cause),
             Self::LimitPastBigint(cause) => Box::new(cause),
             Self::OffsetConflict(cause) => Box::new(cause),
@@ -92,7 +92,7 @@ impl From<Failure> for SnapshotError {
 
 /// `OffsetError` names no conflict of its own, so a refused save reaches
 /// its caller as the backend cause `OffsetConflict` already is — the same
-/// way `UnknownEventType` reaches a caller reading into a failed load.
+/// way `MalformedEventType` reaches a caller reading into a failed load.
 impl From<Failure> for OffsetError {
     fn from(failure: Failure) -> Self {
         Self::Backend(failure.into_cause())

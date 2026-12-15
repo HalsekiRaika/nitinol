@@ -1,8 +1,8 @@
 use bytes::Bytes;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::test_helpers::MockAggregateProxy;
 use nitinol_eventsource::{Aggregate, Decider, Decision, Event, Never};
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Reserved {
@@ -12,6 +12,10 @@ struct Reserved {
 /// The codec `Reserved` names. The mock proxy never persists, so the format
 /// only has to exist.
 struct ReservedCodec;
+
+impl Format for ReservedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reserved> for ReservedCodec {
     type Error = std::convert::Infallible;
@@ -28,8 +32,7 @@ impl Codec<Reserved> for ReservedCodec {
 }
 
 impl Event for Reserved {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mock.proxy"), TypeName::new("Reserved"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mock.proxy.Reserved");
 
     type Codec = ReservedCodec;
 }

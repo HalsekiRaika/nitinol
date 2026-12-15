@@ -49,12 +49,12 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -71,8 +71,7 @@ macro_rules! declare_source {
         }
 
         impl Event for $name {
-            const EVENT_TYPE: EventType =
-                EventType::new(Family::new("bind_all"), TypeName::new($type_name));
+            const EVENT_TYPE: &'static EventType = EventType::new(concat!("bind_all.", $type_name));
             type Codec = JsonCodec;
         }
     };
@@ -88,7 +87,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("bind_all"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("bind_all.Noted");
     type Codec = JsonCodec;
 }
 
@@ -96,6 +95,10 @@ impl Event for Noted {
 struct Reminder;
 
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -183,7 +186,7 @@ impl Saga for ThreeSourceSaga {
 
 // Helpers
 
-async fn append(store: &Journal, stream: &AggregateId, event_type: EventType, order: &str) {
+async fn append<E: Event>(store: &Journal, stream: &AggregateId, order: &str) {
     #[derive(Serialize)]
     struct Wire<'a> {
         order: &'a str,
@@ -191,14 +194,13 @@ async fn append(store: &Journal, stream: &AggregateId, event_type: EventType, or
     store
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type,
-                payload: serde_json::to_vec(&Wire { order })
+            vec![AppendingEvent::of::<E>(
+                1,
+                serde_json::to_vec(&Wire { order })
                     .map(Bytes::from)
                     .expect("encode an upstream record must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending an upstream record must succeed");
@@ -242,9 +244,9 @@ async fn binding_every_external_source_is_enough_even_with_a_deadline_declared()
     let placed_stream = AggregateId::new("bind-all-placed");
     let reserved_stream = AggregateId::new("bind-all-reserved");
     let shipped_stream = AggregateId::new("bind-all-shipped");
-    append(&journal, &placed_stream, Placed::EVENT_TYPE, ORDER).await;
-    append(&journal, &reserved_stream, Reserved::EVENT_TYPE, ORDER).await;
-    append(&journal, &shipped_stream, Shipped::EVENT_TYPE, ORDER).await;
+    append::<Placed>(&journal, &placed_stream, ORDER).await;
+    append::<Reserved>(&journal, &reserved_stream, ORDER).await;
+    append::<Shipped>(&journal, &shipped_stream, ORDER).await;
 
     let handled: Handled = Arc::new(Mutex::new(Vec::new()));
 

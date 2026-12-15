@@ -21,10 +21,11 @@ use bytes::Bytes;
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    Aggregate, AggregateProxy, Decider, Decision, Event, Latest, Never, Query, Snapshotable,
+    Aggregate, AggregateProxy, Decider, Decision, Event, Latest, Never, Query, Snapshot,
+    Snapshotable,
 };
 use nitinol_persistence::error::{AppendError, LoadError, OffsetError};
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, SagaOffsetSlot, Unprovided};
@@ -32,7 +33,7 @@ use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, Journal, OffsetScope, OffsetStore,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
@@ -58,6 +59,10 @@ pub const FIXTURE_LOCK: &str = "a fixture lock guards only a read or a push, so 
 
 pub struct DeliveryCodec;
 
+impl Format for DeliveryCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
+
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for DeliveryCodec {
     type Error = serde_json::Error;
 
@@ -80,8 +85,7 @@ pub struct Decided {
 }
 
 impl Event for Decided {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("delivery.host"), TypeName::new("Decided"));
+    const EVENT_TYPE: &'static EventType = EventType::new("delivery.host.Decided");
     type Codec = DeliveryCodec;
 }
 
@@ -93,8 +97,7 @@ impl Event for Decided {
 pub struct Noted;
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("delivery.host"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("delivery.host.Noted");
     type Codec = DeliveryCodec;
 }
 
@@ -104,8 +107,7 @@ impl Event for Noted {
 pub struct Triggered;
 
 impl Event for Triggered {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("delivery.host"), TypeName::new("Triggered"));
+    const EVENT_TYPE: &'static EventType = EventType::new("delivery.host.Triggered");
     type Codec = DeliveryCodec;
 }
 
@@ -121,8 +123,7 @@ pub struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("delivery.host"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("delivery.host.Recorded");
     type Codec = DeliveryCodec;
 }
 
@@ -265,17 +266,27 @@ impl Aggregate for Shelf {
     }
 }
 
-impl Snapshotable for Shelf {
-    type Snapshot = Vec<String>;
-    type Codec = DeliveryCodec;
+/// The operations a [`Shelf`] is checkpointed with. Transparent, so its bytes
+/// are the JSON array of the operations themselves.
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ShelfSnapshot(Vec<String>);
 
-    fn capture(&self) -> Vec<String> {
-        self.operations.clone()
+impl Snapshot for ShelfSnapshot {
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("delivery.host.ShelfSnapshot");
+    type Codec = DeliveryCodec;
+}
+
+impl Snapshotable for Shelf {
+    type Snapshot = ShelfSnapshot;
+
+    fn capture(&self) -> ShelfSnapshot {
+        ShelfSnapshot(self.operations.clone())
     }
 
-    fn recover(snapshot: Vec<String>) -> Self {
+    fn recover(snapshot: ShelfSnapshot) -> Self {
         Self {
-            operations: snapshot,
+            operations: snapshot.0,
         }
     }
 }
@@ -702,12 +713,11 @@ pub async fn append_decided_to(
     let outcome = journal
         .append(
             saga_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Decided>(
                 sequence,
-                event_type: Decided::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending a fixture row succeeds");
@@ -730,12 +740,11 @@ pub async fn append_row<E: Event + Serialize>(
     let outcome = store
         .append(
             stream,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<E>(
                 sequence,
-                event_type: E::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending a fixture row succeeds");

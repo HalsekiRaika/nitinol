@@ -4,7 +4,7 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::Journal;
-use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, LoadQuery, MaterializedPath};
+use nitinol_persistence::{AppendOutcome, AppendingEvent, LoadQuery, MaterializedPath, MediaType};
 
 use crate::fixture;
 use crate::under_test::StoreUnderTest;
@@ -18,7 +18,7 @@ use crate::under_test::StoreUnderTest;
 /// [`verify_under_concurrency`](crate::verify_under_concurrency).
 ///
 /// The clauses run in the order below, and the first one broken panics naming
-/// its OCC label.
+/// its label.
 pub async fn verify_deterministic<S: StoreUnderTest>(store: &S) {
     a_sequence_the_stream_already_holds_is_refused(store).await;
     a_sequence_repeated_within_one_batch_is_refused(store).await;
@@ -31,6 +31,7 @@ pub async fn verify_deterministic<S: StoreUnderTest>(store: &S) {
     a_prefix_no_stored_event_is_within_selects_nothing(store).await;
     the_head_reaches_every_acknowledged_append(store).await;
     nothing_lies_beyond_the_head(store).await;
+    each_row_comes_back_stating_the_envelope_it_was_appended_with(store).await;
 }
 
 /// OCC-1. A `(stream, sequence)` pair the stream already holds is refused, and
@@ -357,7 +358,7 @@ async fn a_prefix_and_a_position_select_the_events_satisfying_both<S: StoreUnder
 
     // The declaration's own path, then a family above it: a prefix is matched
     // on path boundaries, and the position condition holds under either.
-    for prefix in [fixture::FACT.to_path(), path("occ.conformance")] {
+    for prefix in [fixture::FACT.to_owned(), path("occ.conformance")] {
         let served = fixture::observe(
             &backend,
             LoadQuery::by_event_type_prefix(prefix.clone()).with_from_global(floor),
@@ -502,6 +503,64 @@ async fn nothing_lies_beyond_the_head<S: StoreUnderTest>(store: &S) {
     .await;
 }
 
+/// ENV-1. Every row comes back stating the content type and the revision it
+/// was appended with, unchanged.
+///
+/// Two envelopes are appended side by side, so a store that answered with one
+/// fixed value, or with the first row's for every row, is caught. The second
+/// one's content type carries upper-case letters and a parameter, which a store
+/// that parsed and re-wrote the string would lose, and its revision is past the
+/// first.
+async fn each_row_comes_back_stating_the_envelope_it_was_appended_with<S: StoreUnderTest>(
+    store: &S,
+) {
+    const CLAUSE: &str = "ENV-1";
+    const STREAM: &str = "occ.conformance.envelope";
+    const REVISED_CONTENT_TYPE: MediaType =
+        MediaType::new("application/vnd.Conformance.fact+json; charset=utf-8");
+    const REVISED_REVISION: u32 = 7;
+
+    let backend = store.bring_up().await;
+    let revised = AppendingEvent {
+        content_type: REVISED_CONTENT_TYPE,
+        revision: REVISED_REVISION,
+        ..fixture::fact(2, b"revised")
+    };
+    committed(
+        CLAUSE,
+        &backend,
+        STREAM,
+        vec![fixture::fact(1, b"first"), revised],
+    )
+    .await;
+
+    let envelopes: Vec<(u64, String, u32)> =
+        fixture::observe(&backend, LoadQuery::by_stream(STREAM))
+            .await
+            .into_iter()
+            .map(|event| (event.sequence, event.content_type, event.revision))
+            .collect();
+    let appended = vec![
+        (
+            1,
+            fixture::RAW_BYTES.as_str().to_owned(),
+            fixture::FIRST_REVISION,
+        ),
+        (
+            2,
+            REVISED_CONTENT_TYPE.as_str().to_owned(),
+            REVISED_REVISION,
+        ),
+    ];
+    assert_eq!(
+        envelopes, appended,
+        "{CLAUSE} is broken: the rows of {STREAM:?} were appended stating the content types and \
+         revisions {appended:?} and a load served them stating {envelopes:?}; a reader checks \
+         both against its declaration before decoding, so a row has to come back stating what \
+         it was appended with"
+    );
+}
+
 // Staging and judging a clause
 
 /// Every observable field of everything the store holds, in the order a load
@@ -515,7 +574,9 @@ struct Stored {
     stream_key: String,
     sequence: u64,
     global_sequence: u64,
-    event_type: EventType,
+    event_type: MaterializedPath,
+    content_type: String,
+    revision: u32,
     payload: Bytes,
     occurred_at: Timestamp,
 }
@@ -529,6 +590,8 @@ async fn content(backend: &Journal) -> Vec<Stored> {
             sequence: event.sequence,
             global_sequence: event.global_sequence,
             event_type: event.event_type,
+            content_type: event.content_type,
+            revision: event.revision,
             payload: event.payload,
             occurred_at: event.occurred_at,
         })

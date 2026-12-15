@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use bytes::Bytes;
 use nitinol_contract::{
-    Aggregate, Codec, Decider, Decision, Event, EventType, Family, Never, Query, TypeName,
+    Aggregate, Codec, Decider, Decision, Event, EventType, Format, MediaType, Never, Query,
 };
 
 // Fixture: a wallet that holds a balance and an optional label.
@@ -47,6 +47,10 @@ impl std::error::Error for MalformedWalletEvent {}
 const CREDITED: u8 = 1;
 const DEBITED: u8 = 2;
 const LABELLED: u8 = 3;
+
+impl Format for WalletEventCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<WalletEvent> for WalletEventCodec {
     type Error = MalformedWalletEvent;
@@ -94,8 +98,7 @@ impl Codec<WalletEvent> for WalletEventCodec {
 // `nitinol-macros`, and depending on it here would widen the dependency set the
 // scenario is about.
 impl Event for WalletEvent {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shop.wallet"), TypeName::new("WalletEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shop.wallet.WalletEvent");
 
     type Codec = WalletEventCodec;
 }

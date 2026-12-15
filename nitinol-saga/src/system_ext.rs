@@ -66,17 +66,20 @@ pub trait SagaSystemExt {
     /// ```compile_fail
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
     /// # use nitinol_persistence::store::InMemoryEventStore;
-    /// # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+    /// # use nitinol_persistence::{AggregateId, EventType};
     /// # use nitinol_runtime::ProcessSystem;
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSystemExt, Subscription};
     /// # struct DocCodec;
     /// # #[derive(Clone)] struct OrderPlaced;
     /// # #[derive(Clone)] struct ReservationRequested;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<OrderPlaced> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &OrderPlaced) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -88,11 +91,11 @@ pub trait SagaSystemExt {
     /// #     fn decode(_: &[u8]) -> Result<ReservationRequested, Self::Error> { Ok(ReservationRequested) }
     /// # }
     /// # impl Event for OrderPlaced {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("OrderPlaced"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.OrderPlaced");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for ReservationRequested {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("ReservationRequested"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.ReservationRequested");
     /// #     type Codec = DocCodec;
     /// # }
     /// # use nitinol::saga::SagaSubscribe;
@@ -123,17 +126,20 @@ pub trait SagaSystemExt {
     /// ```rust,no_run
     /// # use async_trait::async_trait;
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::system::EventSourceSystem;
     /// # use nitinol_eventsource::Event;
     /// # use nitinol_persistence::provider::PersistenceProvider;
     /// # use nitinol_persistence::store::InMemoryStore;
-    /// # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+    /// # use nitinol_persistence::{AggregateId, EventType};
     /// # use nitinol_runtime::ProcessSystem;
     /// # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSystemExt, Subscription};
     /// # struct DocCodec;
     /// # #[derive(Clone)] struct OrderPlaced;
     /// # #[derive(Clone)] struct ReservationRequested;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<OrderPlaced> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &OrderPlaced) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
@@ -145,11 +151,11 @@ pub trait SagaSystemExt {
     /// #     fn decode(_: &[u8]) -> Result<ReservationRequested, Self::Error> { Ok(ReservationRequested) }
     /// # }
     /// # impl Event for OrderPlaced {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("OrderPlaced"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.OrderPlaced");
     /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for ReservationRequested {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("ReservationRequested"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.ReservationRequested");
     /// #     type Codec = DocCodec;
     /// # }
     /// # use nitinol::saga::SagaSubscribe;

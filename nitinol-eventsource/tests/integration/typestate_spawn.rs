@@ -3,12 +3,13 @@ use bytes::Bytes;
 
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Aggregate, AggregateProps, Decider, Decision, Event, Never, ProjectionContext,
-    ProjectionId, Projector, ProjectorProps,
+    codec::{Codec, Format, MediaType},
+    Aggregate, AggregateProps, Decider, Decision, Event, Never, ProjectionContext, ProjectionId,
+    Projector, ProjectorProps,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: minimal aggregate
@@ -20,7 +21,7 @@ struct Counter;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Incremented");
 
     type Codec = IncrementedCodec;
 }
@@ -45,6 +46,10 @@ impl Decider<Increment> for Counter {
 // Fixtures: minimal codec
 
 struct IncrementedCodec;
+
+impl Format for IncrementedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for IncrementedCodec {
     type Error = std::convert::Infallible;

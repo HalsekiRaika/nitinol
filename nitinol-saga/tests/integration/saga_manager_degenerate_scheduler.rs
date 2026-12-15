@@ -25,11 +25,11 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -47,8 +47,7 @@ struct Trigger {
 }
 
 impl Event for Trigger {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.scheduler"), TypeName::new("Trigger"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.scheduler.Trigger");
     type Codec = JsonCodec;
 }
 
@@ -58,8 +57,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.scheduler"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.scheduler.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -73,6 +71,10 @@ struct Reminder {
 }
 
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -158,12 +160,11 @@ async fn append_trigger(store: &Journal, sequence: u64, trigger: Trigger) {
     store
         .append(
             UPSTREAM_KEY,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Trigger>(
                 sequence,
-                event_type: Trigger::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Trigger must succeed");

@@ -149,7 +149,7 @@ impl<S: Saga> SagaDeliveryProps<S> {
             // The key is persisted, so what it is derived from has to be
             // something the type itself fixes. The declared event type is: one
             // per saga type, and the same text in every build.
-            SagaDeliveryId::new(<S::Event as Event>::EVENT_TYPE.to_path().to_string())
+            SagaDeliveryId::new(<S::Event as Event>::EVENT_TYPE.as_str())
         });
 
         let mut handles: Vec<Box<dyn PartitionHandle>> = Vec::with_capacity(self.partitions.get());

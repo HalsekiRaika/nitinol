@@ -31,12 +31,20 @@ use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::{EventStore, InMemoryEventStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{
+    AggregateId, AppendingEvent, EventType, LoadQuery, MaterializedPath, MediaType,
+};
 
-fn make_event(sequence: u64, event_type: EventType, payload: &'static [u8]) -> AppendingEvent {
+fn make_event(
+    sequence: u64,
+    event_type: &'static EventType,
+    payload: &'static [u8],
+) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type,
+        content_type: MediaType::new("application/octet-stream"),
+        revision: 1,
         payload: Bytes::from_static(payload),
         occurred_at: Timestamp::now(),
     }
@@ -51,7 +59,7 @@ struct StoredEvent {
     stream_key: String,
     sequence: u64,
     global_sequence: u64,
-    event_type: EventType,
+    event_type: MaterializedPath,
     payload: Bytes,
     occurred_at: Timestamp,
 }
@@ -77,8 +85,8 @@ async fn observe(store: &InMemoryEventStore, query: LoadQuery) -> Vec<StoredEven
         .collect()
 }
 
-fn test_event_type() -> EventType {
-    EventType::new(Family::new(""), TypeName::new("TestEvent"))
+fn test_event_type() -> &'static EventType {
+    EventType::new("TestEvent")
 }
 
 /// OCC-1: appending a sequence already present in the stream is rejected.
@@ -135,7 +143,7 @@ async fn occ_1_intra_batch_duplicate_sequence_returns_sequence_conflict() {
 async fn occ_2_duplicate_genesis_append_preserves_first_write() {
     let store = InMemoryEventStore::default();
     let agg = AggregateId::new("agg-1");
-    let created = EventType::new(Family::new(""), TypeName::new("Created"));
+    let created = EventType::new("Created");
     let genesis = make_event(1, created, b"genesis-original");
     let genesis_occurred_at = genesis.occurred_at;
 
@@ -145,7 +153,7 @@ async fn occ_2_duplicate_genesis_append_preserves_first_write() {
         .expect("genesis append should succeed");
     let genesis_global_sequence = outcome.assigned_sequences[0];
 
-    let renamed = EventType::new(Family::new(""), TypeName::new("Renamed"));
+    let renamed = EventType::new("Renamed");
     let result = store
         .append(agg.borrow(), vec![make_event(1, renamed, b"genesis-retry")])
         .await;
@@ -167,7 +175,7 @@ async fn occ_2_duplicate_genesis_append_preserves_first_write() {
             stream_key: agg.as_str().to_owned(),
             sequence: 1,
             global_sequence: genesis_global_sequence,
-            event_type: created,
+            event_type: created.to_path(),
             payload: Bytes::from_static(b"genesis-original"),
             occurred_at: genesis_occurred_at,
         },

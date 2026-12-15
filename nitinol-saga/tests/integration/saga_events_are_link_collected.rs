@@ -4,8 +4,8 @@
 //!   Scenario: saga + Postgres works (the half that needs no database)
 //!     Given a binary that links nitinol-saga
 //!     When a registry is built from what was linked
-//!     Then every canonical path a saga journals resolves, so a load of that
-//!          stream restores it rather than failing with UnknownEventType
+//!     Then every canonical path a saga journals is found among its event
+//!          declarations, each as the declaration written down under it
 //! ```
 //!
 //! The three markers below are `pub(crate)`, so what is named here is the wire
@@ -22,15 +22,22 @@
 //! Each of those is one declaration written down as one path. Which arm of it a
 //! row holds is carried by the payload's `oneof`, so no path beneath a marker
 //! is ever written — and `no_path_beneath_a_marker_is_collected` pins that a
-//! registry answers for none.
+//! registry finds none.
+//!
+//! Each of those records is written by prost, so each entry names
+//! `application/protobuf` as its content type, at the first revision of its
+//! wire shape.
 //!
 //! Three declarations the saga used to carry are named there too, as the paths
-//! nothing owns any more. A registry that still answered for one of them would
-//! hand a 0.4 row to a reader, which is the opposite of what
+//! nothing owns any more. A registry that still listed one of them would claim
+//! a declaration for a 0.4 row, which is the opposite of what
 //! `saga_unknown_reserved_record_fails_fast.rs` settles: a stream holding one
-//! must refuse to load, not resolve.
+//! must refuse to load.
 
-use nitinol_persistence::__private::linked_event_registry;
+use nitinol_persistence::{
+    linked_registry, DeclarationKind, EventRegistry, EventRegistryEntry, MaterializedPath,
+    MediaType, EVENT_REGISTRY,
+};
 use nitinol_saga::SagaId;
 
 /// Every canonical path the saga writes onto a saga's own stream: one per
@@ -81,6 +88,14 @@ const PATHS_NO_DECLARATION_OWNS: &[&str] = &[
     "nitinol.saga.consumed_position.consumed",
 ];
 
+/// The event declaration the linked registry finds written down as `path`.
+fn event_declared_at(registry: &EventRegistry, path: &str) -> Option<&'static EventRegistryEntry> {
+    let path: MaterializedPath = path
+        .parse()
+        .expect("a fixture path parses as a materialized path");
+    registry.lookup(DeclarationKind::Event, &path)
+}
+
 #[test]
 fn every_event_type_a_saga_journals_is_collected_from_the_crate_that_declares_it() {
     // The saga crate has to be part of this binary for its entries to be
@@ -88,40 +103,39 @@ fn every_event_type_a_saga_journals_is_collected_from_the_crate_that_declares_it
     // unlinked crate and pass for the wrong reason.
     let _ = SagaId::new("saga.collection.probe");
 
-    let registry = linked_event_registry().expect(
+    let registry = linked_registry().expect(
         "a binary linking nitinol-saga and nothing that collides with it builds a registry",
     );
 
     let missing: Vec<&str> = JOURNALLED_PATHS
         .iter()
         .copied()
-        .filter(|path| registry.resolve(path).is_none())
+        .filter(|path| event_declared_at(registry, path).is_none())
         .collect();
 
     assert!(
         missing.is_empty(),
-        "a saga stream carries these paths, and every load of a stream holding one of them fails \
-         with UnknownEventType while the registry does not answer for it: {missing:?}"
+        "a saga stream carries these paths, and the registry does not list a declaration for \
+         them: {missing:?}"
     );
 }
 
 #[test]
-fn a_collected_saga_path_resolves_to_the_event_type_that_is_written_under_it() {
+fn a_collected_saga_path_is_found_as_the_declaration_written_under_it() {
     let _ = SagaId::new("saga.collection.probe");
 
-    let registry = linked_event_registry().expect(
+    let registry = linked_registry().expect(
         "a binary linking nitinol-saga and nothing that collides with it builds a registry",
     );
 
     for path in JOURNALLED_PATHS {
-        let restored = registry
-            .resolve(path)
+        let found = event_declared_at(registry, path)
             .unwrap_or_else(|| panic!("{path} is journalled by the saga and must be collected"));
         assert_eq!(
-            restored.to_path().to_string(),
+            found.path().to_path().to_string(),
             *path,
-            "a path resolves to the event type stored under it, not to a neighbour: a marker \
-             restored as a sibling declaration is a record handed to the wrong reader"
+            "a path finds the declaration written down under it, not a neighbour: a marker found \
+             as a sibling declaration is a record attributed to the wrong declaration"
         );
     }
 }
@@ -130,20 +144,47 @@ fn a_collected_saga_path_resolves_to_the_event_type_that_is_written_under_it() {
 fn no_path_beneath_a_marker_is_collected() {
     let _ = SagaId::new("saga.collection.probe");
 
-    let registry = linked_event_registry().expect(
+    let registry = linked_registry().expect(
         "a binary linking nitinol-saga and nothing that collides with it builds a registry",
     );
 
     let claimed: Vec<&str> = PATHS_NO_DECLARATION_OWNS
         .iter()
         .copied()
-        .filter(|path| registry.resolve(path).is_some())
+        .filter(|path| event_declared_at(registry, path).is_some())
         .collect();
 
     assert!(
         claimed.is_empty(),
         "a framework record is one declaration written down as one path, and the arm it holds is \
-         carried by its payload; a registry answering for these would give a second identity to a \
+         carried by its payload; a registry listing these would give a second identity to a \
          record that has one — or revive a declaration this version withdrew: {claimed:?}"
     );
+}
+
+#[test]
+fn every_saga_record_declares_the_protobuf_format_at_its_first_revision() {
+    let _ = SagaId::new("saga.collection.probe");
+
+    let linked: &[EventRegistryEntry] = &EVENT_REGISTRY;
+    for path in JOURNALLED_PATHS {
+        let declared: Vec<&EventRegistryEntry> = linked
+            .iter()
+            .filter(|entry| entry.path().to_path().to_string() == *path)
+            .collect();
+        let [entry] = declared[..] else {
+            panic!(
+                "{path} is one declaration and places one entry, and {} were linked",
+                declared.len()
+            )
+        };
+
+        assert_eq!(entry.kind(), DeclarationKind::Event, "{path}");
+        assert_eq!(entry.revision(), 1, "{path}");
+        assert_eq!(
+            entry.content_type(),
+            MediaType::new("application/protobuf"),
+            "{path} is a prost record, and its entry names the format it is written in"
+        );
+    }
 }

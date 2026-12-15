@@ -51,11 +51,6 @@ nitinol-store-conformance = { path = "../../nitinol-store-conformance" }
 # for its own compilation would invert the layering this workspace keeps.
 nitinol-eventsource = { path = "../../nitinol-eventsource" }
 nitinol-runtime = { path = "../../nitinol-runtime" }
-# The contract tests declare their event types the way a user's crate does —
-# by placing entries in the collection slice. `#[derive(Event)]` writes that
-# for a user, but the derive lives behind the umbrella crate, which this
-# provider cannot depend on, so the tests place their entries by hand.
-linkme = "0.3"
 futures-core = "0.3"
 futures-util = "0.3"
 # `sync` and `time` are what the offset clauses need: a rendezvous that

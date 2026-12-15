@@ -30,11 +30,12 @@ use bytes::Bytes;
 
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Aggregate, AggregateProps, Decider, Decision, Event, Never, Query,
+    codec::{Codec, Format, MediaType},
+    Aggregate, AggregateProps, Decider, Decision, Event, Never, Query,
 };
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryEventStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 use futures_util::TryStreamExt;
@@ -50,7 +51,7 @@ struct Counter {
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Incremented");
 
     type Codec = PassThroughCodec;
 }
@@ -85,6 +86,10 @@ impl Query<GetCount> for Counter {
 }
 
 struct PassThroughCodec;
+
+impl Format for PassThroughCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for PassThroughCodec {
     type Error = std::convert::Infallible;

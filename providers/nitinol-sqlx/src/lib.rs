@@ -30,6 +30,26 @@
 //! binary linked. `#[derive(Event)]` writes that declaration for a domain type,
 //! and the framework writes it for the records it journals itself.
 //!
+//! # What a row states
+//!
+//! Every journal row carries `content_type` — the media type its payload is
+//! written in — and `revision` — the revision of the declaration's wire shape
+//! it is written at — beside its `event_type`. A reader in any language can
+//! therefore choose a decoder from those two columns alone, without the Rust
+//! declaration in hand. A snapshot row carries the same two and the
+//! `snapshot_type` path of the value it holds.
+//!
+//! Migration 5 adds those columns as required, with no default, so it fails on
+//! a table that already holds rows. Before upgrading such a database, move the
+//! journal's rows aside and empty the journal and snapshot tables, run
+//! `migrate`, and put the journal's rows back with `content_type` and
+//! `revision` filled `event_type` by `event_type` — the content type that
+//! event's codec writes in and the revision its declaration is at. A row whose
+//! format nobody can state gets `application/octet-stream` and revision 1;
+//! reading it then stops with a content type mismatch instead of decoding
+//! bytes under a guess. Snapshots need no backfill: they are a cache, and the
+//! aggregates replay from their events.
+//!
 //! The pool is the caller's. The concurrency the store is judged on is the
 //! concurrency the pool allows, so how many connections a deployment gives it —
 //! and how it authenticates — stays a decision this crate does not make. `sqlx`
@@ -118,17 +138,24 @@
 //! key share a stream: their sequence numbers collide and each refuses the
 //! other's appends.
 //!
-//! # What a collected event type is for
+//! # What a loaded event type is
 //!
-//! Every component of an [`EventType`](nitinol_persistence::EventType) is a
-//! `&'static str`, so a path read out of a column cannot become one again
-//! without leaking the string it was read into.
-//! [`EventRegistry`](nitinol_persistence::EventRegistry) is the way out, and
-//! what it answers for is gathered by the linker out of
-//! [`EVENT_REGISTRY`](nitinol_persistence::EVENT_REGISTRY). A row carrying a
-//! path nothing collected fails its load as [`UnknownEventType`] rather than
-//! being passed over — see `EVENT_REGISTRY` for the one way collection comes up
-//! short, a crate dropped from the link.
+//! The event type column is parsed into a
+//! [`MaterializedPath`](nitinol_persistence::MaterializedPath), the owned form
+//! of an [`EventType`](nitinol_persistence::EventType), once, at the store's
+//! boundary, and a loaded row carries that path. An append writes a
+//! declaration's path as it is, so the column holds the text the declaration
+//! spells. A row of a type this binary does not declare is loaded as it is;
+//! knowing a type is the job of a typed read, which keeps the rows whose path
+//! equals the one the type it reads declares, and of a projector's table of
+//! handlers — not of the store. A column that is not a
+//! path at all fails that row's load as [`MalformedEventType`], and the rows
+//! around it are still served.
+//!
+//! The declarations this binary linked
+//! ([`linked_registry`](nitinol_persistence::linked_registry)) are consulted by
+//! [`PostgresEventStore::new`] only to refuse two of one kind claiming one
+//! path; no row is restored through them.
 
 #![warn(missing_docs)]
 
@@ -137,8 +164,8 @@ mod postgres;
 
 #[cfg(feature = "postgres")]
 pub use self::postgres::{
-    OffsetConflict, PostgresEventStore, PostgresOffsetStore, PostgresSnapshotStore, PostgresStore,
-    UnknownEventType,
+    MalformedEventType, OffsetConflict, PostgresEventStore, PostgresOffsetStore,
+    PostgresSnapshotStore, PostgresStore,
 };
 
 /// The `sqlx` this crate links, so a caller builds the pool it is handed

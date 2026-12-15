@@ -23,13 +23,15 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use nitinol_eventsource::{
-    codec::Codec, system::EventSourceSystem, Aggregate, Decider, Decision, Event, Latest, Never,
-    ProjectionContext, ProjectionId, Projector, ProjectorProps, Query, Snapshotable,
+    codec::{Codec, Format, MediaType},
+    system::EventSourceSystem,
+    Aggregate, Decider, Decision, Event, Latest, Never, ProjectionContext, ProjectionId, Projector,
+    ProjectorProps, Query, Snapshot, Snapshotable,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore, InMemorySnapshotStore};
 use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, PersistedSnapshot, TypeName,
+    AggregateId, AppendingEvent, EventType, LoadQuery, MaterializedPath, PersistedSnapshot,
 };
 use nitinol_runtime::ProcessSystem;
 
@@ -39,8 +41,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new(""), TypeName::new("SysIntIncremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("SysIntIncremented");
 
     type Codec = JsonCodec;
 }
@@ -77,17 +78,26 @@ impl Aggregate for CounterWithSnapshot {
     }
 }
 
-impl Snapshotable for CounterWithSnapshot {
-    type Snapshot = u64;
+/// What a [`CounterWithSnapshot`] is captured as: its value, serialised as the
+/// bare number.
+#[derive(Serialize, Deserialize)]
+struct CounterWithSnapshotSnapshot(u64);
+
+impl Snapshot for CounterWithSnapshotSnapshot {
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("SysIntCounterWithSnapshotSnapshot");
 
     type Codec = JsonCodec;
+}
 
-    fn capture(&self) -> u64 {
-        self.value
+impl Snapshotable for CounterWithSnapshot {
+    type Snapshot = CounterWithSnapshotSnapshot;
+
+    fn capture(&self) -> CounterWithSnapshotSnapshot {
+        CounterWithSnapshotSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: CounterWithSnapshotSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 
@@ -137,9 +147,13 @@ impl Query<GetCount> for CounterWithSnapshot {
 /// Unit-struct codec backed by serde_json.
 /// Implements Codec<E> for any E that is Serialize + DeserializeOwned.
 ///
-/// Never constructed: it is named by `Incremented` and `CounterWithSnapshot`
-/// at the type level, and every call goes through its associated functions.
+/// Never constructed: it is named by `Incremented` and
+/// `CounterWithSnapshotSnapshot` at the type level, and every call goes through its associated functions.
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -247,10 +261,11 @@ async fn spawn_aggregate_creates_working_aggregate_proxy() {
         .try_collect()
         .await
         .expect("collect must succeed");
-    let event_types: Vec<EventType> = loaded.into_iter().map(|event| event.event_type).collect();
+    let event_types: Vec<MaterializedPath> =
+        loaded.into_iter().map(|event| event.event_type).collect();
     assert_eq!(
         event_types,
-        vec![Incremented::EVENT_TYPE],
+        vec![Incremented::EVENT_TYPE.to_path()],
         "the accepted command's fact must have reached the stream"
     );
 }
@@ -372,14 +387,13 @@ async fn projector_props_decode_through_the_codec_each_event_names() {
     event_store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: EventType::new(Family::new(""), TypeName::new("SysIntIncremented")),
-                payload: serde_json::to_vec(&Incremented).map(Bytes::from).expect(
+            vec![AppendingEvent::of::<Incremented>(
+                1,
+                serde_json::to_vec(&Incremented).map(Bytes::from).expect(
                     "Incremented is a plain Serialize unit struct, so JSON encoding cannot fail",
                 ),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append must succeed");
@@ -441,6 +455,9 @@ async fn snapshot_roundtrip_via_event_source_system() {
             sequence: 7,
             payload: snapshot_payload,
             created_at: jiff::Timestamp::now(),
+            snapshot_type: CounterWithSnapshotSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: JsonCodec::CONTENT_TYPE.as_str().to_owned(),
+            revision: CounterWithSnapshotSnapshot::REVISION,
         })
         .await
         .expect("save snapshot must succeed");

@@ -7,7 +7,7 @@
 //! directions.
 
 use super::common;
-use common::{encode_lifecycle_ended, JsonCodec, LIFECYCLE_MARKER};
+use common::{encode_lifecycle_ended, JsonCodec, FRAMEWORK_RECORD_CONTENT_TYPE, LIFECYCLE_MARKER};
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,7 +25,7 @@ use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, InMemoryStore, Journal,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
@@ -47,8 +47,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.cursor"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.cursor.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -58,10 +57,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("mgr.cursor"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.cursor.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -273,12 +269,11 @@ async fn append_order_placed(
     store
         .append(
             upstream_key.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");
@@ -292,6 +287,8 @@ async fn seed_ended_fact(store: &Journal, saga_id: &SagaId, sequence: u64) {
             vec![AppendingEvent {
                 sequence,
                 event_type: LIFECYCLE_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_lifecycle_ended(),
                 occurred_at: jiff::Timestamp::now(),
             }],

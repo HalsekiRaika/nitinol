@@ -1,0 +1,55 @@
+{
+  "kind": "event",
+  "path": "conformance.ledger.fact",
+  "revision": 1,
+  "content_type": "application/octet-stream",
+  "shape_sha256": "d8f0986dce5ed65f2d5eadbec69eee8a6a671930cb0c23513b585c1d39491663",
+  "shape": {
+    "node": "enum",
+    "variants": [
+      {
+        "name": "Opened",
+        "fields": [
+          {
+            "name": "holder",
+            "type": {
+              "node": "type",
+              "path": "alloc::string::String"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Credited",
+        "fields": [
+          {
+            "name": "amount",
+            "type": {
+              "node": "prim",
+              "name": "u64"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Debited",
+        "fields": [
+          {
+            "name": "amount",
+            "type": {
+              "node": "prim",
+              "name": "u64"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "info": {
+    "type": "nitinol_conformance::fixture::event::LedgerEvent",
+    "codec": "nitinol_conformance::fixture::event::LedgerCodec",
+    "crate": "nitinol_conformance",
+    "serialize": "absent",
+    "deserialize": "absent"
+  }
+}

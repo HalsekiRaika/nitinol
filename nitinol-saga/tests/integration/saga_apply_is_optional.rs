@@ -46,9 +46,7 @@ use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription};
 
@@ -60,8 +58,7 @@ struct Requested {
 }
 
 impl Event for Requested {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("apply_optional"), TypeName::new("Requested"));
+    const EVENT_TYPE: &'static EventType = EventType::new("apply_optional.Requested");
     type Codec = JsonCodec;
 }
 
@@ -71,8 +68,7 @@ struct Translated {
 }
 
 impl Event for Translated {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("apply_optional"), TypeName::new("Translated"));
+    const EVENT_TYPE: &'static EventType = EventType::new("apply_optional.Translated");
     type Codec = JsonCodec;
 }
 
@@ -119,16 +115,15 @@ async fn append_requested(store: &Journal, stream: &AggregateId, sequence: u64, 
     store
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Requested>(
                 sequence,
-                event_type: Requested::EVENT_TYPE,
-                payload: serde_json::to_vec(&Requested {
+                serde_json::to_vec(&Requested {
                     order: order.to_owned(),
                 })
                 .map(Bytes::from)
                 .expect("encode Requested must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Requested must succeed");

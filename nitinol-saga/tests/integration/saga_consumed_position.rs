@@ -83,7 +83,8 @@ use super::common;
 use super::manager_offsets;
 use common::{
     decode_consumed_fact, encode_consumed_fact, lifecycle_kind_of, readable_consumed_fact_of,
-    ConsumedFactPayload, JsonCodec, LifecycleKind, CONSUMED_MARKER, SCHEDULE_MARKER,
+    ConsumedFactPayload, JsonCodec, LifecycleKind, CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE,
+    SCHEDULE_MARKER,
 };
 use manager_offsets::manager_scope;
 
@@ -96,7 +97,7 @@ use bytes::Bytes;
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::error::{AppendError, LoadError};
@@ -106,7 +107,7 @@ use nitinol_persistence::store::{
     OffsetStore,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::ProcessSystem;
@@ -123,10 +124,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("consumed_position"),
-        TypeName::new("OrderPlaced"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("consumed_position.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -136,10 +134,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("consumed_position"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("consumed_position.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -161,6 +156,10 @@ enum Observed {
 struct Reminder;
 
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -406,7 +405,7 @@ impl Saga for SchedulingSaga {
 #[derive(Clone, Debug)]
 struct RecordedEvent {
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
     payload: Bytes,
     occurred_at: jiff::Timestamp,
 }
@@ -722,12 +721,11 @@ async fn append_order_placed(store: &Journal, source: &AggregateId, sequence: u6
     store
         .append(
             source.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");
@@ -739,7 +737,7 @@ async fn seed_saga_row(
     store: &Journal,
     saga_id: &SagaId,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
     payload: Bytes,
 ) {
     store
@@ -748,6 +746,8 @@ async fn seed_saga_row(
             vec![AppendingEvent {
                 sequence,
                 event_type,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload,
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -800,12 +800,11 @@ async fn append_corrupt_order_placed(store: &Journal, source: &AggregateId, sequ
     store
         .append(
             source.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
-                payload: Bytes::from_static(b"NOT-VALID-JSON"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                Bytes::from_static(b"NOT-VALID-JSON"),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append corrupt OrderPlaced must succeed");
@@ -925,7 +924,7 @@ async fn wait_until_gone(ps: &ProcessSystem, pid: Pid) {
 async fn wait_for_saga_rows(
     store: &Journal,
     saga_id: &SagaId,
-    event_type: EventType,
+    event_type: &'static EventType,
     expected: usize,
 ) -> Vec<LoadedEvent> {
     let deadline = std::time::Instant::now() + BARRIER_TIMEOUT;

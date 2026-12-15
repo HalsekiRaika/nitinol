@@ -19,7 +19,7 @@
 
 use bytes::Bytes;
 use jiff::Timestamp;
-use nitinol_persistence::{AppendingEvent, EventType};
+use nitinol_persistence::{AppendingEvent, EventType, MediaType};
 
 use crate::error::SystemEventDecodeError;
 
@@ -36,7 +36,14 @@ pub trait SystemEvent: Sized {
     /// An enum implementor is written down under this one path too: which case
     /// a value holds is carried by the bytes [`Self::encode`] writes, and
     /// [`Self::decode`] is what reads it back.
-    const EVENT_TYPE: EventType;
+    const EVENT_TYPE: &'static EventType;
+
+    /// The content type [`Self::encode`] writes in, which every row of this
+    /// record states and a reader checks before [`Self::decode`] is reached.
+    const CONTENT_TYPE: MediaType;
+
+    /// The revision of this record's wire shape every row states.
+    const REVISION: u32 = 1;
 
     fn encode(&self) -> Bytes;
 
@@ -45,7 +52,8 @@ pub trait SystemEvent: Sized {
     /// The row this record is written down as, at `sequence` and `occurred_at`.
     ///
     /// Everything else the row carries is settled by the record itself — the
-    /// identity it declares and the bytes it writes — so it builds its own row
+    /// identity, content type and revision it declares and the bytes it
+    /// writes — so it builds its own row
     /// rather than the row being assembled again at each place a marker is
     /// appended.  `sequence` and `occurred_at` are the machine's coordinates
     /// and stay the caller's: only the caller knows the position it holds on
@@ -58,6 +66,8 @@ pub trait SystemEvent: Sized {
         AppendingEvent {
             sequence,
             event_type: Self::EVENT_TYPE,
+            content_type: Self::CONTENT_TYPE,
+            revision: Self::REVISION,
             payload: self.encode(),
             occurred_at,
         }

@@ -21,7 +21,7 @@ use crate::snapshot::PersistedSnapshot;
 /// what a third-party implementation may rely on — the incidental behaviour of
 /// any particular backend is not part of the interface — and they change only
 /// as the crate's version does.  Each clause carries a stable label (`SNAP-1` …
-/// `SNAP-4`).
+/// `SNAP-4`, and `ENV-2`).
 ///
 /// Two executable records share those labels.
 /// `nitinol-persistence/tests/snapshot_store.rs` exercises
@@ -97,6 +97,20 @@ use crate::snapshot::PersistedSnapshot;
 /// each load answers with its own.
 ///
 /// Fixed by the suite's `one_aggregates_snapshot_is_never_anothers`.
+///
+/// # ENV-2: a snapshot states what it was saved stating
+///
+/// What one `save` wrote is read back by `load_latest` with the
+/// `snapshot_type`, the `content_type` and the `revision` it was saved with,
+/// unchanged: the path as the same path, the content type as the same string
+/// and the revision as the same number.
+///
+/// An activation compares the three with the snapshot value it recovers into
+/// and treats a snapshot that differs as absent, so a store that changed any
+/// of them would have every snapshot ignored, or one recovered into a value it
+/// was not written as.
+///
+/// Fixed by the suite's `a_snapshot_comes_back_stating_the_envelope_it_was_saved_with`.
 #[async_trait]
 pub trait SnapshotStore: SnapshotStoreClone + Send + Sync {
     /// Stores `snapshot` as the state of its aggregate at its `sequence`.

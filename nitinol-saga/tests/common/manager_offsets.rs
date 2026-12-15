@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use nitinol_eventsource::Event;
 use nitinol_persistence::error::{AppendError, LoadError};
 use nitinol_persistence::store::{EventStore, EventStream, InMemoryEventStore, OffsetScope};
-use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
@@ -49,7 +49,7 @@ pub const MANAGER_PART: &str = "saga-manager";
 /// the name alone, which is what makes the key one-to-one in (identifier,
 /// source). The key persists across releases, so it is written out here rather
 /// than derived from anything the crate exposes.
-pub fn manager_scope(host_id: &str, source: EventType, partition: usize) -> OffsetScope {
+pub fn manager_scope(host_id: &str, source: &'static EventType, partition: usize) -> OffsetScope {
     OffsetScope::framework_owned(
         MANAGER_PART,
         &format!("{}:{}:{}", host_id.len(), host_id, source.to_path()),
@@ -91,8 +91,7 @@ pub struct Placed {
 }
 
 impl Event for Placed {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("manager.offset"), TypeName::new("Placed"));
+    const EVENT_TYPE: &'static EventType = EventType::new("manager.offset.Placed");
     type Codec = DeliveryCodec;
 }
 
@@ -104,8 +103,7 @@ pub struct Shipped {
 }
 
 impl Event for Shipped {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("manager.offset"), TypeName::new("Shipped"));
+    const EVENT_TYPE: &'static EventType = EventType::new("manager.offset.Shipped");
     type Codec = DeliveryCodec;
 }
 
@@ -115,8 +113,7 @@ impl Event for Shipped {
 pub struct Acted;
 
 impl Event for Acted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("manager.offset"), TypeName::new("Acted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("manager.offset.Acted");
     type Codec = DeliveryCodec;
 }
 

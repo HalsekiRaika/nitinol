@@ -1,6 +1,6 @@
 //! Errors returned by aggregate references and codecs.
 
-use nitinol_persistence::error::{AppendError, SnapshotError};
+use nitinol_persistence::error::{AppendError, LoadError, SnapshotError};
 
 /// Error produced when decoding a [`crate::SystemEvent`] payload fails.
 ///
@@ -30,6 +30,13 @@ pub enum CodecError {
     /// The codec could not decode the payload.
     #[error("decode error: {0}")]
     Decode(Box<dyn std::error::Error + Send + Sync>),
+    /// A stored row could not be read back as the type that reads it.
+    ///
+    /// The row's own classification is kept: a row of another content type or
+    /// of another revision is told apart from one whose bytes its codec could
+    /// not read, and each names the row it is about.
+    #[error("stored row could not be read: {0}")]
+    Row(LoadError),
 }
 
 /// Error produced while writing the facts of an accepted decision to the stream.

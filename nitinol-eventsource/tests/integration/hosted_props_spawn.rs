@@ -60,8 +60,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use nitinol_eventsource::{
-    codec::Codec, system::EventSourceSystem, Aggregate, AggregateProps, Decider, Decision, Event,
-    Never, ProjectionContext, ProjectionId, Projector, Query,
+    codec::{Codec, Format, MediaType},
+    system::EventSourceSystem,
+    Aggregate, AggregateProps, Decider, Decision, Event, Never, ProjectionContext, ProjectionId,
+    Projector, Query,
 };
 use nitinol_persistence::provider::{
     CustomStore, PersistenceProvider, ProjectionOffsetSlot, Store,
@@ -69,12 +71,16 @@ use nitinol_persistence::provider::{
 use nitinol_persistence::store::{
     InMemoryEventStore, InMemoryOffsetStore, InMemoryStore, Journal, OffsetScope, OffsetStore,
 };
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -92,8 +98,7 @@ impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("hosted.props"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("hosted.props.Incremented");
 
     type Codec = JsonCodec;
 }

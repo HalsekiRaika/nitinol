@@ -69,17 +69,15 @@ use bytes::Bytes;
 use futures_util::TryStreamExt;
 use jiff::Timestamp;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::{ContingentSystem, EventSourceSystem};
 use nitinol_eventsource::{
     Aggregate, AggregateProxy, AskError, Decider, Decision, Event, ExecError, Latest, Never, Query,
-    Retryability, SnapshotSaveError, Snapshotable, TellError,
+    Retryability, Snapshot, SnapshotSaveError, Snapshotable, TellError,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Store};
 use nitinol_persistence::store::{Album, EventStore, InMemoryEventStore, InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, PersistedSnapshot, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, PersistedSnapshot};
 use nitinol_runtime::ProcessSystem;
 
 // Fixture: the event and its codec.
@@ -96,6 +94,10 @@ impl IncrementedCodec {
 #[derive(Debug, thiserror::Error)]
 #[error("payload is not an event record")]
 struct NotAnEvent;
+
+impl Format for IncrementedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for IncrementedCodec {
     type Error = NotAnEvent;
@@ -114,10 +116,7 @@ impl Codec<Incremented> for IncrementedCodec {
 }
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("contingent.system"),
-        TypeName::new("Incremented"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("contingent.system.Incremented");
 
     type Codec = IncrementedCodec;
 }
@@ -134,19 +133,24 @@ impl CounterSnapshotCodec {
 #[error("payload is not a `snap/` record")]
 struct NotASnapshot;
 
-impl Codec<u64> for CounterSnapshotCodec {
+impl Format for CounterSnapshotCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<CounterSnapshot> for CounterSnapshotCodec {
     type Error = NotASnapshot;
 
-    fn encode(value: &u64) -> Result<Bytes, Self::Error> {
+    fn encode(value: &CounterSnapshot) -> Result<Bytes, Self::Error> {
         let mut out = Vec::from(Self::TAG);
-        out.extend_from_slice(&value.to_be_bytes());
+        out.extend_from_slice(&value.0.to_be_bytes());
         Ok(Bytes::from(out))
     }
 
-    fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<CounterSnapshot, Self::Error> {
         let body = payload.strip_prefix(Self::TAG).ok_or(NotASnapshot)?;
         body.try_into()
             .map(u64::from_be_bytes)
+            .map(CounterSnapshot)
             .map_err(|_| NotASnapshot)
     }
 }
@@ -167,16 +171,23 @@ impl Aggregate for Counter {
     }
 }
 
-impl Snapshotable for Counter {
-    type Snapshot = u64;
-    type Codec = CounterSnapshotCodec;
+/// What a [`Counter`] is captured as: its value.
+struct CounterSnapshot(u64);
 
-    fn capture(&self) -> u64 {
-        self.value
+impl Snapshot for CounterSnapshot {
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("contingent.system.CounterSnapshot");
+    type Codec = CounterSnapshotCodec;
+}
+
+impl Snapshotable for Counter {
+    type Snapshot = CounterSnapshot;
+
+    fn capture(&self) -> CounterSnapshot {
+        CounterSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: CounterSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 
@@ -259,9 +270,12 @@ fn a_snapshot(aggregate_id: &AggregateId, sequence: u64, value: u64) -> Persiste
     PersistedSnapshot {
         aggregate_id: aggregate_id.clone(),
         sequence,
-        payload: <CounterSnapshotCodec as Codec<u64>>::encode(&value)
+        payload: <CounterSnapshotCodec as Codec<CounterSnapshot>>::encode(&CounterSnapshot(value))
             .expect("the fixture snapshot codec writes every value"),
         created_at: Timestamp::now(),
+        snapshot_type: CounterSnapshot::SNAPSHOT_TYPE.to_path(),
+        content_type: CounterSnapshotCodec::CONTENT_TYPE.as_str().to_owned(),
+        revision: CounterSnapshot::REVISION,
     }
 }
 
@@ -287,12 +301,11 @@ async fn append_through(journal: &Journal, key: &AggregateId, sequence: u64) {
     journal
         .append(
             key.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Incremented>(
                 sequence,
-                event_type: Incremented::EVENT_TYPE,
-                payload: Bytes::from_static(IncrementedCodec::TAG),
-                occurred_at: Timestamp::now(),
-            }],
+                Bytes::from_static(IncrementedCodec::TAG),
+                Timestamp::now(),
+            )],
         )
         .await
         .expect("appending through a journal succeeds");
@@ -301,11 +314,12 @@ async fn append_through(journal: &Journal, key: &AggregateId, sequence: u64) {
 /// Append `count` increments to `id`'s stream through the backend handle.
 async fn seed_increments(events: &InMemoryEventStore, id: &AggregateId, count: u64) {
     let facts = (1..=count)
-        .map(|sequence| AppendingEvent {
-            sequence,
-            event_type: Incremented::EVENT_TYPE,
-            payload: Bytes::from_static(IncrementedCodec::TAG),
-            occurred_at: Timestamp::now(),
+        .map(|sequence| {
+            AppendingEvent::of::<Incremented>(
+                sequence,
+                Bytes::from_static(IncrementedCodec::TAG),
+                Timestamp::now(),
+            )
         })
         .collect();
     events

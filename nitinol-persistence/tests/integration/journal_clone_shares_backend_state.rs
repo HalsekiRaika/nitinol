@@ -41,15 +41,17 @@ use jiff::Timestamp;
 use nitinol_persistence::error::{AppendError, LoadError};
 use nitinol_persistence::store::{EventStore, EventStream, InMemoryEventStore, Journal};
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent, MediaType,
 };
 
-const A_FACT: EventType = EventType::new(Family::new("journal.clone"), TypeName::new("Fact"));
+const A_FACT: &EventType = EventType::new("journal.clone.Fact");
 
 fn a_fact(sequence: u64) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type: A_FACT,
+        content_type: MediaType::new("application/octet-stream"),
+        revision: 1,
         payload: Bytes::from_static(b"payload"),
         occurred_at: Timestamp::now(),
     }

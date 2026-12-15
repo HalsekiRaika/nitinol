@@ -41,7 +41,10 @@
 //! Run with: `cargo test -p nitinol-saga --test integration saga_deadline_pending_view::`.
 
 use super::common;
-use common::{encode_consumed_fact, encode_schedule_scheduled, CONSUMED_MARKER, SCHEDULE_MARKER};
+use common::{
+    encode_consumed_fact, encode_schedule_scheduled, CONSUMED_MARKER,
+    FRAMEWORK_RECORD_CONTENT_TYPE, SCHEDULE_MARKER,
+};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -52,7 +55,7 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::error::{AppendError, LoadError};
@@ -60,7 +63,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider, SagaOffset
 use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, InMemoryStore, Journal,
 };
-use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, PendingDeadline, Saga, SagaContext, SagaEffect, SagaId,
@@ -70,6 +73,10 @@ use nitinol_saga::{
 // Domain
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de> + 'static> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -96,8 +103,7 @@ struct ProbeSet {
 }
 
 impl Event for Probe {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_view"), TypeName::new("Probe"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_view.Probe");
     type Codec = JsonCodec;
 }
 
@@ -107,8 +113,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_view"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_view.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -118,6 +123,10 @@ struct Reminder {
 }
 
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -271,14 +280,13 @@ async fn append_probe(store: &Journal, sequence: u64, set: Option<(&str, u64)>) 
     store
         .append(
             UPSTREAM,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Probe>(
                 sequence,
-                event_type: Probe::EVENT_TYPE,
-                payload: serde_json::to_vec(&probe)
+                serde_json::to_vec(&probe)
                     .map(Bytes::from)
                     .expect("encode Probe must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Probe must succeed");
@@ -302,6 +310,8 @@ async fn seed_scheduled(
             vec![AppendingEvent {
                 sequence,
                 event_type: SCHEDULE_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_schedule_scheduled(
                     saga_id,
                     &TimerName::new(name),
@@ -395,6 +405,8 @@ async fn seed_an_inert_boot_probe(journal: &Journal, saga_id: &SagaId, saga_sequ
             vec![AppendingEvent {
                 sequence: saga_sequence,
                 event_type: CONSUMED_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_consumed_fact(UPSTREAM, 1, &Probe::EVENT_TYPE.to_string()),
                 occurred_at: jiff::Timestamp::now(),
             }],

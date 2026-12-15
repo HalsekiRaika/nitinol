@@ -24,11 +24,12 @@ use tokio::sync::Notify;
 
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Event, ProjectionContext, ProjectionId, Projector, ProjectorProps,
+    codec::{Codec, Format, MediaType},
+    Event, ProjectionContext, ProjectionId, Projector, ProjectorProps,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Minimal Ping fixture
@@ -37,12 +38,16 @@ use nitinol_runtime::ProcessSystem;
 struct PingEvent;
 
 impl Event for PingEvent {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("PingEvent"));
+    const EVENT_TYPE: &'static EventType = EventType::new("PingEvent");
 
     type Codec = PingCodec;
 }
 
 struct PingCodec;
+
+impl Format for PingCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<PingEvent> for PingCodec {
     type Error = std::convert::Infallible;
@@ -114,12 +119,11 @@ async fn projector_catches_up_via_the_journal_it_was_wired_over() {
         store
             .append(
                 agg_id.as_str(),
-                vec![AppendingEvent {
-                    sequence: seq,
-                    event_type: EventType::new(Family::new(""), TypeName::new("PingEvent")),
-                    payload: Bytes::new(),
-                    occurred_at: jiff::Timestamp::now(),
-                }],
+                vec![AppendingEvent::of::<PingEvent>(
+                    seq,
+                    Bytes::new(),
+                    jiff::Timestamp::now(),
+                )],
             )
             .await
             .expect("pre-populate append must succeed");

@@ -51,12 +51,12 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::{ContingentSystem, EventSourceSystem};
 use nitinol_eventsource::{Aggregate, Decider, Decision, Event, Never};
 use nitinol_persistence::provider::{PersistenceProvider, Store};
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaComponents, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe,
@@ -66,6 +66,10 @@ use nitinol_saga::{
 // Fixtures
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -85,10 +89,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.components.host"),
-        TypeName::new("OrderPlaced"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.components.host.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -96,8 +97,7 @@ impl Event for OrderPlaced {
 struct Noted;
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga.components.host"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.components.host.Noted");
     type Codec = JsonCodec;
 }
 
@@ -107,10 +107,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga.components.host"),
-        TypeName::new("Recorded"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.components.host.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -222,12 +219,11 @@ async fn append_order_placed(store: &Journal, key: &AggregateId, sequence: u64, 
     store
         .append(
             key.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending a fixture order succeeds");

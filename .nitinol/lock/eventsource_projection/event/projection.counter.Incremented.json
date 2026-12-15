@@ -1,0 +1,18 @@
+{
+  "kind": "event",
+  "path": "projection.counter.Incremented",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "224d50b0c5a284481e526e012b9283d3b97303596cdaee468fb38fd02f515052",
+  "shape": {
+    "node": "struct",
+    "fields": []
+  },
+  "info": {
+    "type": "eventsource_projection::counter::Incremented",
+    "codec": "eventsource_projection::codec::JsonCodec",
+    "crate": "eventsource_projection",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

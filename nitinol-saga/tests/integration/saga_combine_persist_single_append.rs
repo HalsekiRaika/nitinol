@@ -41,7 +41,7 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::error::{AppendError, LoadError};
@@ -49,9 +49,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Unprovided
 use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, Journal,
 };
-use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -66,8 +64,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("combine_atomic"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("combine_atomic.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -77,10 +74,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("combine_atomic"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("combine_atomic.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -96,6 +90,10 @@ struct Reminder {
 /// a JSON shape, so a payload produced by anything but this codec would be
 /// visibly different on the stream.
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -126,7 +124,7 @@ const NEVER_DUE: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Debug)]
 struct RecordedEvent {
-    event_type: EventType,
+    event_type: &'static EventType,
     payload: Bytes,
 }
 
@@ -673,12 +671,11 @@ async fn append_order_placed(store: &Journal, agg_id: &AggregateId, sequence: u6
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");

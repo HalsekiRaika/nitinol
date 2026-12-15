@@ -38,11 +38,11 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -75,8 +75,7 @@ struct Ping {
 }
 
 impl Event for Ping {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("sched.passivation"), TypeName::new("Ping"));
+    const EVENT_TYPE: &'static EventType = EventType::new("sched.passivation.Ping");
     type Codec = JsonCodec;
 }
 
@@ -84,8 +83,7 @@ impl Event for Ping {
 struct Recorded;
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("sched.passivation"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("sched.passivation.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -98,6 +96,10 @@ struct Reminder {
 }
 
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -208,12 +210,11 @@ async fn append_ping(store: &Journal, sequence: u64, note: &str) {
     store
         .append(
             UPSTREAM_KEY,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Ping>(
                 sequence,
-                event_type: Ping::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Ping must succeed");

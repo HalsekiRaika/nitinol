@@ -198,7 +198,7 @@ use bytes::Bytes;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
     Aggregate, Decider, Decision, Event, IdleTimeout, Never, ProjectionContext, ProjectionId,
@@ -212,9 +212,7 @@ use nitinol_persistence::store::{
     DeliveryMode, EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, InMemoryStore,
     Journal, OffsetScope, OffsetStore,
 };
-use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 /// The idle timeout a projector under test stops after.
@@ -251,6 +249,10 @@ const PROBE_STEP: Duration = Duration::from_millis(5);
 /// to exist.
 struct UnitCodec;
 
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Watched> for UnitCodec {
     type Error = std::convert::Infallible;
 
@@ -280,10 +282,7 @@ impl Codec<Unwatched> for UnitCodec {
 struct Watched;
 
 impl Event for Watched {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("projection.activator"),
-        TypeName::new("Watched"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("projection.activator.Watched");
 
     type Codec = UnitCodec;
 }
@@ -293,10 +292,7 @@ impl Event for Watched {
 struct Unwatched;
 
 impl Event for Unwatched {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("projection.activator"),
-        TypeName::new("Unwatched"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("projection.activator.Unwatched");
 
     type Codec = UnitCodec;
 }
@@ -790,7 +786,7 @@ async fn append(
     journal: &Journal,
     stream: &AggregateId,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
 ) -> u64 {
     let outcome = journal
         .append(
@@ -798,6 +794,8 @@ async fn append(
             vec![AppendingEvent {
                 sequence,
                 event_type,
+                content_type: MediaType::new("application/octet-stream"),
+                revision: 1,
                 payload: Bytes::new(),
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -2370,12 +2368,11 @@ async fn a_watcher_whose_head_could_not_be_read_passes_over_no_write() {
     journal_store
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: Watched::EVENT_TYPE,
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+            vec![AppendingEvent::of::<Watched>(
+                1,
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending to the in-memory journal must succeed");

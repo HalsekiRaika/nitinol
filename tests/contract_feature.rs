@@ -15,8 +15,8 @@
 
 use bytes::Bytes;
 use nitinol::contract::{
-    Accepting, Aggregate, Codec, Decider, Decision, Event, EventType, Family, Latest, Query,
-    Snapshotable, TypeName,
+    Accepting, Aggregate, Codec, Decider, Decision, Event, EventType, Format, Latest, MediaType,
+    Query, Snapshot, Snapshotable,
 };
 
 #[derive(Clone, Event)]
@@ -24,6 +24,10 @@ use nitinol::contract::{
 struct Placed;
 
 struct PlacedCodec;
+
+impl Format for PlacedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Placed> for PlacedCodec {
     type Error = std::convert::Infallible;
@@ -46,6 +50,10 @@ enum CounterEvent {
 
 struct CounterEventCodec;
 
+impl Format for CounterEventCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<CounterEvent> for CounterEventCodec {
     type Error = std::convert::Infallible;
 
@@ -58,21 +66,30 @@ impl Codec<CounterEvent> for CounterEventCodec {
     }
 }
 
-/// The snapshot value is its own format, named by `Snapshotable::Codec`.
+/// The snapshot value is its own type, and names its own format through
+/// `Snapshot::Codec`.
+#[derive(Snapshot)]
+#[snapshot(family = "shop.counter.snapshot", codec = CounterSnapshotCodec)]
+struct CounterSnapshot(i64);
+
 struct CounterSnapshotCodec;
 
-impl Codec<i64> for CounterSnapshotCodec {
+impl Format for CounterSnapshotCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<CounterSnapshot> for CounterSnapshotCodec {
     type Error = std::convert::Infallible;
 
-    fn encode(value: &i64) -> Result<Bytes, Self::Error> {
-        Ok(Bytes::from(value.to_be_bytes().to_vec()))
+    fn encode(value: &CounterSnapshot) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from(value.0.to_be_bytes().to_vec()))
     }
 
-    fn decode(payload: &[u8]) -> Result<i64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<CounterSnapshot, Self::Error> {
         let mut buf = [0u8; 8];
         let taken = payload.len().min(8);
         buf[..taken].copy_from_slice(&payload[..taken]);
-        Ok(i64::from_be_bytes(buf))
+        Ok(CounterSnapshot(i64::from_be_bytes(buf)))
     }
 }
 
@@ -94,15 +111,14 @@ impl Aggregate for Counter {
 }
 
 impl Snapshotable for Counter {
-    type Snapshot = i64;
-    type Codec = CounterSnapshotCodec;
+    type Snapshot = CounterSnapshot;
 
-    fn capture(&self) -> i64 {
-        self.value
+    fn capture(&self) -> CounterSnapshot {
+        CounterSnapshot(self.value)
     }
 
-    fn recover(snapshot: i64) -> Self {
-        Counter { value: snapshot }
+    fn recover(snapshot: CounterSnapshot) -> Self {
+        Counter { value: snapshot.0 }
     }
 }
 
@@ -138,10 +154,7 @@ impl Query<CurrentValue> for Counter {
 /// contract path and wrote the identity the attribute named.
 #[test]
 fn derived_struct_event_is_usable_through_the_contract_facade() {
-    assert_eq!(
-        Placed::EVENT_TYPE,
-        EventType::new(Family::new("shop.orders"), TypeName::new("Placed")),
-    );
+    assert_eq!(Placed::EVENT_TYPE, EventType::new("shop.orders.Placed"),);
 }
 
 /// Given an enum deriving `Event` in a `contract`-only build, When its
@@ -152,7 +165,7 @@ fn derived_struct_event_is_usable_through_the_contract_facade() {
 fn derived_enum_event_is_usable_through_the_contract_facade() {
     assert_eq!(
         CounterEvent::EVENT_TYPE,
-        EventType::new(Family::new("shop.counter"), TypeName::new("CounterEvent")),
+        EventType::new("shop.counter.CounterEvent"),
     );
     assert_eq!(
         CounterEvent::EVENT_TYPE.to_path().to_string(),
@@ -186,7 +199,7 @@ fn snapshot_capture_and_restore_round_trips() {
     counter.apply(CounterEvent::Incremented);
 
     let snapshot = counter.capture();
-    assert_eq!(snapshot, 2);
+    assert_eq!(snapshot.0, 2);
 
     let mut restored = Counter::recover(snapshot);
     assert_eq!(restored.value, 2);
@@ -211,30 +224,34 @@ fn decider_and_query_are_usable_through_the_contract_facade() {
 }
 
 /// Given a `contract`-only build, When the rest of the identity contract is
-/// named through the facade, Then it is there: the owned path and its
-/// decomposition, the parse refusal, the entry a declaration tells the
-/// machinery its path with, and the reserved-namespace rule.
+/// named through the facade, Then it is there: the owned path and the family
+/// and type name its view divides into, the parse refusal, the entry a
+/// declaration tells the machinery its path with, and the reserved-namespace
+/// rule.
 #[test]
 fn the_identity_contract_is_reachable_through_the_contract_facade() {
     use nitinol::contract::{
-        is_within_reserved_namespace, EventRegistryEntry, MaterializedPath,
-        MaterializedPathParseError, ParsedEventType, RESERVED_NAMESPACE,
+        is_within_reserved_namespace, EventRegistryEntry, EventTypeParseError, Family,
+        MaterializedPath, TypeName, RESERVED_NAMESPACE,
     };
 
-    static DECLARED: &[EventType] = &[EventType::new(
-        Family::new("shop.orders"),
-        TypeName::new("Placed"),
-    )];
-    let entry = EventRegistryEntry::new("contract_feature::Placed", DECLARED);
-    assert_eq!(entry.event_types(), DECLARED);
+    const DECLARED: &EventType = EventType::new("shop.orders.Placed");
+    const OCTETS: MediaType = MediaType::new("application/octet-stream");
+    let entry = EventRegistryEntry::event("contract_feature::Placed", DECLARED, 1, OCTETS);
+    assert_eq!(entry.path(), DECLARED);
 
-    let path: MaterializedPath = Placed::EVENT_TYPE.to_path();
-    let parsed = ParsedEventType::from_path(path);
-    assert_eq!(parsed, ParsedEventType::from(Placed::EVENT_TYPE));
+    let path: MaterializedPath = Placed::EVENT_TYPE.to_owned();
+    assert_eq!(path, Placed::EVENT_TYPE);
+    let family: &Family = path.family();
+    let type_name: &TypeName = path.type_name();
+    assert_eq!(
+        (family.as_str(), type_name.as_str()),
+        ("shop.orders", "Placed")
+    );
 
     assert!(matches!(
         "".parse::<MaterializedPath>(),
-        Err(MaterializedPathParseError::Empty)
+        Err(EventTypeParseError::Empty)
     ));
 
     assert!(is_within_reserved_namespace(RESERVED_NAMESPACE));

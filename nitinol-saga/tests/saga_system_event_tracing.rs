@@ -70,11 +70,11 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Metadata, Subscriber};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -255,7 +255,7 @@ struct Ping {
 }
 
 impl Event for Ping {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("tracing_it"), TypeName::new("Ping"));
+    const EVENT_TYPE: &'static EventType = EventType::new("tracing_it.Ping");
     type Codec = JsonCodec;
 }
 
@@ -265,8 +265,7 @@ struct SagaLog {
 }
 
 impl Event for SagaLog {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("tracing_it"), TypeName::new("SagaLog"));
+    const EVENT_TYPE: &'static EventType = EventType::new("tracing_it.SagaLog");
     type Codec = JsonCodec;
 }
 
@@ -286,12 +285,11 @@ async fn append_ping(store: &Journal, stream_key: &str, sequence: u64, tag: &str
     store
         .append(
             stream_key,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Ping>(
                 sequence,
-                event_type: Ping::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Ping must succeed");
@@ -312,7 +310,7 @@ async fn load_saga_events(store: &Journal, saga_id: &SagaId) -> Vec<LoadedEvent>
 async fn wait_for_rows(
     store: &Journal,
     saga_id: &SagaId,
-    event_type: EventType,
+    event_type: &'static EventType,
     expected: usize,
 ) -> Vec<LoadedEvent> {
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -345,6 +343,10 @@ const SCHEDULE_SAGA_ID: &str = "tracing-schedule-saga";
 struct Reminder;
 
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;

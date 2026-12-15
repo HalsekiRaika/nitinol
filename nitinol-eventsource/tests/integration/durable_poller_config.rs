@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{DurableSubscription, Event, EventEnvelope, SequenceCursor};
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, LoadedEvent, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadedEvent};
 use nitinol_runtime::ident::Pid;
 use nitinol_runtime::process::{Process, ProcessContext, Props, Receive};
 use nitinol_runtime::ProcessSystem;
@@ -32,6 +32,10 @@ struct Evt;
 /// The codec `Evt` names. These tests append payloads by hand and turn loaded
 /// events into envelopes themselves, so the format only has to exist.
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Evt> for UnitCodec {
     type Error = std::convert::Infallible;
@@ -46,8 +50,7 @@ impl Codec<Evt> for UnitCodec {
 }
 
 impl Event for Evt {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new(""), TypeName::new("DurableSubscriptionEvt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("DurableSubscriptionEvt");
 
     type Codec = UnitCodec;
 }
@@ -68,12 +71,11 @@ async fn append_evt(store: &InMemoryEventStore, key: &str, sequence: u64) {
     store
         .append(
             key,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Evt>(
                 sequence,
-                event_type: Evt::EVENT_TYPE,
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append must succeed");

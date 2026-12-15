@@ -1,0 +1,5 @@
+error: a revision is numbered from 1; `revision = 0` is not a revision
+  --> tests/ui/fail/revision_zero.rs:10:65
+   |
+10 | #[event(family = "shop.orders", codec = PlacedCodec, revision = 0)]
+   |                                                                 ^

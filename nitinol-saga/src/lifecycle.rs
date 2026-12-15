@@ -16,7 +16,7 @@ use std::borrow::Borrow;
 use bytes::Bytes;
 use nitinol_eventsource::{SystemEvent, SystemEventDecodeError};
 use nitinol_persistence::store::Journal;
-use nitinol_persistence::{reserved_event, EventType};
+use nitinol_persistence::{reserved_event, EventType, MediaType};
 
 use crate::consumed::{
     append_consumed_position, finalize_consumed_position, ConsumedPositionEvent, ConsumedPositions,
@@ -35,12 +35,12 @@ reserved_event! {
     /// The one identity every lifecycle fact is written down as.
     ///
     /// What a binary linking this crate collects for the saga's lifecycle, so
-    /// that a load of a saga's own stream restores the fact rather than failing
-    /// on it.
+    /// that the registry lists it among the binary's declarations.
     pub(crate) const LIFECYCLE_MARKER {
         family = "nitinol.saga",
         type_name = "lifecycle",
         declared_by = LifecycleEvent,
+        content_type = "application/protobuf",
     }
 
     // The facts a lifecycle row records.  A stored row names the declaration,
@@ -63,7 +63,9 @@ pub(crate) enum LifecycleEvent {
 }
 
 impl SystemEvent for LifecycleEvent {
-    const EVENT_TYPE: EventType = LIFECYCLE_MARKER;
+    const EVENT_TYPE: &'static EventType = LIFECYCLE_MARKER;
+    const CONTENT_TYPE: MediaType = self::CONTENT_TYPE;
+    const REVISION: u32 = self::REVISION;
 
     fn encode(&self) -> Bytes {
         let kind = match self {
@@ -91,7 +93,7 @@ impl SystemEvent for LifecycleEvent {
 // it.  The trait is named by path rather than imported so `EVENT_TYPE` in this
 // module keeps resolving to the one `SystemEvent` states.
 impl nitinol_eventsource::DeclaresEventType for LifecycleEvent {
-    const EVENT_TYPE: EventType = <Self as SystemEvent>::EVENT_TYPE;
+    const EVENT_TYPE: &'static EventType = <Self as SystemEvent>::EVENT_TYPE;
 }
 
 /// Append the durable `Ended` fact — plus the consumed position, when

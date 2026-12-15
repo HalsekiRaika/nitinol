@@ -32,11 +32,11 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -62,8 +62,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.multi"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.multi.OrderPlaced");
     type Codec = CountingOrderCodec;
 }
 
@@ -73,8 +72,7 @@ struct StockReserved {
 }
 
 impl Event for StockReserved {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("mgr.multi"), TypeName::new("StockReserved"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.multi.StockReserved");
     type Codec = CountingStockCodec;
 }
 
@@ -84,13 +82,17 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("mgr.multi"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("mgr.multi.Noted");
     type Codec = JsonCodec;
 }
 
 /// JSON codec bound to one source's event type alone, so an unrelated decode
 /// cannot inflate that source's counter.
 struct CountingOrderCodec;
+
+impl Format for CountingOrderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl Codec<OrderPlaced> for CountingOrderCodec {
     type Error = serde_json::Error;
@@ -106,6 +108,10 @@ impl Codec<OrderPlaced> for CountingOrderCodec {
 }
 
 struct CountingStockCodec;
+
+impl Format for CountingStockCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl Codec<StockReserved> for CountingStockCodec {
     type Error = serde_json::Error;
@@ -185,12 +191,11 @@ async fn append<E: Event + Serialize>(
     store
         .append(
             upstream_key.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<E>(
                 sequence,
-                event_type: E::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending a test event must succeed");

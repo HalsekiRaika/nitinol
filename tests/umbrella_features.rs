@@ -40,18 +40,22 @@ fn persistence_feature_exposes_id_types() {
 #[test]
 fn eventsource_feature_exposes_aggregate_and_projection() {
     // These types come from nitinol::eventsource re-export
-    use nitinol::contract::Codec;
+    use nitinol::contract::{Codec, Format, MediaType};
     use nitinol::eventsource::{Aggregate, AggregateProps, Event, Never, ProjectorProps};
     // EventType is defined in nitinol-contract and re-exported by
     // nitinol-persistence; the eventsource feature transitively enables the
     // persistence feature, so nitinol::persistence names it too.
-    use nitinol::persistence::{EventType, Family, TypeName};
+    use nitinol::persistence::EventType;
 
     // Minimal dummy types satisfying the trait bounds required by AggregateProps<A: Aggregate>.
     #[derive(Clone)]
     struct DummyEvent;
 
     struct DummyCodec;
+    impl Format for DummyCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
+
     impl Codec<DummyEvent> for DummyCodec {
         type Error = std::convert::Infallible;
 
@@ -65,7 +69,7 @@ fn eventsource_feature_exposes_aggregate_and_projection() {
     }
 
     impl Event for DummyEvent {
-        const EVENT_TYPE: EventType = EventType::new(Family::new("dummy"), TypeName::new("event"));
+        const EVENT_TYPE: &'static EventType = EventType::new("dummy.event");
 
         type Codec = DummyCodec;
     }
@@ -113,7 +117,7 @@ fn eventsource_feature_exposes_the_projection_identifier() {
 /// Regression guard: the umbrella facade (`pub mod eventsource`) must expose all
 /// user-facing root items and sub-modules, while deliberately NOT including the
 /// framework-internal items — `SystemEvent`, `SystemEventDecodeError`,
-/// `DeclaresEventType`, `MatchesEventType` and `EventAppending` (excluded from
+/// `DeclaresEventType` and `EventAppending` (excluded from
 /// the umbrella re-export).
 ///
 /// The test body is a compile-time check only: it passes if every import
@@ -245,9 +249,8 @@ fn eventsource_error_facade_exposes_user_facing_types() {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres_feature_exposes_the_sqlx_event_store() {
-    use nitinol::persistence::__private::linked_event_registry;
     use nitinol::persistence::store::Journal;
-    use nitinol::persistence::EventRegistryError;
+    use nitinol::persistence::{linked_registry, DeclarationKind, EventRegistryError};
     use nitinol::sqlx::sqlx::PgPool;
     use nitinol::sqlx::PostgresEventStore;
 
@@ -257,16 +260,22 @@ fn postgres_feature_exposes_the_sqlx_event_store() {
     }
     let _: fn(PostgresEventStore) -> Journal = plugged_in;
 
-    // A store is opened over a pool alone: the event types it serves are the
-    // ones its binary linked, so there is no registry for a caller to pass in
-    // — and no registry for a caller to forget to pass in, which is what left
-    // a saga's own records unrestorable.
+    // A store is opened over a pool alone: the declarations it checks for
+    // collisions are the ones its binary linked, so there is no registry for a
+    // caller to pass in — and none for a caller to forget to pass in.
     let _: fn(PgPool) -> Result<PostgresEventStore, EventRegistryError> = PostgresEventStore::new;
 
-    let registry = linked_event_registry()
+    let registry = linked_registry()
         .expect("a build whose linked event types claim distinct canonical paths builds one");
     assert!(
-        registry.resolve("dummy.event").is_none(),
-        "collection answers for the event types the build linked, and nothing declares this one"
+        registry
+            .lookup(
+                DeclarationKind::Event,
+                &"dummy.event"
+                    .parse::<nitinol::persistence::MaterializedPath>()
+                    .expect("a fixture path parses as a materialized path"),
+            )
+            .is_none(),
+        "collection lists the declarations the build linked, and nothing declares this one"
     );
 }

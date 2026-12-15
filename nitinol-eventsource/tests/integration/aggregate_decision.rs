@@ -27,15 +27,13 @@ use serde::{Deserialize, Serialize};
 
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, Event,
-    Never, Query,
+    codec::{Codec, Format, MediaType},
+    Aggregate, AggregateProps, AggregateProxy, AskError, Decider, Decision, Event, Never, Query,
 };
 use nitinol_persistence::error::{AppendError, LoadError};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{EventStore, EventStream, InMemoryEventStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: event
@@ -44,8 +42,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("decision"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("decision.Incremented");
 
     type Codec = JsonCodec;
 }
@@ -142,6 +139,10 @@ impl Query<GetCount> for Counter {
 // Fixtures: codec
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;

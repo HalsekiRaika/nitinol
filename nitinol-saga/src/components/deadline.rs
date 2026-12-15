@@ -18,6 +18,8 @@ use crate::scheduler::TimerName;
 /// - [`TYPE_NAME`](Self::TYPE_NAME) and [`CODEC_NAME`](Self::CODEC_NAME) are
 ///   written beside the payload, so the fact says what it holds. A firing whose
 ///   names do not match the current declaration is refused, not guessed at.
+/// - The content type and revision a stored row states belong to the outer
+///   schedule fact the message is persisted inside, not to the message.
 pub trait DeadlineMessage: Sized + Send + Sync + 'static {
     /// The name this message type claims on the wire.
     ///
@@ -223,6 +225,7 @@ pub(crate) fn due_at(anchor_unix_millis: i64, after: Duration) -> jiff::Timestam
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
+    use nitinol_eventsource::codec::{Format, MediaType};
 
     use super::*;
 
@@ -235,6 +238,10 @@ mod tests {
     }
 
     struct ReminderCodec;
+
+    impl Format for ReminderCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<Reminder> for ReminderCodec {
         type Error = std::convert::Infallible;

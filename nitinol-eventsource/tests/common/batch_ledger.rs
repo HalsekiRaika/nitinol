@@ -20,11 +20,11 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use bytes::Bytes;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::{Event, ProjectionContext, Projector, TxProvider};
 use nitinol_persistence::error::OffsetError;
 use nitinol_persistence::store::{EventStore, OffsetScope, OffsetStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType};
 
 const LEDGER_LOCK: &str = "the ledger lock guards only pushes and copies, so no holder panics";
 
@@ -41,6 +41,10 @@ pub struct Evt;
 
 pub struct UnitCodec;
 
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Evt> for UnitCodec {
     type Error = std::convert::Infallible;
 
@@ -54,17 +58,13 @@ impl Codec<Evt> for UnitCodec {
 }
 
 impl Event for Evt {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("projector.batch"), TypeName::new("Evt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("projector.batch.Evt");
 
     type Codec = UnitCodec;
 }
 
 /// A type no projector here registers, so a record of it has no handler.
-pub const UNREGISTERED_EVENT_TYPE: EventType = EventType::new(
-    Family::new("projector.batch"),
-    TypeName::new("Unregistered"),
-);
+pub const UNREGISTERED_EVENT_TYPE: &EventType = EventType::new("projector.batch.Unregistered");
 
 /// Append records of `event_type` numbered `from..=through` to `stream`.
 pub async fn append_range(
@@ -72,12 +72,14 @@ pub async fn append_range(
     stream: &AggregateId,
     from: u64,
     through: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
 ) {
     let events = (from..=through)
         .map(|sequence| AppendingEvent {
             sequence,
             event_type,
+            content_type: MediaType::new("application/octet-stream"),
+            revision: 1,
             payload: Bytes::new(),
             occurred_at: jiff::Timestamp::now(),
         })

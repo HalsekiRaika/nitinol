@@ -30,23 +30,13 @@ use std::time::Duration;
 use bytes::Bytes;
 use criterion::{BatchSize, BenchmarkId, Criterion, SamplingMode, Throughput};
 use jiff::Timestamp;
-use linkme::distributed_slice;
 use nitinol_persistence::store::{EventStore, OffsetScope, OffsetStore};
-use nitinol_persistence::{
-    AppendingEvent, EventRegistryEntry, EventType, Family, TypeName, EVENT_REGISTRY,
-};
+use nitinol_persistence::{AppendingEvent, EventType, MediaType};
 use nitinol_sqlx::{PostgresEventStore, PostgresOffsetStore};
 use postgres::BenchDatabase;
 use tokio::runtime::Runtime;
 
-const RECORDED: EventType = EventType::new(Family::new("bench.sqlx"), TypeName::new("Recorded"));
-
-/// What makes `RECORDED` restorable: a store serves the event types its binary
-/// linked, so one a benchmark appends is declared to the collection the same
-/// way a domain event is.
-#[distributed_slice(EVENT_REGISTRY)]
-static RECORDED_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new(concat!(module_path!(), "::RECORDED"), &[RECORDED]);
+const RECORDED: &EventType = EventType::new("bench.sqlx.Recorded");
 
 const PAYLOAD: &[u8] = b"bench";
 
@@ -91,6 +81,8 @@ fn batch(count: u64) -> Vec<AppendingEvent> {
         .map(|sequence| AppendingEvent {
             sequence,
             event_type: RECORDED,
+            content_type: MediaType::new("application/octet-stream"),
+            revision: 1,
             payload: Bytes::from_static(PAYLOAD),
             occurred_at: fixed_instant(),
         })

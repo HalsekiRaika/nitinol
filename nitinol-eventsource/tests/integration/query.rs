@@ -23,11 +23,12 @@ use bytes::Bytes;
 
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    codec::Codec, Aggregate, AggregateProps, Decider, Decision, Event, ExecError, Never, Query,
+    codec::{Codec, Format, MediaType},
+    Aggregate, AggregateProps, Decider, Decision, Event, ExecError, Never, Query,
 };
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryEventStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: event and codec
@@ -37,13 +38,17 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Incremented");
 
     type Codec = TestCodec;
 }
 
 /// Pass-through codec: `Incremented` is a unit struct, so there is nothing to encode.
 struct TestCodec;
+
+impl Format for TestCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for TestCodec {
     type Error = std::convert::Infallible;

@@ -42,7 +42,7 @@
 //! `cargo test -p nitinol-saga --test integration saga_consumed_position_per_source::`.
 
 use super::common;
-use common::{JsonCodec, CONSUMED_MARKER};
+use common::{JsonCodec, CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE};
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -53,13 +53,12 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
+use nitinol_eventsource::codec::{Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription};
 
@@ -118,7 +117,7 @@ fn consumed_position_of(event: &LoadedEvent) -> Option<PerSourceConsumedPayload>
 }
 
 /// The canonical path string a declared source is named by on the wire.
-fn source_path(event_type: EventType) -> String {
+fn source_path(event_type: &'static EventType) -> String {
     event_type.to_path().to_string()
 }
 
@@ -130,8 +129,7 @@ struct Alpha {
 }
 
 impl Event for Alpha {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("per_source_position"), TypeName::new("Alpha"));
+    const EVENT_TYPE: &'static EventType = EventType::new("per_source_position.Alpha");
     type Codec = JsonCodec;
 }
 
@@ -141,8 +139,7 @@ struct Beta {
 }
 
 impl Event for Beta {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("per_source_position"), TypeName::new("Beta"));
+    const EVENT_TYPE: &'static EventType = EventType::new("per_source_position.Beta");
     type Codec = JsonCodec;
 }
 
@@ -152,8 +149,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("per_source_position"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("per_source_position.Noted");
     type Codec = JsonCodec;
 }
 
@@ -215,7 +211,9 @@ async fn append_raw(
     store: &Journal,
     stream_key: &str,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
+    content_type: MediaType,
+    revision: u32,
     payload: Bytes,
 ) {
     store
@@ -224,6 +222,8 @@ async fn append_raw(
             vec![AppendingEvent {
                 sequence,
                 event_type,
+                content_type,
+                revision,
                 payload,
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -238,6 +238,8 @@ async fn append_alpha(store: &Journal, stream: &AggregateId, sequence: u64, note
         stream.as_str(),
         sequence,
         Alpha::EVENT_TYPE,
+        JsonCodec::CONTENT_TYPE,
+        Alpha::REVISION,
         serde_json::to_vec(&Alpha {
             note: note.to_owned(),
         })
@@ -253,6 +255,8 @@ async fn append_beta(store: &Journal, stream: &AggregateId, sequence: u64, note:
         stream.as_str(),
         sequence,
         Beta::EVENT_TYPE,
+        JsonCodec::CONTENT_TYPE,
+        Beta::REVISION,
         serde_json::to_vec(&Beta {
             note: note.to_owned(),
         })
@@ -276,6 +280,8 @@ async fn seed_position(
         saga_id.as_str(),
         row_sequence,
         CONSUMED_MARKER,
+        FRAMEWORK_RECORD_CONTENT_TYPE,
+        1,
         encode_consumed_position(source.as_str(), upstream_sequence, source_event_type),
     )
     .await;

@@ -14,11 +14,13 @@ use serde::{Deserialize, Serialize};
 
 use futures_util::TryStreamExt;
 use nitinol_eventsource::{
-    codec::Codec, system::EventSourceSystem, Aggregate, Decider, Decision, Event, Never, Query,
+    codec::{Codec, Format, MediaType},
+    system::EventSourceSystem,
+    Aggregate, Decider, Decision, Event, Never, Query,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::InMemoryEventStore;
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures: event
@@ -27,8 +29,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("e2e.agg"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.agg.Incremented");
 
     type Codec = JsonCodec;
 }
@@ -75,6 +76,10 @@ impl Query<GetCount> for Counter {
 // Fixtures: JsonCodec (serde_json-backed)
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -133,7 +138,7 @@ async fn e2e_ask_persists_the_fact_its_decision_stated() {
     );
     assert_eq!(
         loaded[0].event_type,
-        Incremented::EVENT_TYPE,
+        Incremented::EVENT_TYPE.to_path(),
         "the persisted event must be the Incremented the decision stated"
     );
 

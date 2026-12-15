@@ -73,7 +73,7 @@ use super::common;
 use common::{
     decode_schedule_kind, encode_consumed_fact, encode_schedule_scheduled, lifecycle_fact,
     lifecycle_kind_of, schedule_kind_of, schedule_transition, JsonCodec, ScheduleKind,
-    CONSUMED_MARKER, SCHEDULE_MARKER,
+    CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE, SCHEDULE_MARKER,
 };
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -86,7 +86,7 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::error::{AppendError, LoadError};
@@ -94,9 +94,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider, Unprovided
 use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, Journal,
 };
-use nitinol_persistence::{
-    AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, PendingDeadline, Saga, SagaContext, SagaEffect, SagaId,
@@ -114,8 +112,7 @@ use nitinol_saga::{
 struct Probe;
 
 impl Event for Probe {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_settle"), TypeName::new("Probe"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_settle.Probe");
     type Codec = JsonCodec;
 }
 
@@ -126,8 +123,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_settle"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_settle.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -198,6 +194,10 @@ impl std::error::Error for UnreadableReminder {}
 /// `plan|label` — deliberately not a serde shape, so the bytes inside a
 /// schedule fact are visibly the ones this codec wrote.
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = UnreadableReminder;
@@ -539,6 +539,8 @@ async fn seed_firing(
             vec![AppendingEvent {
                 sequence: 1,
                 event_type: SCHEDULE_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_schedule_scheduled(
                     saga_id,
                     &TimerName::new(TIMER),
@@ -687,6 +689,8 @@ impl Incarnation {
                 vec![AppendingEvent {
                     sequence: boot_row,
                     event_type: CONSUMED_MARKER,
+                    content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                    revision: 1,
                     payload: encode_consumed_fact(
                         upstream_key,
                         BOOT_SEQUENCE,
@@ -703,12 +707,11 @@ impl Incarnation {
         upstream
             .append(
                 upstream_key,
-                vec![AppendingEvent {
-                    sequence: BOOT_SEQUENCE,
-                    event_type: Probe::EVENT_TYPE,
-                    payload: boot,
-                    occurred_at: jiff::Timestamp::now(),
-                }],
+                vec![AppendingEvent::of::<Probe>(
+                    BOOT_SEQUENCE,
+                    boot,
+                    jiff::Timestamp::now(),
+                )],
             )
             .await
             .expect("appending the boot record must succeed");
@@ -750,14 +753,13 @@ impl Incarnation {
         self.upstream
             .append(
                 self.upstream_key,
-                vec![AppendingEvent {
+                vec![AppendingEvent::of::<Probe>(
                     // The boot record holds this upstream's first sequence, so
                     // the probes that are actually asked about start after it.
-                    sequence: BOOT_SEQUENCE + sent,
-                    event_type: Probe::EVENT_TYPE,
+                    BOOT_SEQUENCE + sent,
                     payload,
-                    occurred_at: jiff::Timestamp::now(),
-                }],
+                    jiff::Timestamp::now(),
+                )],
             )
             .await
             .expect("append Probe must succeed");

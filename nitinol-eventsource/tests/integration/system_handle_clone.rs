@@ -36,10 +36,13 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
 use nitinol_eventsource::system::{EventSourceSystem, EventSourceSystemBuilder, PersistenceUnset};
-use nitinol_eventsource::{codec::Codec, Aggregate, Decider, Decision, Event, Never, Query};
+use nitinol_eventsource::{
+    codec::{Codec, Format, MediaType},
+    Aggregate, Decider, Decision, Event, Never, Query,
+};
 use nitinol_persistence::provider::{PersistenceProvider, Store};
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 // Fixtures
@@ -48,8 +51,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("handle"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("handle.Incremented");
 
     type Codec = JsonCodec;
 }
@@ -90,6 +92,10 @@ impl Query<GetCount> for Counter {
 }
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;

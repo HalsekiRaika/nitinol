@@ -30,33 +30,22 @@ use std::fmt;
 use bytes::Bytes;
 use fixture::{committed, observe, typed};
 use futures_util::TryStreamExt;
-use linkme::distributed_slice;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::Event;
 use nitinol_persistence::store::{Journal, TypedLoad};
-use nitinol_persistence::{
-    EventRegistryEntry, EventType, Family, LoadQuery, TypeName, Typed, EVENT_REGISTRY,
-};
+use nitinol_persistence::{EventType, LoadQuery, Typed};
 
-const READ: EventType = EventType::new(Family::new("sqlx.typed"), TypeName::new("Read"));
-const SIBLING: EventType = EventType::new(Family::new("sqlx.typed"), TypeName::new("Sibling"));
+const READ: &EventType = EventType::new("sqlx.typed.Read");
+const SIBLING: &EventType = EventType::new("sqlx.typed.Sibling");
 /// A declaration whose family is `READ`'s whole path, so a prefix naming `READ`
 /// reaches its rows too.
-const DEEPER: EventType = EventType::new(Family::new("sqlx.typed.Read"), TypeName::new("Deeper"));
-
-/// The three neighbouring declarations, collected so that a store restores
-/// every row a clause appends.
-#[distributed_slice(EVENT_REGISTRY)]
-static TYPED_READ_DECLARATIONS: EventRegistryEntry = EventRegistryEntry::new(
-    concat!(module_path!(), "::typed_read_declarations"),
-    &[READ, SIBLING, DEEPER],
-);
+const DEEPER: &EventType = EventType::new("sqlx.typed.Read.Deeper");
 
 #[derive(Debug, Clone, PartialEq)]
 struct Read(String);
 
 impl Event for Read {
-    const EVENT_TYPE: EventType = READ;
+    const EVENT_TYPE: &'static EventType = READ;
 
     type Codec = Tagged;
 }
@@ -76,6 +65,10 @@ impl fmt::Display for Untagged {
 }
 
 impl std::error::Error for Untagged {}
+
+impl Format for Tagged {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Read> for Tagged {
     type Error = Untagged;
@@ -141,7 +134,7 @@ async fn a_typed_read_is_the_load_of_its_path_with_its_own_rows_alone() {
     );
     let expected: Vec<(String, u64, u64, String)> = loaded
         .into_iter()
-        .filter(|row| row.event_type == READ)
+        .filter(|row| row.event_type == Read::EVENT_TYPE)
         .map(|row| {
             let value = <Tagged as Codec<Read>>::decode(&row.payload)
                 .expect("every `READ` row of the fixture carries the tag");

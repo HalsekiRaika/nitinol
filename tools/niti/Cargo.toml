@@ -1,0 +1,12 @@
+# A workspace of its own: the repository's workspace lists "." among its
+# members, which makes cargo take every package below it for a member in spite
+# of that workspace's `exclude`.
+[workspace]
+members = ["niti-internal", "niti", "niti-driver"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/HalsekiRaika/nitinol"

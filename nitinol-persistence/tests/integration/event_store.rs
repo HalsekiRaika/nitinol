@@ -4,12 +4,18 @@ use bytes::Bytes;
 use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use nitinol_persistence::store::{EventStore, InMemoryEventStore};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, MediaType};
 
-fn make_event(sequence: u64, event_type: EventType, payload: &'static [u8]) -> AppendingEvent {
+fn make_event(
+    sequence: u64,
+    event_type: &'static EventType,
+    payload: &'static [u8],
+) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type,
+        content_type: MediaType::new("application/octet-stream"),
+        revision: 1,
         payload: Bytes::from_static(payload),
         occurred_at: Timestamp::now(),
     }
@@ -22,7 +28,7 @@ async fn append_and_load_by_stream_matches_payload_and_sequence() {
     // Given: an empty store and one event to append
     let store = InMemoryEventStore::default();
     let agg = AggregateId::new("agg-1");
-    let et = EventType::new(Family::new(""), TypeName::new("TestEvent"));
+    let et = EventType::new("TestEvent");
     let event = make_event(1, et, b"hello world");
 
     // When: the event is appended and then loaded by stream key
@@ -40,7 +46,7 @@ async fn append_and_load_by_stream_matches_payload_and_sequence() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].stream_key, agg.as_str());
     assert_eq!(events[0].sequence, 1);
-    assert_eq!(events[0].event_type, et);
+    assert_eq!(events[0].event_type, et.to_path());
     assert_eq!(events[0].payload, Bytes::from_static(b"hello world"));
 }
 
@@ -50,8 +56,8 @@ async fn load_by_event_type_returns_only_matching_events() {
     // Given: one aggregate with three events of two different types
     let store = InMemoryEventStore::default();
     let agg = AggregateId::new("agg-1");
-    let type_a = EventType::new(Family::new(""), TypeName::new("TypeA"));
-    let type_b = EventType::new(Family::new(""), TypeName::new("TypeB"));
+    let type_a = EventType::new("TypeA");
+    let type_b = EventType::new("TypeB");
 
     store
         .append(
@@ -86,7 +92,7 @@ async fn load_with_limit_returns_at_most_limit_events() {
     // Given: one aggregate with five events
     let store = InMemoryEventStore::default();
     let agg = AggregateId::new("agg-1");
-    let et = EventType::new(Family::new(""), TypeName::new("TestEvent"));
+    let et = EventType::new("TestEvent");
 
     store
         .append(
@@ -136,7 +142,7 @@ async fn empty_batch_append_is_noop_and_returns_current_stream_version() {
     // Given: an aggregate with one event already stored (sequence=3)
     let store = InMemoryEventStore::default();
     let agg = AggregateId::new("agg-1");
-    let et = EventType::new(Family::new(""), TypeName::new("TestEvent"));
+    let et = EventType::new("TestEvent");
 
     store
         .append(agg.borrow(), vec![make_event(3, et, b"existing")])

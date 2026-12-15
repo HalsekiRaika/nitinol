@@ -23,10 +23,13 @@ use serde::{Deserialize, Serialize};
 
 use nitinol_eventsource::system::{ContingentSystem, EventSourceSystem};
 use nitinol_eventsource::Shutdown;
-use nitinol_eventsource::{codec::Codec, Aggregate, Decider, Decision, Event, Never};
+use nitinol_eventsource::{
+    codec::{Codec, Format, MediaType},
+    Aggregate, Decider, Decision, Event, Never,
+};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::InMemoryStore;
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::{ProcessSystem, SystemState};
 
 /// How long a shutdown may take before the test fails instead of hanging.
@@ -38,8 +41,7 @@ const LIMIT: Duration = Duration::from_secs(5);
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("shutdown"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("shutdown.Incremented");
 
     type Codec = JsonCodec;
 }
@@ -66,6 +68,10 @@ impl Decider<Increment> for Counter {
 }
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;

@@ -16,19 +16,21 @@
 
 use std::sync::Arc;
 
-use nitinol_contract::{Aggregate, Latest, Never, Recovery, Snapshotable};
+use nitinol_contract::{Aggregate, Codec, Format, Latest, Never, Recovery, Snapshot, Snapshotable};
+use nitinol_persistence::envelope::snapshot_is_current;
 use nitinol_persistence::provider::{SnapshotSlot, Store};
+use nitinol_persistence::PersistedSnapshot;
 
-use crate::codec;
 use crate::error::{CodecError, MissingSnapshotSlot};
 use crate::system::{ContingentSystem, EventSourceSystem, SnapshotSource};
 
-/// How a snapshot payload becomes the aggregate it was captured from.
+/// How a stored snapshot becomes the aggregate it was captured from, or
+/// nothing when it is not a snapshot of what the aggregate declares now.
 ///
 /// Shared because a reference re-resolves its aggregate long after the entry
 /// point that produced it returned, and every activation it starts needs the
 /// same one.
-type RecoverFn<A> = Arc<dyn Fn(&[u8]) -> Result<A, CodecError> + Send + Sync>;
+type RecoverFn<A> = Arc<dyn Fn(&PersistedSnapshot) -> Result<Option<A>, CodecError> + Send + Sync>;
 
 /// What an activation that recovers needs: where this system's one persistor is
 /// resolved, and how to read a payload back as the aggregate.
@@ -57,9 +59,15 @@ impl<A> SnapshotRecovery<A> {
         self.source.resolve().await
     }
 
-    /// Read `payload` back as the aggregate it was captured from.
-    pub(crate) fn recover(&self, payload: &[u8]) -> Result<A, CodecError> {
-        (self.recover)(payload)
+    /// Read `snapshot` back as the aggregate it was captured from.
+    ///
+    /// `Ok(None)` when the snapshot states a type, content type or revision
+    /// other than the ones the aggregate's snapshot value declares: a snapshot
+    /// is a cache of the events, so one written by another declaration is
+    /// treated as absent, with one warning, and the activation replays the
+    /// stream from its start instead.
+    pub(crate) fn recover(&self, snapshot: &PersistedSnapshot) -> Result<Option<A>, CodecError> {
+        (self.recover)(snapshot)
     }
 }
 
@@ -68,10 +76,25 @@ impl<A: Snapshotable> SnapshotRecovery<A> {
     fn from_source(source: SnapshotSource) -> Self {
         Self {
             source,
-            // No codec argument anywhere: the aggregate named the format
-            // alongside the snapshot value it writes.
-            recover: Arc::new(|payload: &[u8]| {
-                codec::decode::<<A as Snapshotable>::Codec, A::Snapshot>(payload).map(A::recover)
+            // No codec argument anywhere: the snapshot value the aggregate
+            // names states the format it is written in.
+            recover: Arc::new(|snapshot: &PersistedSnapshot| {
+                if !snapshot_is_current::<A::Snapshot>(snapshot) {
+                    tracing::warn!(
+                        aggregate_id = snapshot.aggregate_id.as_str(),
+                        stored_type = %snapshot.snapshot_type,
+                        stored_content_type = %snapshot.content_type,
+                        stored_revision = snapshot.revision,
+                        declared_type = %<A::Snapshot as Snapshot>::SNAPSHOT_TYPE,
+                        declared_content_type = %<<A::Snapshot as Snapshot>::Codec as Format>::CONTENT_TYPE,
+                        declared_revision = <A::Snapshot as Snapshot>::REVISION,
+                        "the stored snapshot is not of the declared snapshot value; replaying from the start of the stream"
+                    );
+                    return Ok(None);
+                }
+                <<A::Snapshot as Snapshot>::Codec as Codec<A::Snapshot>>::decode(&snapshot.payload)
+                    .map(|value| Some(A::recover(value)))
+                    .map_err(|e| CodecError::Decode(Box::new(e)))
             }),
         }
     }
@@ -158,10 +181,10 @@ where
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
-    use nitinol_contract::{Codec, Event};
+    use nitinol_contract::{Codec, Event, Format, MediaType};
     use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
     use nitinol_persistence::store::{InMemoryEventStore, InMemoryStore};
-    use nitinol_persistence::{EventType, Family, TypeName};
+    use nitinol_persistence::EventType;
     use nitinol_runtime::ProcessSystem;
 
     use super::*;
@@ -172,6 +195,10 @@ mod tests {
     #[derive(Clone)]
     struct ProbeEvent;
     struct ProbeCodec;
+
+    impl Format for ProbeCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<ProbeEvent> for ProbeCodec {
         type Error = std::convert::Infallible;
@@ -186,8 +213,7 @@ mod tests {
     }
 
     impl Event for ProbeEvent {
-        const EVENT_TYPE: EventType =
-            EventType::new(Family::new("recover.pid.probe"), TypeName::new("probed"));
+        const EVENT_TYPE: &'static EventType = EventType::new("recover.pid.probe.probed");
         type Codec = ProbeCodec;
     }
 
@@ -202,30 +228,37 @@ mod tests {
     #[error("a probe snapshot payload is 8 bytes, got {0}")]
     struct ProbeSnapshotDecodeError(usize);
 
-    impl Codec<u64> for ProbeCodec {
+    struct ProbeSnapshot(u64);
+
+    impl Snapshot for ProbeSnapshot {
+        const SNAPSHOT_TYPE: &'static EventType = EventType::new("recover.pid.probe.ProbeSnapshot");
+        type Codec = ProbeCodec;
+    }
+
+    impl Codec<ProbeSnapshot> for ProbeCodec {
         type Error = ProbeSnapshotDecodeError;
 
-        fn encode(value: &u64) -> Result<Bytes, Self::Error> {
-            Ok(Bytes::from(value.to_be_bytes().to_vec()))
+        fn encode(value: &ProbeSnapshot) -> Result<Bytes, Self::Error> {
+            Ok(Bytes::from(value.0.to_be_bytes().to_vec()))
         }
 
-        fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+        fn decode(payload: &[u8]) -> Result<ProbeSnapshot, Self::Error> {
             payload
                 .try_into()
                 .map(u64::from_be_bytes)
+                .map(ProbeSnapshot)
                 .map_err(|_| ProbeSnapshotDecodeError(payload.len()))
         }
     }
 
     impl Snapshotable for Probe {
-        type Snapshot = u64;
-        type Codec = ProbeCodec;
+        type Snapshot = ProbeSnapshot;
 
-        fn capture(&self) -> u64 {
-            0
+        fn capture(&self) -> ProbeSnapshot {
+            ProbeSnapshot(0)
         }
 
-        fn recover(_snapshot: u64) -> Self {
+        fn recover(_snapshot: ProbeSnapshot) -> Self {
             Self
         }
     }

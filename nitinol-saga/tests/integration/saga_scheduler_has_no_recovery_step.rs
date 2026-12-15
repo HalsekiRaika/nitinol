@@ -18,7 +18,10 @@
 //! `cargo test -p nitinol-saga --test integration saga_scheduler_has_no_recovery_step::`.
 
 use super::common;
-use common::{encode_schedule_scheduled, schedule_kind_of, schedule_transition, SCHEDULE_MARKER};
+use common::{
+    encode_schedule_scheduled, schedule_kind_of, schedule_transition,
+    FRAMEWORK_RECORD_CONTENT_TYPE, SCHEDULE_MARKER,
+};
 
 use std::time::Duration;
 
@@ -70,6 +73,8 @@ async fn a_resident_scheduler_alone_restores_nothing() {
             vec![AppendingEvent {
                 sequence: 1,
                 event_type: SCHEDULE_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_schedule_scheduled(
                     &saga_id,
                     &TimerName::new("reminder"),

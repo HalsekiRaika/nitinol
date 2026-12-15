@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use nitinol_eventsource::{Aggregate, Decider, Decision, Event, Never};
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 
 use crate::codec::JsonCodec;
 
@@ -33,8 +33,7 @@ pub struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga.idempotent"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.idempotent.OrderPlaced");
 
     type Codec = JsonCodec;
 }

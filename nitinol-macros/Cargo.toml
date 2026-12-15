@@ -13,7 +13,7 @@ description = "Derive macros for nitinol event sourcing"
 proc-macro = true
 
 [dependencies]
-syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
+syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro", "clone-impls"] }
 quote = "1"
 proc-macro2 = "1"
 # The reserved-namespace law is part of the event identity `nitinol-contract`

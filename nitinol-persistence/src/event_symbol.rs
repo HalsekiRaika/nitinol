@@ -18,8 +18,9 @@
 //!
 //! # The encoding
 //!
-//! The symbol is [`EVENT_UNIQUENESS_SYMBOL_PREFIX`] followed by the canonical
-//! path, which keeps it short enough to read in a linker's message and in a
+//! The symbol is [`EVENT_UNIQUENESS_SYMBOL_PREFIX`] for an event, or
+//! [`SNAPSHOT_UNIQUENESS_SYMBOL_PREFIX`] for a snapshot value, followed by the
+//! canonical path, which keeps it short enough to read in a linker's message and in a
 //! debugger. A path is already close to symbol-shaped: every byte that is
 //! ASCII alphanumeric, `_`, or `.` is carried verbatim, and any other byte is
 //! written as `..` and two uppercase hex digits.
@@ -43,11 +44,22 @@
 /// user declaration.
 pub const EVENT_UNIQUENESS_SYMBOL_PREFIX: &str = "_nitinol_event_";
 
+/// What marks a symbol as nitinol's claim on one canonical path for a snapshot
+/// value.
+///
+/// A snapshot value is claimed apart from an event, so the two prefixes differ
+/// and the path that follows is encoded the same way.
+///
+/// Reachable only through `nitinol_persistence::__private`; it is not a user
+/// surface. `#[derive(Snapshot)]` reads it to name the symbol it writes for a
+/// user declaration.
+pub const SNAPSHOT_UNIQUENESS_SYMBOL_PREFIX: &str = "_nitinol_snapshot_";
+
 /// Is `byte` one a uniqueness symbol carries as itself rather than as an
 /// escape?
 ///
-/// The one place the verbatim set is stated. `#[derive(Event)]` reads it to
-/// encode a user's canonical path, which may hold any byte a family literal
+/// The one place the verbatim set is stated. `#[derive(Event)]` and
+/// `#[derive(Snapshot)]` read it to encode a user's canonical path, which may hold any byte a family literal
 /// holds.
 ///
 /// Reachable only through `nitinol_persistence::__private`; it is not a user
@@ -94,6 +106,7 @@ pub const fn is_verbatim_event_symbol(s: &str) -> bool {
 ///         family = "nitinol.example",
 ///         type_name = "outbox",
 ///         declared_by = OutboxEvent,
+///         content_type = "application/protobuf",
 ///     }
 /// }
 ///
@@ -104,6 +117,14 @@ pub const fn is_verbatim_event_symbol(s: &str) -> bool {
 ///
 /// `declared_by` names the type whose codec writes and reads the record; it is
 /// what a collision is reported with, and nothing resolves against it.
+///
+/// `content_type` is the content type that codec writes, and is required.
+/// `revision` is the revision of the record's wire shape, may follow it, and is
+/// 1 when omitted. Both are written once, as the constants `CONTENT_TYPE` and
+/// `REVISION` the macro places beside the identity with its visibility, and
+/// from there carried into the entry. The record's `SystemEvent`
+/// implementation names those constants for the rows it writes, so the entry
+/// and the rows cannot state two different values.
 ///
 /// # Arms
 ///
@@ -118,6 +139,7 @@ pub const fn is_verbatim_event_symbol(s: &str) -> bool {
 ///         family = "nitinol.example",
 ///         type_name = "outbox",
 ///         declared_by = OutboxEvent,
+///         content_type = "application/protobuf",
 ///     }
 ///
 ///     arm_type = OutboxEvent;
@@ -146,9 +168,11 @@ pub const fn is_verbatim_event_symbol(s: &str) -> bool {
 /// # One call per module
 ///
 /// The registry entry and the uniqueness symbol are written to the fixed
-/// identifiers `ENTRY` and `CLAIMS_THE_PATH` inside an anonymous `const`
-/// (`macro_rules!` cannot invent a fresh identifier per call), so a second
-/// invocation in the same module redeclares them. Reserve one module per call.
+/// identifiers `ENTRY` and `CLAIMS_THE_PATH` inside an anonymous `const`, and
+/// the content type and revision to the fixed identifiers `CONTENT_TYPE` and
+/// `REVISION` in the calling module itself (`macro_rules!` cannot invent a
+/// fresh identifier per call), so a second invocation in the same module
+/// redeclares them. Reserve one module per call.
 ///
 /// Reachable only through `nitinol_persistence::__private`; it is not a user
 /// surface. A user declaration reaches the same three things through
@@ -156,12 +180,21 @@ pub const fn is_verbatim_event_symbol(s: &str) -> bool {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! reserved_event {
+    // A record that states no revision is at the first one.
+    (@revision) => {
+        1
+    };
+    (@revision $revision:literal) => {
+        $revision
+    };
     (
         $(#[$meta:meta])*
         $vis:vis const $ident:ident {
             family = $family:literal,
             type_name = $type_name:literal,
-            declared_by = $declared_by:ident $(,)?
+            declared_by = $declared_by:ident,
+            content_type = $content_type:literal
+            $(, revision = $revision:literal)? $(,)?
         }
         $(
             arm_type = $arm_ty:ty;
@@ -171,10 +204,14 @@ macro_rules! reserved_event {
         )?
     ) => {
         $(#[$meta])*
-        $vis const $ident: $crate::EventType = $crate::EventType::new(
-            $crate::__private::reserved_family($family),
-            $crate::TypeName::new($type_name),
-        );
+        $vis const $ident: &$crate::EventType =
+            $crate::__private::reserved_event_type(concat!($family, ".", $type_name));
+
+        /// The content type every row of this record is written in.
+        $vis const CONTENT_TYPE: $crate::MediaType = $crate::MediaType::new($content_type);
+
+        /// The revision of this record's wire shape every row is written at.
+        $vis const REVISION: u32 = $crate::reserved_event!(@revision $($revision)?);
 
         const _: () = {
             #[$crate::__private::linkme::distributed_slice($crate::EVENT_REGISTRY)]
@@ -182,7 +219,10 @@ macro_rules! reserved_event {
             static ENTRY: $crate::EventRegistryEntry =
                 $crate::__private::reserved_event_registry_entry(
                     concat!(module_path!(), "::", stringify!($declared_by)),
-                    &[$ident],
+                    $crate::DeclarationKind::Event,
+                    $ident,
+                    REVISION,
+                    CONTENT_TYPE,
                 );
 
             // `concat!` takes literals, so the prefix is spelled here as well

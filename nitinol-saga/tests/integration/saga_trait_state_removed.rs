@@ -14,15 +14,19 @@
 use async_trait::async_trait;
 
 use bytes::Bytes;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::Event;
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_persistence::EventType;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
 
 /// The format the events below name.  Nothing in this file writes to a store —
 /// `apply` is called directly — but `Event` names the codec that would write
 /// it, so one is declared.
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Counted> for UnitCodec {
     type Error = std::convert::Infallible;
@@ -52,10 +56,7 @@ impl Codec<Upstream> for UnitCodec {
 struct Counted;
 
 impl Event for Counted {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_trait_state_removed"),
-        TypeName::new("Counted"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga_trait_state_removed.Counted");
     type Codec = UnitCodec;
 }
 
@@ -63,10 +64,7 @@ impl Event for Counted {
 struct Upstream;
 
 impl Event for Upstream {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("saga_trait_state_removed"),
-        TypeName::new("Upstream"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("saga_trait_state_removed.Upstream");
     type Codec = UnitCodec;
 }
 

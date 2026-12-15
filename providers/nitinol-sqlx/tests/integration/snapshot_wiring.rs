@@ -59,17 +59,14 @@ use super::fixture;
 use super::harness;
 
 use bytes::Bytes;
-use linkme::distributed_slice;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
-    Aggregate, AggregateProps, AggregateProxy, Decider, Decision, Event, Latest, Query,
+    Aggregate, AggregateProps, AggregateProxy, Decider, Decision, Event, Latest, Query, Snapshot,
     Snapshotable,
 };
 use nitinol_persistence::provider::{PersistenceProvider, SnapshotSlot, Store};
-use nitinol_persistence::{
-    AggregateId, EventRegistryEntry, EventType, Family, PersistedSnapshot, TypeName, EVENT_REGISTRY,
-};
+use nitinol_persistence::{AggregateId, EventType, PersistedSnapshot};
 use nitinol_runtime::ProcessSystem;
 use nitinol_sqlx::PostgresStore;
 use sqlx::PgPool;
@@ -89,21 +86,13 @@ const SNAPSHOT_STATE: u64 = 100;
 /// application for each event above the position the snapshot names.
 const RECOVERED: u64 = SNAPSHOT_STATE + (EVENTS - SNAPSHOT_AT);
 
-const INCREMENTED: EventType =
-    EventType::new(Family::new("sqlx.snapshot"), TypeName::new("Incremented"));
-
-/// What makes `INCREMENTED` restorable: a store resolves what its binary
-/// linked, so an event type a clause journals has to be declared to the
-/// collection the same way a domain event is.
-#[distributed_slice(EVENT_REGISTRY)]
-static INCREMENTED_ENTRY: EventRegistryEntry =
-    EventRegistryEntry::new(concat!(module_path!(), "::INCREMENTED"), &[INCREMENTED]);
+const INCREMENTED: &EventType = EventType::new("sqlx.snapshot.Incremented");
 
 #[derive(Clone)]
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = INCREMENTED;
+    const EVENT_TYPE: &'static EventType = INCREMENTED;
 
     type Codec = NoPayload;
 }
@@ -111,6 +100,10 @@ impl Event for Incremented {
 /// The event says all it has to say by existing, so there is nothing for a
 /// codec to carry.
 struct NoPayload;
+
+impl Format for NoPayload {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for NoPayload {
     type Error = std::convert::Infallible;
@@ -142,17 +135,24 @@ impl Aggregate for Counter {
 }
 
 impl Snapshotable for Counter {
-    type Snapshot = u64;
+    type Snapshot = CounterSnapshot;
+
+    fn capture(&self) -> CounterSnapshot {
+        CounterSnapshot(self.value)
+    }
+
+    fn recover(snapshot: CounterSnapshot) -> Self {
+        Self { value: snapshot.0 }
+    }
+}
+
+/// What a `Counter` is captured as: its count, written big-endian.
+struct CounterSnapshot(u64);
+
+impl Snapshot for CounterSnapshot {
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("sqlx.snapshot.state.CounterSnapshot");
 
     type Codec = BigEndianCount;
-
-    fn capture(&self) -> u64 {
-        self.value
-    }
-
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
-    }
 }
 
 struct BigEndianCount;
@@ -161,17 +161,22 @@ struct BigEndianCount;
 #[error("a count is eight bytes, and this snapshot carried {0}")]
 struct NotACount(usize);
 
-impl Codec<u64> for BigEndianCount {
+impl Format for BigEndianCount {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<CounterSnapshot> for BigEndianCount {
     type Error = NotACount;
 
-    fn encode(value: &u64) -> Result<Bytes, Self::Error> {
-        Ok(Bytes::from(value.to_be_bytes().to_vec()))
+    fn encode(value: &CounterSnapshot) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::from(value.0.to_be_bytes().to_vec()))
     }
 
-    fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<CounterSnapshot, Self::Error> {
         payload
             .try_into()
             .map(u64::from_be_bytes)
+            .map(CounterSnapshot)
             .map_err(|_| NotACount(payload.len()))
     }
 }
@@ -250,6 +255,9 @@ async fn an_aggregate_recovers_from_its_snapshot_and_replays_only_what_followed(
             sequence: SNAPSHOT_AT,
             payload: Bytes::from(SNAPSHOT_STATE.to_be_bytes().to_vec()),
             created_at: fixture::fixed_instant(),
+            snapshot_type: CounterSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: BigEndianCount::CONTENT_TYPE.as_str().to_owned(),
+            revision: CounterSnapshot::REVISION,
         })
         .await
         .expect("the one persistor the system distributes must take a save");
@@ -297,6 +305,9 @@ async fn the_store_answers_with_its_snapshot_slot_through_store_alone() {
             sequence: SNAPSHOT_AT,
             payload: Bytes::from(SNAPSHOT_STATE.to_be_bytes().to_vec()),
             created_at: fixture::fixed_instant(),
+            snapshot_type: CounterSnapshot::SNAPSHOT_TYPE.to_path(),
+            content_type: BigEndianCount::CONTENT_TYPE.as_str().to_owned(),
+            revision: CounterSnapshot::REVISION,
         })
         .await
         .expect("a save through the album answered by value must be taken");

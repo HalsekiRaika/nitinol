@@ -52,7 +52,7 @@ use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, InMemoryStore, Journal,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription};
@@ -65,8 +65,7 @@ struct Alpha {
 }
 
 impl Event for Alpha {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("independent_cursors"), TypeName::new("Alpha"));
+    const EVENT_TYPE: &'static EventType = EventType::new("independent_cursors.Alpha");
     type Codec = JsonCodec;
 }
 
@@ -76,8 +75,7 @@ struct Beta {
 }
 
 impl Event for Beta {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("independent_cursors"), TypeName::new("Beta"));
+    const EVENT_TYPE: &'static EventType = EventType::new("independent_cursors.Beta");
     type Codec = JsonCodec;
 }
 
@@ -87,8 +85,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("independent_cursors"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("independent_cursors.Noted");
     type Codec = JsonCodec;
 }
 
@@ -186,11 +183,10 @@ impl EventStore for StallingStore {
 // Helpers
 
 async fn append_alpha(store: &Journal, stream: &AggregateId, sequence: u64, note: &str) {
-    append_raw(
+    append_raw::<Alpha>(
         store,
         stream,
         sequence,
-        Alpha::EVENT_TYPE,
         serde_json::to_vec(&Alpha {
             note: note.to_owned(),
         })
@@ -201,11 +197,10 @@ async fn append_alpha(store: &Journal, stream: &AggregateId, sequence: u64, note
 }
 
 async fn append_beta(store: &Journal, stream: &AggregateId, sequence: u64, note: &str) {
-    append_raw(
+    append_raw::<Beta>(
         store,
         stream,
         sequence,
-        Beta::EVENT_TYPE,
         serde_json::to_vec(&Beta {
             note: note.to_owned(),
         })
@@ -215,22 +210,20 @@ async fn append_beta(store: &Journal, stream: &AggregateId, sequence: u64, note:
     .await;
 }
 
-async fn append_raw(
+async fn append_raw<E: Event>(
     store: &Journal,
     stream: &AggregateId,
     sequence: u64,
-    event_type: EventType,
     payload: Bytes,
 ) {
     store
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<E>(
                 sequence,
-                event_type,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending an upstream record must succeed");

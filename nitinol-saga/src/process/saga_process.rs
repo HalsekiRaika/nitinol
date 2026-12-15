@@ -661,9 +661,7 @@ mod tests {
     use futures_core::Stream;
     use nitinol_persistence::error::{AppendError, LoadError};
     use nitinol_persistence::store::{EventStore, EventStream};
-    use nitinol_persistence::{
-        AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, TypeName,
-    };
+    use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, LoadQuery};
 
     use crate::consumed::{self, ConsumedPositionEvent, ConsumedPositions, PositionSource};
 
@@ -720,10 +718,7 @@ mod tests {
         }
     }
 
-    const OBSERVED: EventType = EventType::new(
-        Family::new("saga_process_unit_test"),
-        TypeName::new("Observed"),
-    );
+    const OBSERVED: &EventType = EventType::new("saga_process_unit_test.Observed");
 
     fn position(sequence: u64) -> ConsumedPositionEvent {
         ConsumedPositionEvent {

@@ -1,0 +1,33 @@
+{
+  "kind": "event",
+  "path": "agg_comm.saga.RelayRequested",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "fe471f7be247aef2ea8e21e710fd89dff2a80a374371bf431b570f29700b9385",
+  "shape": {
+    "node": "struct",
+    "fields": [
+      {
+        "name": "target",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      },
+      {
+        "name": "operation",
+        "type": {
+          "node": "type",
+          "path": "alloc::string::String"
+        }
+      }
+    ]
+  },
+  "info": {
+    "type": "eventsource_aggregate_communication::saga::RelayRequested",
+    "codec": "eventsource_aggregate_communication::codec::JsonCodec",
+    "crate": "eventsource_aggregate_communication",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

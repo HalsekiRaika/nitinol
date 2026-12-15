@@ -26,7 +26,10 @@
 //! Run with: `cargo test -p nitinol-saga --test integration saga_persisted_envelope_transparency::`.
 
 use super::common;
-use common::{encode_consumed_fact, JsonCodec, CONSUMED_MARKER, LIFECYCLE_MARKER, SCHEDULE_MARKER};
+use common::{
+    encode_consumed_fact, JsonCodec, CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE,
+    LIFECYCLE_MARKER, SCHEDULE_MARKER,
+};
 
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -41,8 +44,7 @@ use nitinol_eventsource::{system::EventSourceSystem, Aggregate, Decider, Decisio
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
 use nitinol_persistence::{
-    is_within_reserved_namespace, AggregateId, AppendingEvent, EventType, Family, LoadQuery,
-    LoadedEvent, TypeName,
+    is_within_reserved_namespace, AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
@@ -53,10 +55,7 @@ use nitinol_saga::{
 struct Triggered;
 
 impl Event for Triggered {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("e2e.envelope.upstream"),
-        TypeName::new("Triggered"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.envelope.upstream.Triggered");
     type Codec = JsonCodec;
 }
 
@@ -86,8 +85,7 @@ struct DomainEvt {
 }
 
 impl Event for DomainEvt {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("e2e.envelope"), TypeName::new("DomainEvt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("e2e.envelope.DomainEvt");
     type Codec = JsonCodec;
 }
 
@@ -204,7 +202,7 @@ async fn domain_event_is_persisted_as_raw_codec_payload_not_wrapped_by_envelope(
 
     assert_eq!(
         domain_event.event_type,
-        DomainEvt::EVENT_TYPE,
+        DomainEvt::EVENT_TYPE.to_path(),
         "domain event must be stored under its own EventType; the transparent \
          envelope must not rewrite the wire event_type"
     );
@@ -233,7 +231,8 @@ async fn domain_event_is_persisted_as_raw_codec_payload_not_wrapped_by_envelope(
     // says which one a regression confused the domain event for.
     for framework_record in [SCHEDULE_MARKER, CONSUMED_MARKER, LIFECYCLE_MARKER] {
         assert_ne!(
-            domain_event.event_type, framework_record,
+            domain_event.event_type,
+            framework_record.to_path(),
             "a domain event must never be stored under a framework record's \
              identity: replay classifies by that identity alone, so the saga's \
              own decision would be folded as bookkeeping and never applied"
@@ -288,18 +287,16 @@ async fn replay_applies_domain_event_and_never_applies_a_framework_record() {
         note: "seeded-domain".to_owned(),
     })
     .expect("encode");
-    let domain_event = AppendingEvent {
-        sequence: 1,
-        event_type: DomainEvt::EVENT_TYPE,
-        payload: domain_payload.into(),
-        occurred_at: jiff::Timestamp::now(),
-    };
+    let domain_event =
+        AppendingEvent::of::<DomainEvt>(1, domain_payload.into(), jiff::Timestamp::now());
 
     // The framework record is seeded the way the framework writes it: under the
     // consumed identity, with the fact carried by the payload's `oneof`.
     let framework_record = AppendingEvent {
         sequence: 2,
         event_type: CONSUMED_MARKER,
+        content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+        revision: 1,
         payload: encode_consumed_fact(
             UNUSED_UPSTREAM,
             BOOT_SEQUENCE,
@@ -324,14 +321,13 @@ async fn replay_applies_domain_event_and_never_applies_a_framework_record() {
     store
         .append(
             UNUSED_UPSTREAM,
-            vec![AppendingEvent {
-                sequence: BOOT_SEQUENCE,
-                event_type: Triggered::EVENT_TYPE,
-                payload: serde_json::to_vec(&Triggered)
+            vec![AppendingEvent::of::<Triggered>(
+                BOOT_SEQUENCE,
+                serde_json::to_vec(&Triggered)
                     .map(Into::into)
                     .expect("encode Triggered must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending the boot record must succeed");

@@ -7,12 +7,12 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::sync::Notify;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{DurableStream, Event, EventEnvelope, SequenceCursor};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, Journal};
-use nitinol_persistence::{AggregateId, AppendingEvent, EventType, Family, LoadedEvent, TypeName};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadedEvent};
 use nitinol_runtime::ident::ProcessName;
 use nitinol_runtime::process::{Process, ProcessContext, Props, Receive};
 use nitinol_runtime::{ProcessSystem, SupervisionStrategy};
@@ -23,6 +23,10 @@ struct Evt;
 /// The codec `Evt` names. These tests append payloads by hand and turn loaded
 /// events into envelopes themselves, so the format only has to exist.
 struct UnitCodec;
+
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Evt> for UnitCodec {
     type Error = std::convert::Infallible;
@@ -37,12 +41,12 @@ impl Codec<Evt> for UnitCodec {
 }
 
 impl Event for Evt {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Evt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Evt");
 
     type Codec = UnitCodec;
 }
 
-const OTHER_EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("OtherEvt"));
+const OTHER_EVENT_TYPE: &EventType = EventType::new("OtherEvt");
 
 fn to_envelope(loaded: LoadedEvent) -> Option<EventEnvelope<Evt>> {
     if loaded.event_type != Evt::EVENT_TYPE {
@@ -147,7 +151,7 @@ async fn append_with_type(
     store: &InMemoryEventStore,
     key: &str,
     sequence: u64,
-    event_type: EventType,
+    event_type: &'static EventType,
 ) {
     store
         .append(
@@ -155,6 +159,8 @@ async fn append_with_type(
             vec![AppendingEvent {
                 sequence,
                 event_type,
+                content_type: MediaType::new("application/octet-stream"),
+                revision: 1,
                 payload: Bytes::new(),
                 occurred_at: jiff::Timestamp::now(),
             }],

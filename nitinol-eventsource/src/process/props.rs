@@ -60,27 +60,35 @@ impl<A: Aggregate> AggregateProps<A, Unhosted> {
     ///
     /// ```compile_fail
     /// # use bytes::Bytes;
-    /// # use nitinol_eventsource::codec::Codec;
+    /// # use nitinol_eventsource::codec::{Codec, Format, MediaType};
     /// # use nitinol_eventsource::system::EventSourceSystem;
-    /// # use nitinol_eventsource::{Aggregate, AggregateProps, Event, Latest, Snapshotable};
+    /// # use nitinol_eventsource::{Aggregate, AggregateProps, Event, Latest, Snapshot, Snapshotable};
     /// # use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
     /// # use nitinol_persistence::store::InMemoryEventStore;
-    /// # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+    /// # use nitinol_persistence::{AggregateId, EventType};
     /// # use nitinol_runtime::ProcessSystem;
     /// # struct DocCodec;
     /// # #[derive(Clone)] struct Counted;
+    /// # impl Format for DocCodec {
+    /// #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    /// # }
     /// # impl Codec<Counted> for DocCodec {
     /// #     type Error = std::convert::Infallible;
     /// #     fn encode(_: &Counted) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
     /// #     fn decode(_: &[u8]) -> Result<Counted, Self::Error> { Ok(Counted) }
     /// # }
-    /// # impl Codec<u64> for DocCodec {
+    /// # struct Count(u64);
+    /// # impl Codec<Count> for DocCodec {
     /// #     type Error = std::convert::Infallible;
-    /// #     fn encode(_: &u64) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
-    /// #     fn decode(_: &[u8]) -> Result<u64, Self::Error> { Ok(0) }
+    /// #     fn encode(_: &Count) -> Result<Bytes, Self::Error> { Ok(Bytes::new()) }
+    /// #     fn decode(_: &[u8]) -> Result<Count, Self::Error> { Ok(Count(0)) }
+    /// # }
+    /// # impl Snapshot for Count {
+    /// #     const SNAPSHOT_TYPE: &'static EventType = EventType::new("doc.Count");
+    /// #     type Codec = DocCodec;
     /// # }
     /// # impl Event for Counted {
-    /// #     const EVENT_TYPE: EventType = EventType::new(Family::new("doc"), TypeName::new("Counted"));
+    /// #     const EVENT_TYPE: &'static EventType = EventType::new("doc.Counted");
     /// #     type Codec = DocCodec;
     /// # }
     /// # #[derive(Default)] struct Counter { value: u64 }
@@ -90,10 +98,9 @@ impl<A: Aggregate> AggregateProps<A, Unhosted> {
     /// #     fn apply(&mut self, _: Counted) { self.value += 1; }
     /// # }
     /// # impl Snapshotable for Counter {
-    /// #     type Snapshot = u64;
-    /// #     type Codec = DocCodec;
-    /// #     fn capture(&self) -> u64 { self.value }
-    /// #     fn recover(snapshot: u64) -> Self { Self { value: snapshot } }
+    /// #     type Snapshot = Count;
+    /// #     fn capture(&self) -> Count { Count(self.value) }
+    /// #     fn recover(snapshot: Count) -> Self { Self { value: snapshot.0 } }
     /// # }
     /// # async fn wiring() {
     /// # let ps = ProcessSystem::new().await;

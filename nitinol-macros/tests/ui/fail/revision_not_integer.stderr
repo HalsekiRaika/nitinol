@@ -1,0 +1,5 @@
+error: expected an integer literal for `#[event(revision = N)]`
+ --> tests/ui/fail/revision_not_integer.rs:9:65
+  |
+9 | #[event(family = "shop.orders", codec = PlacedCodec, revision = "3")]
+  |                                                                 ^^^

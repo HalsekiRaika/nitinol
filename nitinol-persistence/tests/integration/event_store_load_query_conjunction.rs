@@ -21,17 +21,18 @@ use jiff::Timestamp;
 
 use nitinol_persistence::store::{EventStore, InMemoryEventStore};
 use nitinol_persistence::{
-    AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, MaterializedPath, TypeName,
+    AppendingEvent, EventType, LoadQuery, LoadedEvent, MaterializedPath, MediaType,
 };
 
-const FAMILY: Family = Family::new("conj");
-const SELECTED: EventType = EventType::new(FAMILY, TypeName::new("Selected"));
-const OTHER: EventType = EventType::new(FAMILY, TypeName::new("Other"));
+const SELECTED: &EventType = EventType::new("conj.Selected");
+const OTHER: &EventType = EventType::new("conj.Other");
 
-fn row(sequence: u64, event_type: EventType) -> AppendingEvent {
+fn row(sequence: u64, event_type: &'static EventType) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type,
+        content_type: MediaType::new("application/octet-stream"),
+        revision: 1,
         payload: Bytes::from_static(b"{}"),
         occurred_at: Timestamp::now(),
     }
@@ -98,9 +99,12 @@ async fn load_1_a_prefix_and_a_position_are_both_required() {
 
     assert_eq!(
         rows.iter()
-            .map(|row| (row.global_sequence, row.event_type))
+            .map(|row| (row.global_sequence, row.event_type.clone()))
             .collect::<Vec<_>>(),
-        vec![(positions[2], SELECTED), (positions[4], SELECTED)],
+        vec![
+            (positions[2], SELECTED.to_path()),
+            (positions[4], SELECTED.to_path()),
+        ],
         "the rows returned are the ones of the named type at or above the named \
          position, in ascending global order: rows of another type above the \
          position are left out, and so are rows of the named type below it"
@@ -146,12 +150,12 @@ async fn load_1_an_ancestor_prefix_admits_every_descendant_above_the_position() 
 
     assert_eq!(
         rows.iter()
-            .map(|row| (row.global_sequence, row.event_type))
+            .map(|row| (row.global_sequence, row.event_type.clone()))
             .collect::<Vec<_>>(),
         vec![
-            (positions[2], SELECTED),
-            (positions[3], OTHER),
-            (positions[4], SELECTED),
+            (positions[2], SELECTED.to_path()),
+            (positions[3], OTHER.to_path()),
+            (positions[4], SELECTED.to_path()),
         ],
         "a prefix naming an ancestor admits both of its descendants, and the \
          position condition still applies to all of them"

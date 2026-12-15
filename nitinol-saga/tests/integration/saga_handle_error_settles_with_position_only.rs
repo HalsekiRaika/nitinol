@@ -43,12 +43,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use nitinol_eventsource::{system::EventSourceSystem, Event};
-use nitinol_persistence::__private::reserved_family;
+use nitinol_persistence::__private::reserved_event_type;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -62,8 +60,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("handle_err"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("handle_err.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -73,10 +70,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("handle_err"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("handle_err.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -161,13 +155,10 @@ impl Saga for AcceptingSaga {
 // Helpers
 
 /// The identity a durable trace of a failure used to be written down under.
-/// `Family::new` refuses the reserved namespace, so naming a framework record
+/// `EventType::new` refuses the reserved namespace, so naming a framework record
 /// goes through the same constructor the framework itself does.
-fn released_dead_letter_identity() -> EventType {
-    EventType::new(
-        reserved_family("nitinol.saga"),
-        TypeName::new("dead_letter"),
-    )
+fn released_dead_letter_identity() -> &'static EventType {
+    reserved_event_type("nitinol.saga.dead_letter")
 }
 
 async fn append_order_placed(store: &Journal, upstream: &AggregateId, sequence: u64, sku: &str) {
@@ -179,12 +170,11 @@ async fn append_order_placed(store: &Journal, upstream: &AggregateId, sequence: 
     store
         .append(
             upstream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");
@@ -327,7 +317,6 @@ async fn no_dead_letter_row_is_written() {
     let refusal = refuse_one_record("handle-err-dlq-orders").await;
 
     let released = released_dead_letter_identity();
-    let reserved = reserved_family("nitinol.saga");
     let offending: Vec<String> = refusal
         .stream
         .iter()
@@ -335,7 +324,7 @@ async fn no_dead_letter_row_is_written() {
             e.event_type == released
                 // Anything else of the framework's own that is not the position
                 // would be a trace under another name.
-                || (e.event_type.family() == reserved && e.event_type != CONSUMED_MARKER)
+                || (e.event_type.family().as_str() == "nitinol.saga" && e.event_type != CONSUMED_MARKER)
         })
         .map(|e| format!("{}@{}", e.event_type, e.sequence))
         .collect();

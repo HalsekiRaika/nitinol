@@ -37,7 +37,10 @@
 //! `cargo test -p nitinol-saga --test integration saga_replay_appends_nothing::`.
 
 use super::common;
-use common::{decode_consumed_fact, encode_consumed_fact, JsonCodec, CONSUMED_MARKER};
+use common::{
+    decode_consumed_fact, encode_consumed_fact, JsonCodec, CONSUMED_MARKER,
+    FRAMEWORK_RECORD_CONTENT_TYPE,
+};
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -56,7 +59,7 @@ use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, Journal,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
@@ -71,8 +74,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("replay_pure"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("replay_pure.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -82,10 +84,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("replay_pure"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("replay_pure.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -148,7 +147,7 @@ impl Saga for FoldingSaga {
 
 #[derive(Clone, Debug)]
 struct RecordedEvent {
-    event_type: EventType,
+    event_type: &'static EventType,
     payload: Bytes,
 }
 
@@ -264,12 +263,11 @@ async fn append_order_placed(store: &Journal, upstream: &AggregateId, sequence: 
     store
         .append(
             upstream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");
@@ -293,15 +291,12 @@ async fn seed_one_handled_input(
         .append(
             saga_id.as_str(),
             vec![
-                AppendingEvent {
-                    sequence: 1,
-                    event_type: ReservationRequested::EVENT_TYPE,
-                    payload: decision,
-                    occurred_at: jiff::Timestamp::now(),
-                },
+                AppendingEvent::of::<ReservationRequested>(1, decision, jiff::Timestamp::now()),
                 AppendingEvent {
                     sequence: 2,
                     event_type: CONSUMED_MARKER,
+                    content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                    revision: 1,
                     payload: encode_consumed_fact(
                         upstream.as_str(),
                         upstream_sequence,

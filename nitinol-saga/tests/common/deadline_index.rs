@@ -28,7 +28,7 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Metadata, Subscriber};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::error::{AppendError, LoadError};
@@ -36,9 +36,7 @@ use nitinol_persistence::provider::{CustomStore, PersistenceProvider, SagaOffset
 use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryOffsetStore, InMemoryStore, Journal,
 };
-use nitinol_persistence::{
-    AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaHostProxy, SagaId,
@@ -48,7 +46,7 @@ use nitinol_saga::{
 use crate::common::{
     encode_lifecycle_ended, encode_schedule_scheduled, schedule_kind_of, schedule_transition,
     CancelledMarkerPayload, FiredMarkerPayload, JsonCodec, ScheduleKind, ScheduleMarkerPayload,
-    LIFECYCLE_MARKER, SCHEDULE_MARKER,
+    FRAMEWORK_RECORD_CONTENT_TYPE, LIFECYCLE_MARKER, SCHEDULE_MARKER,
 };
 
 /// Poll interval every host here is wired with. It is the delivery host's
@@ -81,8 +79,7 @@ pub struct Trigger {
 }
 
 impl Event for Trigger {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_index_it"), TypeName::new("Trigger"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_index_it.Trigger");
     type Codec = JsonCodec;
 }
 
@@ -93,8 +90,7 @@ pub struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_index_it"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_index_it.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -107,6 +103,10 @@ pub struct Reminder {
 /// The bytes of a [`Reminder`] are its note, so a seeded schedule fact and one
 /// the saga wrote itself read back alike.
 pub struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -280,6 +280,8 @@ pub async fn seed_scheduled_as(
         AppendingEvent {
             sequence,
             event_type: SCHEDULE_MARKER,
+            content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+            revision: 1,
             payload: encode_schedule_scheduled(
                 saga_id,
                 &TimerName::new(name),
@@ -332,6 +334,8 @@ pub async fn seed_cancelled(journal: &Journal, saga_id: &SagaId, sequence: u64, 
         AppendingEvent {
             sequence,
             event_type: SCHEDULE_MARKER,
+            content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+            revision: 1,
             payload: encode_schedule_kind(ScheduleKind::Cancelled(CancelledMarkerPayload {
                 saga_id: saga_id.as_str().to_owned(),
                 name: name.to_owned(),
@@ -351,6 +355,8 @@ pub async fn seed_fired(journal: &Journal, saga_id: &SagaId, sequence: u64, name
         AppendingEvent {
             sequence,
             event_type: SCHEDULE_MARKER,
+            content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+            revision: 1,
             payload: encode_schedule_kind(ScheduleKind::Fired(FiredMarkerPayload {
                 saga_id: saga_id.as_str().to_owned(),
                 name: name.to_owned(),
@@ -370,6 +376,8 @@ pub async fn seed_ended(journal: &Journal, saga_id: &SagaId, sequence: u64) -> u
         AppendingEvent {
             sequence,
             event_type: LIFECYCLE_MARKER,
+            content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+            revision: 1,
             payload: encode_lifecycle_ended(),
             occurred_at: jiff::Timestamp::now(),
         },
@@ -385,12 +393,11 @@ pub async fn append_trigger(journal: &Journal, stream: &str, sequence: u64, trig
     journal
         .append(
             stream,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Trigger>(
                 sequence,
-                event_type: Trigger::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Trigger must succeed");

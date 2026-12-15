@@ -3,11 +3,16 @@
 //!
 //! - `tests/ui/pass/*.rs`  — forms that must compile. For `#[derive(Event)]`:
 //!   struct, enum, data-bearing enum, empty family, generics, a family adjacent
-//!   to the reserved namespace. For `#[derive(SagaSubscribe)]`: an alphabet of
-//!   several external sources and one deadline.
+//!   to the reserved namespace, a struct and an enum naming a `revision`. For
+//!   `#[derive(Snapshot)]`: a struct and an enum. For
+//!   `#[derive(SagaSubscribe)]`: an alphabet of several external sources and
+//!   one deadline.
 //! - `tests/ui/fail/*.rs`  — forms that must be rejected with a `syn::Error`.
 //!   For `#[derive(Event)]`: missing family attribute, non-string family, union
-//!   target, a family inside the `nitinol` reserved namespace. For
+//!   target, a family inside the `nitinol` reserved namespace, `revision = 0`,
+//!   a non-integer revision. For `#[derive(Snapshot)]`: a missing codec, a
+//!   family inside the reserved namespace, a union target, and one path
+//!   declared twice (a symbol already defined, not a `syn::Error`). For
 //!   `#[derive(SagaSubscribe)]`: a non-enum target, an alphabet with no external
 //!   source, more than one deadline variant, a variant naming no input type, a
 //!   generic enum, and one event type declared twice.

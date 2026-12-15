@@ -65,7 +65,7 @@ use nitinol_persistence::store::{
     EventStore, EventStream, InMemoryEventStore, InMemoryOffsetStore, InMemoryStore, Journal,
 };
 use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
+    AggregateId, AppendOutcome, AppendingEvent, EventType, LoadQuery, LoadedEvent,
 };
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription};
@@ -79,8 +79,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("multi_source"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("multi_source.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -93,8 +92,7 @@ struct StockReserved {
 }
 
 impl Event for StockReserved {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("multi_source"), TypeName::new("StockReserved"));
+    const EVENT_TYPE: &'static EventType = EventType::new("multi_source.StockReserved");
     type Codec = JsonCodec;
 }
 
@@ -105,8 +103,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("multi_source"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("multi_source.Noted");
     type Codec = JsonCodec;
 }
 
@@ -219,11 +216,10 @@ impl EventStore for QueryRecordingStore {
 // Helpers
 
 async fn append_order_placed(store: &Journal, stream: &AggregateId, sequence: u64, order: &str) {
-    append_raw(
+    append_raw::<OrderPlaced>(
         store,
         stream,
         sequence,
-        OrderPlaced::EVENT_TYPE,
         serde_json::to_vec(&OrderPlaced {
             order: order.to_owned(),
         })
@@ -234,11 +230,10 @@ async fn append_order_placed(store: &Journal, stream: &AggregateId, sequence: u6
 }
 
 async fn append_stock_reserved(store: &Journal, stream: &AggregateId, sequence: u64, order: &str) {
-    append_raw(
+    append_raw::<StockReserved>(
         store,
         stream,
         sequence,
-        StockReserved::EVENT_TYPE,
         serde_json::to_vec(&StockReserved {
             for_order: order.to_owned(),
         })
@@ -248,22 +243,20 @@ async fn append_stock_reserved(store: &Journal, stream: &AggregateId, sequence: 
     .await;
 }
 
-async fn append_raw(
+async fn append_raw<E: Event>(
     store: &Journal,
     stream: &AggregateId,
     sequence: u64,
-    event_type: EventType,
     payload: Bytes,
 ) {
     store
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<E>(
                 sequence,
-                event_type,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending an upstream record must succeed");

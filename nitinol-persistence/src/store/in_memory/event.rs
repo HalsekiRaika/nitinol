@@ -6,14 +6,48 @@ use std::task::{Context, Poll};
 use async_trait::async_trait;
 use futures_core::Stream;
 
+use bytes::Bytes;
+use jiff::Timestamp;
+use nitinol_contract::{EventType, MediaType};
+
 use crate::error::{AppendError, LoadError};
 use crate::event::{AppendingEvent, LoadedEvent};
 use crate::query::{AppendOutcome, LoadQuery};
 use crate::store::event_store::{EventStore, EventStream};
 
 struct EventStoreState {
-    events: HashMap<String, Vec<LoadedEvent>>,
+    events: HashMap<String, Vec<StoredEvent>>,
     next_global_sequence: u64,
+}
+
+/// A row as it was appended: the type and content type it was given, not yet
+/// written down as a path and a string. A load writes each row it serves down
+/// as them.
+#[derive(Clone)]
+struct StoredEvent {
+    stream_key: String,
+    sequence: u64,
+    global_sequence: u64,
+    event_type: &'static EventType,
+    content_type: MediaType,
+    revision: u32,
+    payload: Bytes,
+    occurred_at: Timestamp,
+}
+
+impl From<StoredEvent> for LoadedEvent {
+    fn from(stored: StoredEvent) -> Self {
+        Self {
+            stream_key: stored.stream_key,
+            sequence: stored.sequence,
+            global_sequence: stored.global_sequence,
+            event_type: stored.event_type.to_owned(),
+            content_type: stored.content_type.as_str().to_owned(),
+            revision: stored.revision,
+            payload: stored.payload,
+            occurred_at: stored.occurred_at,
+        }
+    }
 }
 
 impl Default for EventStoreState {
@@ -111,11 +145,13 @@ impl EventStore for InMemoryEventStore {
                 .events
                 .entry(key.to_owned())
                 .or_default()
-                .push(LoadedEvent {
+                .push(StoredEvent {
                     stream_key: key.to_owned(),
                     sequence: event.sequence,
                     global_sequence,
                     event_type: event.event_type,
+                    content_type: event.content_type,
+                    revision: event.revision,
                     payload: event.payload,
                     occurred_at: event.occurred_at,
                 });
@@ -133,7 +169,7 @@ impl EventStore for InMemoryEventStore {
             .lock()
             .expect("in-memory event state lock was poisoned by a panicking holder");
 
-        let mut matching: Vec<LoadedEvent> = state
+        let mut matching: Vec<StoredEvent> = state
             .events
             .values()
             .flat_map(|events| events.iter().cloned())
@@ -144,7 +180,7 @@ impl EventStore for InMemoryEventStore {
                     }
                 }
                 if let Some(ref prefix) = query.event_type_prefix {
-                    if !event.event_type.to_path().is_within(prefix) {
+                    if !event.event_type.is_within(prefix) {
                         return false;
                     }
                 }
@@ -171,7 +207,10 @@ impl EventStore for InMemoryEventStore {
 
         drop(state);
 
-        let items: Vec<Result<LoadedEvent, LoadError>> = matching.into_iter().map(Ok).collect();
+        let items: Vec<Result<LoadedEvent, LoadError>> = matching
+            .into_iter()
+            .map(|stored| Ok(LoadedEvent::from(stored)))
+            .collect();
 
         Ok(Box::pin(OwnedEventStream {
             items: items.into_iter(),

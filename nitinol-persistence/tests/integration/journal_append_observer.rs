@@ -50,28 +50,26 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::store::{AppendObserver, InMemoryEventStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendOutcome, AppendingEvent, EventType, Family, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendOutcome, AppendingEvent, EventType, MediaType};
 
 // Named so that sorting the types by name would put them in another order than
 // the one appended.
-const OPENED: EventType = EventType::new(
-    Family::new("journal.append.observer"),
-    TypeName::new("Opened"),
-);
-const MOVED: EventType = EventType::new(
-    Family::new("journal.append.observer"),
-    TypeName::new("Moved"),
-);
+const OPENED: &EventType = EventType::new("journal.append.observer.Opened");
+const MOVED: &EventType = EventType::new("journal.append.observer.Moved");
 
 const RECORD_LOCK: &str = "the observer's record lock guards only a push or a copy";
 const GATE_LOCK: &str = "the gate's lock guards only a flag and a waker";
 
-fn an_event(sequence: u64, event_type: EventType, payload: &'static [u8]) -> AppendingEvent {
+fn an_event(
+    sequence: u64,
+    event_type: &'static EventType,
+    payload: &'static [u8],
+) -> AppendingEvent {
     AppendingEvent {
         sequence,
         event_type,
+        content_type: MediaType::new("application/octet-stream"),
+        revision: 1,
         payload: Bytes::from_static(payload),
         occurred_at: Timestamp::now(),
     }
@@ -84,11 +82,11 @@ struct Told {
     key: String,
     assigned_sequences: Vec<u64>,
     stream_version: u64,
-    types: Vec<EventType>,
+    types: Vec<&'static EventType>,
 }
 
 impl Told {
-    fn of(key: &str, outcome: &AppendOutcome, types: &[EventType]) -> Self {
+    fn of(key: &str, outcome: &AppendOutcome, types: &[&'static EventType]) -> Self {
         Self {
             key: key.to_owned(),
             assigned_sequences: outcome.assigned_sequences.clone(),
@@ -112,7 +110,7 @@ impl RecordingObserver {
 
 #[async_trait]
 impl AppendObserver for RecordingObserver {
-    async fn appended(&self, key: &str, outcome: &AppendOutcome, types: &[EventType]) {
+    async fn appended(&self, key: &str, outcome: &AppendOutcome, types: &[&'static EventType]) {
         self.told
             .lock()
             .expect(RECORD_LOCK)
@@ -269,7 +267,7 @@ impl HoldingObserver {
 
 #[async_trait]
 impl AppendObserver for HoldingObserver {
-    async fn appended(&self, _key: &str, _outcome: &AppendOutcome, _types: &[EventType]) {
+    async fn appended(&self, _key: &str, _outcome: &AppendOutcome, _types: &[&'static EventType]) {
         poll_fn(|cx| {
             let mut gate = self.gate.lock().expect(GATE_LOCK);
             gate.entered = true;

@@ -297,8 +297,9 @@ where
     /// Capture the activation's state as a snapshot and save it at the
     /// sequence the activation is at, answering that sequence.
     ///
-    /// The state is captured with [`Snapshotable::capture`], encoded with
-    /// [`Snapshotable::Codec`] and saved through the system's one persistor, the
+    /// The state is captured with [`Snapshotable::capture`], encoded with the
+    /// [`Snapshot::Codec`](nitinol_contract::Snapshot::Codec) its snapshot value
+    /// names and saved through the system's one persistor, the
     /// one a later activation recovers from. The request goes through the
     /// mailbox like any command, so every command sent before it has been
     /// applied when the state is captured. An activation that has appended
@@ -369,10 +370,10 @@ where
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
-    use nitinol_contract::{Codec, Never};
+    use nitinol_contract::{Codec, Format, MediaType, Never};
     use nitinol_persistence::provider::PersistenceProvider;
     use nitinol_persistence::store::InMemoryStore;
-    use nitinol_persistence::{EventType, Family, TypeName};
+    use nitinol_persistence::EventType;
     use nitinol_runtime::ProcessSystem;
 
     use super::*;
@@ -380,6 +381,10 @@ mod tests {
     use crate::system::EventSourceSystem;
 
     struct BumpedCodec;
+
+    impl Format for BumpedCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<Bumped> for BumpedCodec {
         type Error = std::convert::Infallible;
@@ -397,8 +402,7 @@ mod tests {
     struct Bumped;
 
     impl nitinol_contract::Event for Bumped {
-        const EVENT_TYPE: EventType =
-            EventType::new(Family::new("proxy.pid"), TypeName::new("Bumped"));
+        const EVENT_TYPE: &'static EventType = EventType::new("proxy.pid.Bumped");
         type Codec = BumpedCodec;
     }
 

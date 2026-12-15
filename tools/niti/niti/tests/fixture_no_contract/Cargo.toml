@@ -1,0 +1,9 @@
+# A workspace of its own, as the integration tests run niti on a copy of it
+# under the niti package's target directory.
+[workspace]
+
+[package]
+name = "no-contract"
+version = "0.0.0"
+edition = "2021"
+publish = false

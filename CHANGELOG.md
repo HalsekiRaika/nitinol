@@ -7,6 +7,214 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- (`nitinol-contract`): `MediaType`, a content type such as
+  `application/json`, built in `const` by `MediaType::new`, which refuses a
+  value outside `type "/" subtype *( ";" parameter )` while the constant is
+  evaluated. `as_str`, `Display`, `essence` (the value without its parameters)
+  and `structured_suffix` (`json` for `application/vnd.shop.order+json`).
+  Re-exported as `nitinol::contract::MediaType`, `nitinol_persistence::MediaType`
+  and `nitinol_eventsource::codec::MediaType`.
+- (`nitinol-contract`): `Format`, the trait a codec type names its content type
+  through, as `const CONTENT_TYPE: MediaType`. Re-exported as
+  `nitinol::contract::Format` and `nitinol_eventsource::codec::Format`.
+- (`nitinol-contract`): `Event::REVISION: u32`, the revision of an event's wire
+  shape, 1 unless the event states another.
+- (`nitinol-contract`): `MaterializedPath::matches_type` and
+  `MaterializedPath::matches`, which compare a path with a declared
+  `EventType` segment by segment.
+- (`nitinol-contract`): the `Snapshot` trait, declared on a snapshot value
+  with `SNAPSHOT_TYPE`, `REVISION` (1 unless stated) and `Codec`.
+  `nitinol-macros`: `#[derive(Snapshot)]` with
+  `#[snapshot(family = "...", codec = ..., revision = N)]` (`revision`
+  optional), which writes the impl, places an `EventRegistryEntry` of kind
+  `Snapshot` in `EVENT_REGISTRY`, and exports the symbol
+  `_nitinol_snapshot_<path>`. Trait and derive are reachable as
+  `nitinol::contract::Snapshot` and `nitinol::eventsource::Snapshot`.
+- (`nitinol-contract`): `DeclarationKind` (`Event` or `Snapshot`), the kind of
+  declaration an `EventRegistryEntry` was built for.
+- (`nitinol-macros`): `#[event(revision = N)]`, an integer literal of at least
+  1, which `#[derive(Event)]` writes as `const REVISION: u32 = N` and carries
+  into the entry it places. `revision = 0` and a non-integer are refused at the
+  attribute.
+- (`nitinol-persistence`, `nitinol-sqlx`): a row of an event type the binary
+  does not declare is loaded as it is, with the path it carries, instead of
+  failing its load. A typed read and a projector still leave it out.
+- (`nitinol-persistence`): `linked_registry()`, the declarations this binary
+  linked, and `EventRegistry::lookup(kind, &path)`, `declarations()`, `len()`
+  and `is_empty()`. Reachable as `nitinol::persistence::linked_registry`.
+- (`nitinol-sqlx`): `MalformedEventType { path, source }`, the backend cause
+  of a row whose event type column is not a materialized path. Only that row's
+  load fails; the rows around it are still served.
+- (`nitinol-persistence`): `LoadError::ContentTypeMismatch { event_type,
+  stream_key, global_sequence, stored, expected }` and
+  `LoadError::UnsupportedRevision { event_type, stream_key, global_sequence,
+  stored, supported }`, raised before a row's payload is decoded when the row
+  states a content type or a revision other than the declaration's. Each
+  message names both values. A typed read reports either in the row's place
+  and goes on with the rows after it.
+- (`nitinol-persistence`): the `envelope` module: `verify(row, expected,
+  revision)` (the content type compared as the exact string, then the
+  revision), `decode_event::<E>(row)` (verify, then decode through
+  `E::Codec`) and `snapshot_is_current::<S>(snapshot)` (snapshot type, content
+  type and revision all as `S` declares). Reachable as
+  `nitinol::persistence::envelope`.
+- (`nitinol-persistence`): `AppendingEvent::of::<E>(sequence, payload,
+  occurred_at)`, a row whose path, content type and revision are the ones `E`
+  declares.
+- (`nitinol-eventsource`): `CodecError::Row(LoadError)`, which an aggregate's
+  replay and a projection report a stored row they could not read as, keeping
+  a content type mismatch and an unsupported revision apart from a payload its
+  codec could not decode.
+- (`nitinol-sqlx`): migration 5 adds `content_type TEXT NOT NULL` and
+  `revision INTEGER NOT NULL CHECK (revision >= 1)` to `nitinol_journal`, the
+  index `nitinol_journal_event_type_revision` on
+  `((event_type COLLATE "C"), revision)`, and `snapshot_type`, `content_type`
+  and `revision` (with the same check) to `nitinol_snapshot`. Appends, loads,
+  snapshot saves and snapshot loads read and write them.
+- (`nitinol-store-conformance`): `ENV-1`, run by `verify_deterministic` — the
+  content type and revision a row was appended with come back unchanged — and
+  `ENV-2`, run by `snapshot::verify` — the snapshot type, content type and
+  revision a snapshot was saved with come back unchanged from `load_latest`.
+- (`nitinol-contract`): `EventType::try_from_str(&str)`, the view of a runtime
+  string when it is a canonical path, refused as an `EventTypeParseError`
+  otherwise. It applies the same shape rule as `EventType::new` and
+  `MaterializedPath`'s `FromStr`, and does not refuse the reserved namespace.
+- (`nitinol-contract`): `MaterializedPath` is the owned form of an
+  `EventType`: `Deref<Target = EventType>`, `Borrow<EventType>`,
+  `AsRef<EventType>`, `From<&EventType>`, and `ToOwned` on `EventType`
+  (`EVENT_TYPE.to_owned()`). Both compare, hash and order as the path's text
+  does, so a map keyed by either is looked up with the other without
+  allocating, and a row is matched to a declaration with `==`.
+- (`nitinol-contract`): `EventType::as_str`, `is_within` (on segment
+  boundaries) and `segments`, also reached from a `MaterializedPath` through
+  `Deref`.
+
+- (repository): the wire shape of every declaration of the workspace is
+  locked under `.nitinol/lock/`, and checked and updated by `niti`, the
+  schema lock tool in `tools/niti` (a workspace of its own, published as the
+  `niti`, `niti-driver` and `niti-internal` crates). A change of a shape, a
+  revision or a content type without a lock update fails the check.
+
+### Changed
+
+- **BREAKING** (`nitinol-contract`): `Codec<T>` has `Format` as a supertrait,
+  so every codec type implements `Format` and names its `CONTENT_TYPE`; there
+  is no default.
+- **BREAKING** (`nitinol-contract`): `Snapshotable::Codec` is removed, and
+  `Snapshotable::Snapshot` is bound by `Snapshot`, which names the codec. A
+  primitive can no longer be a snapshot value directly; a type that implements
+  `Snapshot` is required.
+- **BREAKING** (`nitinol-contract`): `EventRegistryEntry` is one declaration:
+  a kind, one path, a revision and a content type. `EventRegistryEntry::new`
+  and `event_types()` are removed; an entry is built with
+  `EventRegistryEntry::event(declared_by, path, revision, content_type)` or
+  `EventRegistryEntry::snapshot(...)`, both of which refuse the `nitinol`
+  reserved namespace and revision 0, and is read with `declared_by()`,
+  `kind()`, `path()`, `revision()` and `content_type()`.
+- **BREAKING** (`nitinol-persistence`): `reserved_event!` requires
+  `content_type = "..."` after `declared_by`, and takes an optional
+  `revision = N` after it.
+- **BREAKING** (`nitinol-persistence`): `LoadedEvent.event_type` and
+  `LoadError::Decode.event_type` are `MaterializedPath` instead of
+  `EventType`. Compare a loaded row with a declared type through
+  `MaterializedPath::matches::<E>()` or `matches_type(EVENT_TYPE)`.
+  `AppendingEvent.event_type` stays an `EventType`.
+- **BREAKING** (`nitinol-persistence`): `EventRegistry::resolve` is removed.
+  The registry is keyed by declaration kind and path: an event and a snapshot
+  may share a path, and only two declarations of one kind claiming one path
+  are refused. `__private::linked_event_registry` is replaced by the public
+  `linked_registry`.
+- **BREAKING** (`nitinol-sqlx`): `UnknownEventType` is removed. A store parses
+  the event type column into a path at its boundary and no longer restores
+  rows through the registry; `PostgresEventStore::new` still consults it to
+  refuse colliding declarations.
+- **BREAKING** (`nitinol-persistence`): every stored row states what its
+  payload is. `AppendingEvent` has `content_type: MediaType` and
+  `revision: u32`; `LoadedEvent` has `content_type: String` and
+  `revision: u32`; `PersistedSnapshot` has `snapshot_type: MaterializedPath`,
+  `content_type: String` and `revision: u32`. A literal of any of them needs
+  the new fields. The framework fills them from the declaration
+  (`E::Codec`'s `CONTENT_TYPE` and `E::REVISION`; `S::SNAPSHOT_TYPE`,
+  `S::Codec`'s `CONTENT_TYPE` and `S::REVISION` for a snapshot), so a user
+  writes nothing.
+- **BREAKING** (`nitinol-persistence`): an `EventStore` implementor stores the
+  `content_type` and `revision` of every row it is appended and serves them
+  back unchanged (`ENV-1`), and a `SnapshotStore` implementor does the same
+  for a snapshot's `snapshot_type`, `content_type` and `revision` (`ENV-2`).
+  `LoadError` has two new variants, so an exhaustive `match` on it needs arms
+  for them.
+- **BREAKING** (`nitinol-persistence`): `reserved_event!` also places the
+  constants `CONTENT_TYPE` and `REVISION` in the module it is called in, from
+  the values the invocation states; a module that already declares either
+  name cannot hold an invocation.
+- **BREAKING** (`nitinol-eventsource`): `SystemEvent` has
+  `const CONTENT_TYPE: MediaType` (required) and `const REVISION: u32`
+  (1 unless stated), which `appending()` writes on every row of the record.
+- **BREAKING** (`nitinol-eventsource`): `CodecError` has a new variant, `Row`,
+  so an exhaustive `match` on it needs an arm for it.
+- **BREAKING** (`nitinol-eventsource`, `nitinol-saga`): an aggregate's replay,
+  a projection, a saga's replay, its delivery and its deadline index compare a
+  row's content type and revision with the declaration that reads it before
+  decoding. A row of another content type or revision stops the replay, is
+  not handed to a projector, and refuses the saga's load, instead of being
+  decoded. A snapshot whose type, content type or revision is not the one the
+  aggregate's snapshot value declares is treated as absent, with one warning,
+  and the aggregate replays from its events.
+- **BREAKING** (`nitinol-sqlx`): migration 5 adds its columns `NOT NULL` with
+  no default, so it fails on a table that already holds rows. Before
+  upgrading, move the journal's rows aside and empty the journal and snapshot
+  tables, run `migrate`, and put the rows back with `content_type` and
+  `revision` filled per `event_type`; `application/octet-stream` at revision 1
+  is the value for a row whose format nobody can state, and reading such a row
+  stops with `ContentTypeMismatch`.
+- **BREAKING** (`nitinol-contract`, `nitinol-eventsource`): `EventType` is an
+  unsized view of a canonical path, `#[repr(transparent)] struct
+  EventType(str)`, and a declaration is a `&'static EventType`: `Event::EVENT_TYPE`,
+  `Snapshot::SNAPSHOT_TYPE` and `SystemEvent::EVENT_TYPE` are
+  `&'static EventType`. It is built from one literal,
+  `EventType::new("shop.order.Placed")`, which refuses a malformed path and
+  the `nitinol` reserved namespace while the constant is evaluated; called at
+  run time it panics instead, and a runtime string is read with
+  `EventType::try_from_str` or parsed into a `MaterializedPath`.
+  `family()` and `type_name()` return the `&Family` and `&TypeName` views the
+  path divides into.
+- **BREAKING** (`nitinol-contract`): `Family::new`, `TypeName::new`,
+  `ParsedEventType`, `MatchesEventType`, `MaterializedPath::matches_type` and
+  `MaterializedPath::matches` are removed. Compare a row with a declaration
+  with `row.event_type == E::EVENT_TYPE`, and read the components of a path
+  with `family()` and `type_name()`.
+- **BREAKING** (`nitinol-contract`): `MaterializedPathParseError` is renamed
+  `EventTypeParseError`; its variants and messages are unchanged.
+- **BREAKING** (`nitinol-contract`): `EventRegistryEntry::event` and
+  `EventRegistryEntry::snapshot` take `path: &'static EventType`, and
+  `EventRegistryEntry::path()` returns one.
+- **BREAKING** (`nitinol-persistence`): `AppendingEvent.event_type` is a
+  `&'static EventType`, `AppendObserver::appended` takes
+  `types: &[&'static EventType]`, `EventRegistry::lookup` takes the path as
+  `&EventType` (a declaration, or `&*row.event_type`), and
+  `LoadQuery::by_event_type` takes `&EventType`.
+- **BREAKING** (`nitinol-contract`): a segment of an event type path is an
+  ASCII letter followed by ASCII letters, digits, `_` and `-`; whitespace,
+  control characters and every other byte are refused, by `EventType::new`
+  at compile time and by `EventType::try_from_str` and
+  `MaterializedPath::from_str` at run time. `EventTypeParseError` gains
+  `ForbiddenByte { input, position }` and
+  `SegmentNotLedByLetter { input, index }`, which an exhaustive `match` on
+  it has to cover.
+- **BREAKING** (`nitinol-contract`): the value of a `MediaType` parameter is
+  a token (RFC 7230 `tchar`) or a quoted-string; `MediaType::new` refuses a
+  bare value holding whitespace, `"` or a byte outside ASCII, such as
+  `text/plain; profile=x `. `text/plain; charset="utf 8"` is accepted.
+
+### Fixed
+
+- (`nitinol-macros`): the crate enables syn's `clone-impls` feature itself
+  instead of relying on another dependency to enable it. A dependency graph
+  in which no other crate enables it, such as one with `thiserror` 2.0.21,
+  no longer fails to build `nitinol-macros` with `no method named clone`.
+
 ## [0.10.0] - 2026-12-03
 
 ### Added

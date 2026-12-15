@@ -1,0 +1,18 @@
+{
+  "kind": "event",
+  "path": "basic_aggregate.counter.Incremented",
+  "revision": 1,
+  "content_type": "application/json",
+  "shape_sha256": "224d50b0c5a284481e526e012b9283d3b97303596cdaee468fb38fd02f515052",
+  "shape": {
+    "node": "struct",
+    "fields": []
+  },
+  "info": {
+    "type": "eventsource_basic_aggregate::counter::Incremented",
+    "codec": "eventsource_basic_aggregate::codec::JsonCodec",
+    "crate": "eventsource_basic_aggregate",
+    "serialize": "derived",
+    "deserialize": "derived"
+  }
+}

@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::InMemoryStore;
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaComponents, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe,
@@ -43,8 +43,7 @@ use nitinol_saga::{
 struct Triggered;
 
 impl Event for Triggered {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga.direct"), TypeName::new("Triggered"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.direct.Triggered");
     type Codec = JsonCodec;
 }
 
@@ -52,8 +51,7 @@ impl Event for Triggered {
 struct Recorded;
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("saga.direct"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("saga.direct.Recorded");
     type Codec = JsonCodec;
 }
 

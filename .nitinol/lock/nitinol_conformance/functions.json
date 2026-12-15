@@ -1,0 +1,4 @@
+{
+  "nitinol_conformance::fixture::event::LedgerEvent::decode": "34c82a41cbb4e1eb8fb62cea804253f7e4a5cf471583c11a249415d88dbc6d2a",
+  "nitinol_conformance::fixture::event::LedgerEvent::encode": "1b9a289593ed22c7168e749ccb9768ee71ef5eb5fcf3130ee9c7f50e48bdf982"
+}

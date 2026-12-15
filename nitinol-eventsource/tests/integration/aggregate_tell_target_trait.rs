@@ -2,10 +2,10 @@ use std::marker::PhantomData;
 
 use bytes::Bytes;
 use futures_core::future::BoxFuture;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::test_helpers::MockAggregateProxy;
 use nitinol_eventsource::{Aggregate, AggregateProxy, AggregateTellTarget, Decider, Event, Never};
-use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+use nitinol_persistence::{AggregateId, EventType};
 
 #[derive(Clone, Debug)]
 struct Noop;
@@ -13,6 +13,10 @@ struct Noop;
 /// The codec `Noop` names. Nothing here persists, so the format only has to
 /// exist.
 struct NoopCodec;
+
+impl Format for NoopCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Noop> for NoopCodec {
     type Error = std::convert::Infallible;
@@ -27,7 +31,7 @@ impl Codec<Noop> for NoopCodec {
 }
 
 impl Event for Noop {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("tell_target"), TypeName::new("Noop"));
+    const EVENT_TYPE: &'static EventType = EventType::new("tell_target.Noop");
 
     type Codec = NoopCodec;
 }

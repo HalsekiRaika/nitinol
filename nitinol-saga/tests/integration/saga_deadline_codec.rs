@@ -17,7 +17,7 @@
 //! A deadline message is a promise to the saga's future self, and the promise
 //! is kept by *persisting* it inside the schedule fact.  Every other persisted
 //! value in the framework names the format that writes it down — `Event::Codec`,
-//! `Snapshotable::Codec` — so this one does too, through
+//! `Snapshot::Codec` — so this one does too, through
 //! `DeadlineMessage::Codec`.  A `serde_json` step hidden inside the framework
 //! would make the schedule fact the one persisted record whose format its own
 //! type does not describe.
@@ -38,7 +38,7 @@
 use super::common;
 use common::{
     encode_consumed_fact, encode_schedule_scheduled, schedule_kind_of, ScheduleKind,
-    CONSUMED_MARKER, SCHEDULE_MARKER,
+    CONSUMED_MARKER, FRAMEWORK_RECORD_CONTENT_TYPE, SCHEDULE_MARKER,
 };
 
 use std::sync::{Arc, Mutex};
@@ -50,12 +50,12 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -65,6 +65,10 @@ use nitinol_saga::{
 // Domain
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de> + 'static> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -86,8 +90,7 @@ struct Trigger {
 }
 
 impl Event for Trigger {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_codec"), TypeName::new("Trigger"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_codec.Trigger");
     type Codec = JsonCodec;
 }
 
@@ -97,8 +100,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("deadline_codec"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("deadline_codec.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -113,6 +115,10 @@ struct Reminder {
 /// `attempt|note` — a format no serde derive would produce, and one
 /// `serde_json::from_slice` cannot read.
 struct PipeCodec;
+
+impl Format for PipeCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for PipeCodec {
     type Error = std::convert::Infallible;
@@ -216,12 +222,11 @@ async fn append_trigger(store: &Journal, stream_key: &str, after_millis: u64) {
     store
         .append(
             stream_key,
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: Trigger::EVENT_TYPE,
+            vec![AppendingEvent::of::<Trigger>(
+                1,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Trigger must succeed");
@@ -330,6 +335,8 @@ async fn seed_an_inert_boot_record(
             vec![AppendingEvent {
                 sequence: saga_sequence,
                 event_type: CONSUMED_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_consumed_fact(upstream_key, 1, &Trigger::EVENT_TYPE.to_string()),
                 occurred_at: jiff::Timestamp::now(),
             }],
@@ -399,6 +406,8 @@ async fn a_firing_is_read_back_through_the_codec_the_message_type_names() {
             vec![AppendingEvent {
                 sequence: 1,
                 event_type: SCHEDULE_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_schedule_scheduled(
                     &saga_id,
                     &TimerName::new("remind"),

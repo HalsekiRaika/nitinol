@@ -14,8 +14,8 @@
 //! ```
 //!
 //! A prefix compared as a pattern rather than by segment is the failure the
-//! first scenario is built around: `_` and `%` are wildcards to a pattern
-//! match, and both are legal in a family.
+//! first scenario is built around: `_` is a wildcard to a pattern match, and
+//! it is legal in a family.
 //!
 //! Running any of this needs a database. Where none can be reached the clause
 //! judges nothing, which is not evidence that it holds.
@@ -24,25 +24,12 @@ use super::fixture;
 use super::harness;
 
 use fixture::{committed, highest, observe, payloads, recorded, typed};
-use linkme::distributed_slice;
-use nitinol_persistence::{
-    EventRegistryEntry, EventType, Family, LoadQuery, MaterializedPath, TypeName, EVENT_REGISTRY,
-};
+use nitinol_persistence::{EventType, LoadQuery, MaterializedPath};
 
-const UNDER: EventType = EventType::new(Family::new("sqlx.prefix"), TypeName::new("Under"));
-const DEEPER: EventType = EventType::new(Family::new("sqlx.prefix.deeper"), TypeName::new("Under"));
-const SIBLING: EventType = EventType::new(Family::new("sqlx.prefixed"), TypeName::new("Under"));
-const UNDERSCORE: EventType = EventType::new(Family::new("sqlx.prefix_"), TypeName::new("Under"));
-const PERCENT: EventType = EventType::new(Family::new("sqlx.prefix%"), TypeName::new("Under"));
-
-/// The five neighbouring paths, declared to the collection so that what this
-/// clause judges is the prefix comparison rather than what a store could
-/// restore.
-#[distributed_slice(EVENT_REGISTRY)]
-static PREFIX_NEIGHBOURS: EventRegistryEntry = EventRegistryEntry::new(
-    concat!(module_path!(), "::prefix_neighbours"),
-    &[UNDER, DEEPER, SIBLING, UNDERSCORE, PERCENT],
-);
+const UNDER: &EventType = EventType::new("sqlx.prefix.Under");
+const DEEPER: &EventType = EventType::new("sqlx.prefix.deeper.Under");
+const SIBLING: &EventType = EventType::new("sqlx.prefixed.Under");
+const UNDERSCORE: &EventType = EventType::new("sqlx.prefix_.Under");
 
 #[tokio::test]
 async fn an_event_type_prefix_matches_on_segment_boundaries_only() {
@@ -60,7 +47,6 @@ async fn an_event_type_prefix_matches_on_segment_boundaries_only() {
             typed(2, DEEPER, b"deeper"),
             typed(3, SIBLING, b"sibling"),
             typed(4, UNDERSCORE, b"underscore"),
-            typed(5, PERCENT, b"percent"),
         ],
     )
     .await;

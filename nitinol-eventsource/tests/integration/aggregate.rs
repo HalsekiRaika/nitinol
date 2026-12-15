@@ -1,6 +1,9 @@
 use bytes::Bytes;
-use nitinol_eventsource::{codec::Codec, Aggregate, Event, Latest, Snapshotable};
-use nitinol_persistence::{EventType, Family, TypeName};
+use nitinol_eventsource::{
+    codec::{Codec, Format, MediaType},
+    Aggregate, Event, Latest, Snapshot, Snapshotable,
+};
+use nitinol_persistence::EventType;
 
 // Fixtures
 
@@ -10,6 +13,10 @@ struct Incremented;
 /// The codec `Incremented` names. Nothing here persists, so the format only has
 /// to exist.
 struct IncrementedCodec;
+
+impl Format for IncrementedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Incremented> for IncrementedCodec {
     type Error = std::convert::Infallible;
@@ -24,7 +31,7 @@ impl Codec<Incremented> for IncrementedCodec {
 }
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType = EventType::new(Family::new(""), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("Incremented");
 
     type Codec = IncrementedCodec;
 }
@@ -43,38 +50,49 @@ impl Aggregate for Counter {
     }
 }
 
-/// The codec `Counter` names for its snapshot. As with the event codec, nothing
+/// The codec `Counter`'s snapshot names. As with the event codec, nothing
 /// here persists, so the format only has to exist.
 struct CounterSnapshotCodec;
 
-impl Codec<u64> for CounterSnapshotCodec {
+impl Format for CounterSnapshotCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
+impl Codec<CounterSnapshot> for CounterSnapshotCodec {
     type Error = std::convert::Infallible;
 
-    fn encode(value: &u64) -> Result<Bytes, Self::Error> {
-        Ok(Bytes::copy_from_slice(&value.to_be_bytes()))
+    fn encode(value: &CounterSnapshot) -> Result<Bytes, Self::Error> {
+        Ok(Bytes::copy_from_slice(&value.0.to_be_bytes()))
     }
 
-    fn decode(payload: &[u8]) -> Result<u64, Self::Error> {
+    fn decode(payload: &[u8]) -> Result<CounterSnapshot, Self::Error> {
         let mut buf = [0u8; 8];
         buf.copy_from_slice(payload);
-        Ok(u64::from_be_bytes(buf))
+        Ok(CounterSnapshot(u64::from_be_bytes(buf)))
     }
 }
 
-// Snapshot is the raw counter value (u64). `Snapshotable` names the codec that
-// writes that value down and defines the pure capture / recover functions; the
-// encoding itself is never reached from this file.
-impl Snapshotable for Counter {
-    type Snapshot = u64;
+/// The raw counter value (u64), as `Counter` is captured.
+struct CounterSnapshot(u64);
+
+impl Snapshot for CounterSnapshot {
+    const SNAPSHOT_TYPE: &'static EventType = EventType::new("CounterSnapshot");
 
     type Codec = CounterSnapshotCodec;
+}
 
-    fn capture(&self) -> u64 {
-        self.value
+// The snapshot value names the codec that writes it down; `Snapshotable`
+// defines the pure capture / recover functions; the encoding itself is never
+// reached from this file.
+impl Snapshotable for Counter {
+    type Snapshot = CounterSnapshot;
+
+    fn capture(&self) -> CounterSnapshot {
+        CounterSnapshot(self.value)
     }
 
-    fn recover(snapshot: u64) -> Self {
-        Self { value: snapshot }
+    fn recover(snapshot: CounterSnapshot) -> Self {
+        Self { value: snapshot.0 }
     }
 }
 

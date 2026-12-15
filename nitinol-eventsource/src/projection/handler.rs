@@ -1,33 +1,59 @@
+use std::collections::HashMap;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use bytes::Bytes;
 use nitinol_contract::Event;
-use nitinol_persistence::EventType;
+use nitinol_persistence::envelope::decode_event;
+use nitinol_persistence::{EventType, LoadedEvent};
 
-use crate::codec;
+use crate::error::CodecError;
 use crate::projection::context::ProjectionContext;
 use crate::projection::projector::Projector;
 
 /// Type-erased event dispatch entry used during catch-up.
 ///
 /// Each registered event type produces one `EventTypeHandler`.  The handler
-/// decodes raw bytes from the event store and delegates to the corresponding
-/// `Projector<E, Tx>::project` implementation.
+/// reads a row of the event store back as its event type — checking the
+/// content type and revision the row states before decoding it — and delegates
+/// to the corresponding `Projector<E, Tx>::project` implementation.
 #[async_trait]
 pub(crate) trait EventTypeHandler<P, Tx>: Send + Sync
 where
     P: Send + Sync,
     Tx: Send,
 {
-    fn event_type(&self) -> EventType;
+    fn event_type(&self) -> &'static EventType;
 
     async fn handle(
         &self,
         projector: &mut P,
-        payload: Bytes,
+        row: LoadedEvent,
         ctx: &mut ProjectionContext<'_, Tx>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+}
+
+/// A projection's handlers, keyed by the event type each one declares: a
+/// loaded row is dispatched by looking its path up here, borrowed as
+/// `&*row.event_type`.
+pub(crate) type HandlerTable<P, Tx> = HashMap<&'static EventType, Arc<dyn EventTypeHandler<P, Tx>>>;
+
+/// The table of `handlers`, built once for a projection.
+///
+/// A type subscribed twice keeps the handler it was first subscribed with, as
+/// a search through the handlers in subscription order would find.
+pub(crate) fn handler_table<P, Tx>(
+    handlers: Vec<Arc<dyn EventTypeHandler<P, Tx>>>,
+) -> HandlerTable<P, Tx>
+where
+    P: Send + Sync,
+    Tx: Send,
+{
+    let mut table = HandlerTable::with_capacity(handlers.len());
+    for handler in handlers {
+        table.entry(handler.event_type()).or_insert(handler);
+    }
+    table
 }
 
 pub(crate) struct ConcreteHandler<P, E> {
@@ -41,18 +67,19 @@ where
     E: Event,
     Tx: Send + 'static,
 {
-    fn event_type(&self) -> EventType {
+    fn event_type(&self) -> &'static EventType {
         E::EVENT_TYPE
     }
 
     async fn handle(
         &self,
         projector: &mut P,
-        payload: Bytes,
+        row: LoadedEvent,
         ctx: &mut ProjectionContext<'_, Tx>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let event = codec::decode::<E::Codec, E>(&payload)
-            .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
+        let event = decode_event::<E>(&row).map_err(|e| {
+            Box::new(CodecError::Row(e)) as Box<dyn std::error::Error + Send + Sync>
+        })?;
         projector
             .project(event, ctx)
             .await

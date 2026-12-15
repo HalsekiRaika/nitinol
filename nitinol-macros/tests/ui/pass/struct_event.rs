@@ -6,7 +6,7 @@
 //! associated type from it.
 
 use bytes::Bytes;
-use nitinol::contract::Codec;
+use nitinol::contract::{Codec, Format, MediaType};
 use nitinol::eventsource::Event;
 
 #[derive(Clone, Event)]
@@ -14,6 +14,10 @@ use nitinol::eventsource::Event;
 struct Placed;
 
 struct PlacedCodec;
+
+impl Format for PlacedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Placed> for PlacedCodec {
     type Error = std::convert::Infallible;

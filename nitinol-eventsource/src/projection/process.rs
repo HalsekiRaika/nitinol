@@ -3,7 +3,6 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bytes::Bytes;
 use nitinol_persistence::error::OffsetError;
 use nitinol_persistence::store::{DeliveryMode, Journal, OffsetScope, OffsetStore};
 use nitinol_persistence::{AggregateId, LoadedEvent};
@@ -19,7 +18,7 @@ use crate::projection::activator::{
     CaughtUp, OffsetRestored, ProjectionActivator, ReadTakenUp, Settled,
 };
 use crate::projection::delivery::{self, Batch, BatchOutcome, BatchRecord, ProjectionIdentity};
-use crate::projection::handler::EventTypeHandler;
+use crate::projection::handler::{EventTypeHandler, HandlerTable};
 use crate::projection::tx_provider::ErasedTxProvider;
 use crate::projection::ProjectionId;
 
@@ -33,7 +32,7 @@ pub(crate) enum CatchupOrigin {
 }
 
 /// What a record to be projected is handed to its handler as.
-type Projection<P, Tx> = (Arc<dyn EventTypeHandler<P, Tx>>, Bytes);
+type Projection<P, Tx> = (Arc<dyn EventTypeHandler<P, Tx>>, LoadedEvent);
 
 /// The running projector: it receives what each read of its journal returned
 /// as one batch, and settles that batch as one unit under its delivery mode.
@@ -58,7 +57,7 @@ pub(crate) struct ProjectorProcess<P, Cs, Tx = ()> {
     pub(crate) delivery_mode: DeliveryMode,
     pub(crate) catchup_origin: CatchupOrigin,
     pub(crate) producer: Arc<dyn Fn() -> P + Send + Sync>,
-    pub(crate) handlers: Vec<Arc<dyn EventTypeHandler<P, Tx>>>,
+    pub(crate) handlers: Arc<HandlerTable<P, Tx>>,
     pub(crate) tx_provider: Option<Arc<dyn ErasedTxProvider<Tx> + Send + Sync>>,
     pub(crate) poll_interval: Duration,
     pub(crate) batch_limit: NonZeroUsize,
@@ -179,21 +178,17 @@ where
             return BatchRecord::Skipped { position };
         }
 
-        match self
-            .handlers
-            .iter()
-            .find(|h| h.event_type() == loaded.event_type)
-        {
-            Some(h) => BatchRecord::ToProject {
+        match self.handlers.get(&*loaded.event_type) {
+            Some(handler) => BatchRecord::ToProject {
                 position,
-                item: (Arc::clone(h), loaded.payload),
+                item: (Arc::clone(handler), loaded),
             },
             None => {
                 // No handler is registered for this type, so there is no
                 // application to fail and nothing a redelivery would change.
                 // Holding the cursor here would stall every event behind it.
                 tracing::debug!(
-                    event_type = ?loaded.event_type,
+                    event_type = %loaded.event_type,
                     "skipping unregistered event type",
                 );
                 BatchRecord::Skipped { position }
@@ -270,10 +265,10 @@ where
             },
             self.tx_provider.as_deref(),
             &mut restored.projector,
-            |projector, (handler, payload), ctx| {
+            |projector, (handler, row), ctx| {
                 Box::pin(async move {
                     tokio::task::yield_now().await;
-                    handler.handle(projector, payload, ctx).await
+                    handler.handle(projector, row, ctx).await
                 })
             },
         )
@@ -370,12 +365,13 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use async_trait::async_trait;
+    use bytes::Bytes;
     use nitinol_persistence::store::{InMemoryEventStore, InMemoryOffsetStore};
-    use nitinol_persistence::{EventType, Family, TypeName};
+    use nitinol_persistence::EventType;
     use nitinol_runtime::{ProcessSystem, Props};
 
-    use crate::codec::Codec;
-    use crate::projection::handler::ConcreteHandler;
+    use crate::codec::{Codec, Format, MediaType};
+    use crate::projection::handler::{handler_table, ConcreteHandler};
     use crate::projection::{ProjectionContext, Projector};
     use crate::Event;
 
@@ -383,6 +379,10 @@ mod tests {
     struct Noted;
 
     struct UnitCodec;
+
+    impl Format for UnitCodec {
+        const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+    }
 
     impl Codec<Noted> for UnitCodec {
         type Error = std::convert::Infallible;
@@ -397,10 +397,7 @@ mod tests {
     }
 
     impl Event for Noted {
-        const EVENT_TYPE: EventType = EventType::new(
-            Family::new("projector.process.test"),
-            TypeName::new("Noted"),
-        );
+        const EVENT_TYPE: &'static EventType = EventType::new("projector.process.test.Noted");
 
         type Codec = UnitCodec;
     }
@@ -438,10 +435,11 @@ mod tests {
             .await
             .expect("recording an earlier incarnation's offset must succeed");
         let projected = Arc::new(AtomicU64::new(0));
-        let handler: Arc<dyn EventTypeHandler<CountingProjector, ()>> =
-            Arc::new(ConcreteHandler::<CountingProjector, Noted> {
+        let handlers = Arc::new(handler_table::<CountingProjector, ()>(vec![Arc::new(
+            ConcreteHandler::<CountingProjector, Noted> {
                 _phantom: PhantomData,
-            });
+            },
+        )]));
         let system = ProcessSystem::new().await;
         let activator = ProjectionActivator::spawn(&system, None).await;
         let projector = {
@@ -460,7 +458,7 @@ mod tests {
                         projected: Arc::clone(&projected),
                     })
                 },
-                handlers: vec![Arc::clone(&handler)],
+                handlers: Arc::clone(&handlers),
                 tx_provider: None,
                 poll_interval: crate::DEFAULT_POLL_INTERVAL,
                 batch_limit: crate::DEFAULT_BATCH_LIMIT,
@@ -475,7 +473,9 @@ mod tests {
             stream_key: stream.as_str().to_owned(),
             sequence: 3,
             global_sequence: 3,
-            event_type: Noted::EVENT_TYPE,
+            event_type: Noted::EVENT_TYPE.to_owned(),
+            content_type: UnitCodec::CONTENT_TYPE.as_str().to_owned(),
+            revision: Noted::REVISION,
             payload: Bytes::new(),
             occurred_at: jiff::Timestamp::now(),
         };

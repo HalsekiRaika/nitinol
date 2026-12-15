@@ -21,27 +21,30 @@
 //! # use std::convert::Infallible;
 //! # use async_trait::async_trait;
 //! # use bytes::Bytes;
-//! # use nitinol_eventsource::{codec::Codec, system::EventSourceSystem, Event};
+//! # use nitinol_eventsource::{codec::{Codec, Format, MediaType}, system::EventSourceSystem, Event};
 //! # use nitinol_persistence::{provider::PersistenceProvider, store::InMemoryStore};
-//! # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+//! # use nitinol_persistence::{AggregateId, EventType};
 //! # use nitinol_runtime::ProcessSystem;
 //! # use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaSubscribe};
 //! # use nitinol_saga::{SagaSystemExt, Subscription};
 //! # #[derive(Clone, Default)] struct OrderPlaced;
 //! # #[derive(Clone, Default)] struct ReservationRequested;
 //! # struct EmptyCodec;
+//! # impl Format for EmptyCodec {
+//! #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+//! # }
 //! # impl<E: Default> Codec<E> for EmptyCodec {
 //! #     type Error = Infallible;
 //! #     fn encode(_: &E) -> Result<Bytes, Infallible> { Ok(Bytes::new()) }
 //! #     fn decode(_: &[u8]) -> Result<E, Infallible> { Ok(E::default()) }
 //! # }
 //! # impl Event for OrderPlaced {
-//! #     const EVENT_TYPE: EventType = EventType::new(Family::new("order"), TypeName::new("placed"));
+//! #     const EVENT_TYPE: &'static EventType = EventType::new("order.placed");
 //! #     type Codec = EmptyCodec;
 //! # }
 //! # impl Event for ReservationRequested {
-//! #     const EVENT_TYPE: EventType =
-//! #         EventType::new(Family::new("reservation"), TypeName::new("requested"));
+//! #     const EVENT_TYPE: &'static EventType =
+//! #         EventType::new("reservation.requested");
 //! #     type Codec = EmptyCodec;
 //! # }
 //! #[derive(SagaSubscribe)]
@@ -320,7 +323,9 @@
 //!   [`SagaId`] from a typed input, so it belongs to the saga type and never
 //!   appears in spawn wiring.  An observed event reaches [`Saga::handle`] only
 //!   when that answer equals the instance's own id; anything else is ignored
-//!   silently.  A record whose upstream bytes do not decode has no typed input to
+//!   silently.  A record whose upstream bytes do not decode — or that states a
+//!   content type or revision other than its event type declares, which is
+//!   checked first — has no typed input to
 //!   correlate on, so there is no instance it could be attributed to: it is
 //!   reported through `tracing` and skipped, its source's offset moves past it,
 //!   and nothing is written on any saga stream for it.  A decode failure is

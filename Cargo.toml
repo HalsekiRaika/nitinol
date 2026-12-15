@@ -11,6 +11,7 @@ default-members = [
   ".",
   "nitinol-*"
 ]
+exclude = ["tools/niti"]
 
 resolver = "2"
 

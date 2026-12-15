@@ -1,0 +1,5 @@
+error: #[derive(Snapshot)] requires a `#[snapshot(codec = ...)]` attribute
+  --> tests/ui/fail/snapshot_missing_codec.rs:10:8
+   |
+10 | struct OrderState(u64);
+   |        ^^^^^^^^^^

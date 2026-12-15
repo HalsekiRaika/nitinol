@@ -73,12 +73,9 @@ use serde::{Deserialize, Serialize};
 use nitinol::saga::SagaSubscribe;
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
-use nitinol_persistence::__private::reserved_family;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, Subscription};
 
@@ -90,8 +87,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("decode_skip"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("decode_skip.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -101,8 +97,7 @@ struct Noted {
 }
 
 impl Event for Noted {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("decode_skip"), TypeName::new("Noted"));
+    const EVENT_TYPE: &'static EventType = EventType::new("decode_skip.Noted");
     type Codec = JsonCodec;
 }
 
@@ -184,12 +179,11 @@ async fn append_raw(store: &Journal, stream: &AggregateId, sequence: u64, payloa
     store
         .append(
             stream.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("appending an upstream record must succeed");
@@ -219,10 +213,11 @@ fn positions(events: &[LoadedEvent]) -> Vec<ConsumedFactPayload> {
 /// written under a new name, or alongside the position of a record that *was*
 /// readable, is what this is here to catch.
 fn unexpected_framework_rows(events: &[LoadedEvent]) -> Vec<String> {
-    let reserved = reserved_family("nitinol.saga");
     events
         .iter()
-        .filter(|e| e.event_type.family() == reserved && e.event_type != CONSUMED_MARKER)
+        .filter(|e| {
+            e.event_type.family().as_str() == "nitinol.saga" && e.event_type != CONSUMED_MARKER
+        })
         .map(|e| format!("{}@{}", e.event_type, e.sequence))
         .collect()
 }

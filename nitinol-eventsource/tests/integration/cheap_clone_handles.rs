@@ -65,7 +65,7 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Barrier, Notify};
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::error::PersistError;
 use nitinol_eventsource::system::{ContingentSystem, EventSourceSystem};
 use nitinol_eventsource::{
@@ -75,9 +75,7 @@ use nitinol_eventsource::{
 use nitinol_persistence::error::AppendError;
 use nitinol_persistence::provider::{PersistenceProvider, Store};
 use nitinol_persistence::store::{EventStore, InMemoryEventStore, InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ident::ProcessName;
 use nitinol_runtime::process::{Process, ProcessContext, Props, Receive};
 use nitinol_runtime::ProcessSystem;
@@ -88,8 +86,7 @@ use nitinol_runtime::ProcessSystem;
 struct Incremented;
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("cheap_clone"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("cheap_clone.Incremented");
 
     type Codec = JsonCodec;
 }
@@ -130,6 +127,10 @@ impl Query<GetCount> for Counter {
 }
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de>> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -576,6 +577,10 @@ struct Evt;
 /// events into envelopes itself, so the format only has to exist.
 struct UnitCodec;
 
+impl Format for UnitCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Evt> for UnitCodec {
     type Error = Infallible;
 
@@ -589,7 +594,7 @@ impl Codec<Evt> for UnitCodec {
 }
 
 impl Event for Evt {
-    const EVENT_TYPE: EventType = EventType::new(Family::new("cheap_clone"), TypeName::new("Evt"));
+    const EVENT_TYPE: &'static EventType = EventType::new("cheap_clone.Evt");
 
     type Codec = UnitCodec;
 }
@@ -697,12 +702,11 @@ async fn append_evt(store: &InMemoryEventStore, key: &str, sequence: u64) {
     store
         .append(
             key,
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<Evt>(
                 sequence,
-                event_type: Evt::EVENT_TYPE,
-                payload: Bytes::new(),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                Bytes::new(),
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append must succeed");

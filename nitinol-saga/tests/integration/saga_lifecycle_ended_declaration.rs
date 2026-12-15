@@ -45,12 +45,10 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
 use nitinol_eventsource::{system::EventSourceSystem, Event};
-use nitinol_persistence::__private::reserved_family;
+use nitinol_persistence::__private::reserved_event_type;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -64,8 +62,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("lifecycle_decl"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("lifecycle_decl.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -75,10 +72,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("lifecycle_decl"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("lifecycle_decl.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -118,11 +112,11 @@ impl Saga for EndOnFirstSaga {
 
 // Helpers
 
-/// The outbox identity `Ended` used to share. `Family::new` refuses the
+/// The outbox identity `Ended` used to share. `EventType::new` refuses the
 /// reserved namespace, so naming a framework record goes through the same
 /// constructor the framework itself does.
-fn released_outbox_identity() -> EventType {
-    EventType::new(reserved_family("nitinol.saga"), TypeName::new("outbox"))
+fn released_outbox_identity() -> &'static EventType {
+    reserved_event_type("nitinol.saga.outbox")
 }
 
 async fn append_order_placed(store: &Journal, upstream: &AggregateId, sku: &str) {
@@ -134,12 +128,11 @@ async fn append_order_placed(store: &Journal, upstream: &AggregateId, sku: &str)
     store
         .append(
             upstream.as_str(),
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: OrderPlaced::EVENT_TYPE,
+            vec![AppendingEvent::of::<OrderPlaced>(
+                1,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");

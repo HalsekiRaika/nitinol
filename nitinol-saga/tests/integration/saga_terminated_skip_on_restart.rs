@@ -20,7 +20,7 @@
 //! `saga_lifecycle_ended_declaration.rs`; here it is only the signal.
 
 use super::common;
-use common::{encode_lifecycle_ended, JsonCodec, LIFECYCLE_MARKER};
+use common::{encode_lifecycle_ended, JsonCodec, FRAMEWORK_RECORD_CONTENT_TYPE, LIFECYCLE_MARKER};
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -35,9 +35,7 @@ use tokio::sync::Notify;
 use nitinol_eventsource::{system::EventSourceSystem, Event};
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{
-    AggregateId, AppendingEvent, EventType, Family, LoadQuery, LoadedEvent, TypeName,
-};
+use nitinol_persistence::{AggregateId, AppendingEvent, EventType, LoadQuery, LoadedEvent};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps, SagaSubscribe, Subscription,
@@ -51,8 +49,7 @@ struct OrderPlaced {
 }
 
 impl Event for OrderPlaced {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("terminated_skip"), TypeName::new("OrderPlaced"));
+    const EVENT_TYPE: &'static EventType = EventType::new("terminated_skip.OrderPlaced");
     type Codec = JsonCodec;
 }
 
@@ -62,10 +59,7 @@ struct ReservationRequested {
 }
 
 impl Event for ReservationRequested {
-    const EVENT_TYPE: EventType = EventType::new(
-        Family::new("terminated_skip"),
-        TypeName::new("ReservationRequested"),
-    );
+    const EVENT_TYPE: &'static EventType = EventType::new("terminated_skip.ReservationRequested");
     type Codec = JsonCodec;
 }
 
@@ -151,12 +145,11 @@ async fn append_order_placed(store: &Journal, agg_id: &AggregateId, sequence: u6
     store
         .append(
             agg_id.as_str(),
-            vec![AppendingEvent {
+            vec![AppendingEvent::of::<OrderPlaced>(
                 sequence,
-                event_type: OrderPlaced::EVENT_TYPE,
                 payload,
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append OrderPlaced must succeed");
@@ -171,6 +164,8 @@ async fn seed_ended_fact(store: &Journal, saga_id: &SagaId, sequence: u64) {
             vec![AppendingEvent {
                 sequence,
                 event_type: LIFECYCLE_MARKER,
+                content_type: FRAMEWORK_RECORD_CONTENT_TYPE,
+                revision: 1,
                 payload: encode_lifecycle_ended(),
                 occurred_at: jiff::Timestamp::now(),
             }],

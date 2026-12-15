@@ -49,12 +49,12 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
 use nitinol::saga::SagaSubscribe;
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::Event;
 use nitinol_persistence::provider::PersistenceProvider;
 use nitinol_persistence::store::{InMemoryStore, Journal};
-use nitinol_persistence::{AppendingEvent, EventType, Family, TypeName};
+use nitinol_persistence::{AppendingEvent, EventType};
 use nitinol_runtime::ProcessSystem;
 use nitinol_saga::{
     Deadline, DeadlineMessage, Saga, SagaContext, SagaEffect, SagaId, SagaManagerProps,
@@ -64,6 +64,10 @@ use nitinol_saga::{
 // Domain
 
 struct JsonCodec;
+
+impl Format for JsonCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/json");
+}
 
 impl<E: Serialize + for<'de> Deserialize<'de> + 'static> Codec<E> for JsonCodec {
     type Error = serde_json::Error;
@@ -83,8 +87,7 @@ struct Start {
 }
 
 impl Event for Start {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("host_scheduler"), TypeName::new("Start"));
+    const EVENT_TYPE: &'static EventType = EventType::new("host_scheduler.Start");
     type Codec = JsonCodec;
 }
 
@@ -94,8 +97,7 @@ struct Recorded {
 }
 
 impl Event for Recorded {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("host_scheduler"), TypeName::new("Recorded"));
+    const EVENT_TYPE: &'static EventType = EventType::new("host_scheduler.Recorded");
     type Codec = JsonCodec;
 }
 
@@ -105,6 +107,10 @@ struct Reminder {
 }
 
 struct ReminderCodec;
+
+impl Format for ReminderCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<Reminder> for ReminderCodec {
     type Error = std::convert::Infallible;
@@ -184,16 +190,15 @@ async fn append_start(store: &Journal, stream_key: &str, label: &str) {
     store
         .append(
             stream_key,
-            vec![AppendingEvent {
-                sequence: 1,
-                event_type: Start::EVENT_TYPE,
-                payload: serde_json::to_vec(&Start {
+            vec![AppendingEvent::of::<Start>(
+                1,
+                serde_json::to_vec(&Start {
                     label: label.to_owned(),
                 })
                 .map(Bytes::from)
                 .expect("encode Start must succeed"),
-                occurred_at: jiff::Timestamp::now(),
-            }],
+                jiff::Timestamp::now(),
+            )],
         )
         .await
         .expect("append Start must succeed");

@@ -1,8 +1,5 @@
 use bytes::{BufMut, Bytes, BytesMut};
-use nitinol_contract::{Codec, Event, EventType, Family, TypeName};
-
-const FAMILY: Family = Family::new("conformance.ledger");
-const TYPE_NAME: TypeName = TypeName::new("fact");
+use nitinol_contract::{Codec, Event, EventType, Format, MediaType};
 
 /// What happened to the ledger.
 ///
@@ -29,7 +26,7 @@ pub enum LedgerEvent {
 }
 
 impl Event for LedgerEvent {
-    const EVENT_TYPE: EventType = EventType::new(FAMILY, TYPE_NAME);
+    const EVENT_TYPE: &'static EventType = EventType::new("conformance.ledger.fact");
 
     type Codec = LedgerCodec;
 }
@@ -107,6 +104,10 @@ impl LedgerEvent {
 /// reads back the same bytes the interpreter wrote, whatever machinery wrote
 /// them.
 pub struct LedgerCodec;
+
+impl Format for LedgerCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
 
 impl Codec<LedgerEvent> for LedgerCodec {
     type Error = MalformedLedgerEvent;

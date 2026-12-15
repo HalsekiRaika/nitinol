@@ -1,0 +1,18 @@
+{
+  "kind": "event",
+  "path": "snapshot.counter.Incremented",
+  "revision": 1,
+  "content_type": "application/octet-stream",
+  "shape_sha256": "224d50b0c5a284481e526e012b9283d3b97303596cdaee468fb38fd02f515052",
+  "shape": {
+    "node": "struct",
+    "fields": []
+  },
+  "info": {
+    "type": "eventsource_snapshot::counter::Incremented",
+    "codec": "eventsource_snapshot::codec::EventCodec",
+    "crate": "eventsource_snapshot",
+    "serialize": "absent",
+    "deserialize": "absent"
+  }
+}

@@ -21,14 +21,14 @@
 use bytes::Bytes;
 use futures_util::TryStreamExt;
 
-use nitinol_eventsource::codec::Codec;
+use nitinol_eventsource::codec::{Codec, Format, MediaType};
 use nitinol_eventsource::system::EventSourceSystem;
 use nitinol_eventsource::{
     Aggregate, AggregateProps, AggregateProxy, Decider, Decision, Event, Never, Query,
 };
 use nitinol_persistence::provider::{CustomStore, PersistenceProvider};
 use nitinol_persistence::store::{InMemoryEventStore, Journal};
-use nitinol_persistence::{AggregateId, EventType, Family, LoadQuery, TypeName};
+use nitinol_persistence::{AggregateId, EventType, LoadQuery};
 use nitinol_runtime::ProcessSystem;
 
 // Fixture: an event and the codec it names.
@@ -50,6 +50,10 @@ impl IncrementedCodec {
 #[error("payload is not an `inc/` record")]
 struct NotAnIncrement;
 
+impl Format for IncrementedCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Incremented> for IncrementedCodec {
     type Error = NotAnIncrement;
 
@@ -70,8 +74,7 @@ impl Codec<Incremented> for IncrementedCodec {
 }
 
 impl Event for Incremented {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("named.codec"), TypeName::new("Incremented"));
+    const EVENT_TYPE: &'static EventType = EventType::new("named.codec.Incremented");
 
     type Codec = IncrementedCodec;
 }
@@ -128,6 +131,10 @@ impl LabelledCodec {
 #[error("payload is not an `lbl/` record")]
 struct NotALabel;
 
+impl Format for LabelledCodec {
+    const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+}
+
 impl Codec<Labelled> for LabelledCodec {
     type Error = NotALabel;
 
@@ -145,8 +152,7 @@ impl Codec<Labelled> for LabelledCodec {
 }
 
 impl Event for Labelled {
-    const EVENT_TYPE: EventType =
-        EventType::new(Family::new("named.codec"), TypeName::new("Labelled"));
+    const EVENT_TYPE: &'static EventType = EventType::new("named.codec.Labelled");
 
     type Codec = LabelledCodec;
 }

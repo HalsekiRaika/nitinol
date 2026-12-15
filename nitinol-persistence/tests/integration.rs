@@ -7,6 +7,8 @@
 mod arc_handle_api_removed;
 #[path = "integration/checkpoint_api_removed.rs"]
 mod checkpoint_api_removed;
+#[path = "integration/envelope.rs"]
+mod envelope;
 #[path = "integration/event_registry.rs"]
 mod event_registry;
 #[path = "integration/event_registry_constructors_are_not_public.rs"]
@@ -39,6 +41,8 @@ mod offset_scope;
 mod offset_store;
 #[path = "integration/persistence_provider.rs"]
 mod persistence_provider;
+#[path = "integration/reserved_event_names_its_format.rs"]
+mod reserved_event_names_its_format;
 #[path = "integration/reserved_namespace.rs"]
 mod reserved_namespace;
 #[path = "integration/snapshot_slot_store_answers_with_its_album.rs"]
@@ -47,3 +51,5 @@ mod snapshot_slot_store_answers_with_its_album;
 mod snapshot_store;
 #[path = "integration/typed_load.rs"]
 mod typed_load;
+#[path = "integration/undeclared_event_type_loads_as_it_is.rs"]
+mod undeclared_event_type_loads_as_it_is;

@@ -11,6 +11,7 @@
 //! | [`Query<M>`](Query) | Read-only question asked of the current aggregate state |
 //! | [`Event`] | Marker for domain events; names the codec that writes them |
 //! | [`Snapshotable`] | How an aggregate's snapshot value is captured and read back |
+//! | [`Snapshot`] | Marker for snapshot values; names the codec that writes them |
 //! | [`Recovery`] | What [`Aggregate::Recover`] may name |
 //! | [`Never`] | Replay the whole stream; asks the store for nothing but the journal |
 //! | [`Latest`] | Recover from the system's newest snapshot, then replay what followed it |
@@ -31,24 +32,27 @@
 //! ```
 //! # use std::convert::Infallible;
 //! # use bytes::Bytes;
-//! # use nitinol_eventsource::codec::Codec;
+//! # use nitinol_eventsource::codec::{Codec, Format, MediaType};
 //! # use nitinol_eventsource::system::EventSourceSystem;
 //! # use nitinol_eventsource::{Aggregate, AggregateProxy, Decider, Decision, Event, Never};
 //! # use nitinol_persistence::provider::PersistenceProvider;
 //! # use nitinol_persistence::store::InMemoryStore;
-//! # use nitinol_persistence::{AggregateId, EventType, Family, TypeName};
+//! # use nitinol_persistence::{AggregateId, EventType};
 //! # use nitinol_runtime::ProcessSystem;
 //! # #[derive(Clone)]
 //! # struct Incremented;
 //! # struct IncrementedCodec;
+//! # impl Format for IncrementedCodec {
+//! #     const CONTENT_TYPE: MediaType = MediaType::new("application/octet-stream");
+//! # }
 //! # impl Codec<Incremented> for IncrementedCodec {
 //! #     type Error = Infallible;
 //! #     fn encode(_: &Incremented) -> Result<Bytes, Infallible> { Ok(Bytes::new()) }
 //! #     fn decode(_: &[u8]) -> Result<Incremented, Infallible> { Ok(Incremented) }
 //! # }
 //! # impl Event for Incremented {
-//! #     const EVENT_TYPE: EventType =
-//! #         EventType::new(Family::new("counter"), TypeName::new("incremented"));
+//! #     const EVENT_TYPE: &'static EventType =
+//! #         EventType::new("counter.incremented");
 //! #     type Codec = IncrementedCodec;
 //! # }
 //! # #[derive(Default)]
@@ -158,7 +162,7 @@ pub mod system;
 // them and because these are the paths downstream code already imports.
 pub use nitinol_contract::{
     Accepting, Aggregate, Decider, Decision, Event, Latest, Never, Query, RecoverPolicy, Recovery,
-    Snapshotable,
+    Snapshot, Snapshotable,
 };
 
 // Framework-managed persistent message abstraction. Hidden from docs and not
@@ -169,14 +173,14 @@ pub use self::error::SystemEventDecodeError;
 #[doc(hidden)]
 pub use self::system_event::SystemEvent;
 
-// Matching a stored identity against the type that declared it, and building
-// the row a user event is written down as.  Both are framework-internal: they
+// The identity a type declares for its rows, and building the row a user
+// event is written down as.  Both are framework-internal: they
 // are defined in terms of `Event` / `SystemEvent` rather than adding anything a
 // domain has to declare.
 #[doc(hidden)]
 pub use self::appending::EventAppending;
 #[doc(hidden)]
-pub use nitinol_contract::{DeclaresEventType, MatchesEventType};
+pub use nitinol_contract::DeclaresEventType;
 
 pub use self::error::{
     AskError, ExecError, MissingSnapshotSlot, Retryability, SnapshotSaveError, TellError,
