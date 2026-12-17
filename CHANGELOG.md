@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING** (`nitinol-persistence`): depends on `jiff` 1 instead of 0.2.
+  `AppendingEvent.occurred_at`, `AppendingEvent::of`,
+  `LoadedEvent.occurred_at`, `TypedEvent.occurred_at` and
+  `PersistedSnapshot.created_at` take and hold jiff 1's `Timestamp`, so a
+  caller passing jiff 0.2's `Timestamp` no longer compiles.
+- **BREAKING** (`nitinol-eventsource`): depends on `jiff` 1 instead of 0.2.
+  The instants it hands over in a `LoadedEvent` (the transform given to
+  `DurableStream`) and takes in a `PersistedSnapshot`
+  (`SnapshotPersistorProxy::save`) are jiff 1's `Timestamp`, so a caller
+  naming jiff 0.2's `Timestamp` there no longer compiles.
+- **BREAKING** (`nitinol-saga`): depends on `jiff` 1 instead of 0.2.
+  `PendingDeadline.due_at`, `SagaContext::with_now` and `SagaContext::now`
+  take and return jiff 1's `Timestamp`, so a caller passing or reading jiff
+  0.2's `Timestamp` there no longer compiles.
+- **BREAKING** (`nitinol-sqlx`): depends on `jiff` 1 instead of 0.2. The
+  `occurred_at` of an event row and the `created_at` of a snapshot the store
+  writes and reads back are jiff 1's `Timestamp`, so a caller passing jiff
+  0.2's `Timestamp` to the store no longer compiles.
+- **BREAKING** (`nitinol-conformance`): depends on `jiff` 1 instead of 0.2.
+  The rows the kit appends through the machine under test are stamped with
+  jiff 1's `Timestamp`, so an event store written against jiff 0.2's
+  `Timestamp` no longer compiles with the kit.
+- **BREAKING** (`nitinol-store-conformance`): depends on `jiff` 1 instead of
+  0.2. The events and snapshots the kit hands the store under test carry
+  jiff 1's `Timestamp`, so a store written against jiff 0.2's `Timestamp` no
+  longer compiles with the kit.
+
 ## [0.11.0] - 2026-12-15
 
 ### Added

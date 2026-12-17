@@ -29,7 +29,7 @@ nitinol-persistence = { path = "../../nitinol-persistence", version = "0.8.0" }
 async-trait = "0.1"
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-jiff = "0.2"
+jiff = "1"
 thiserror = "2"
 
 # No TLS feature is enabled: the roots and backends the sqlx TLS features reach
