@@ -1,7 +1,9 @@
 //! The compiler `niti` runs on each workspace member, as
 //! `RUSTC_WORKSPACE_WRAPPER`: it compiles the crate as `rustc` would, and
 //! after analysis writes the crate's own declarations to
-//! `<shapes_dir>/<crate>.json`, and the hashes of the `functions` it defines
+//! `<shapes_dir>/<crate>.json`, the crates outside the workspace each of them
+//! has a leaf of, with the artifact the compiler read each from, to
+//! `<crates_dir>/<crate>.json`, and the hashes of the `functions` it defines
 //! to a file of its compilation in `functions_dir`, as the settings `niti`
 //! hands it in `NITI_SETTINGS` state.
 //!
@@ -27,6 +29,7 @@ extern crate rustc_interface;
 extern crate rustc_middle;
 extern crate rustc_span;
 
+mod artifacts;
 mod attrs;
 mod consts;
 mod declarations;
@@ -46,7 +49,10 @@ use rustc_span::def_id::LOCAL_CRATE;
 
 use niti_internal::env::{NITI_SETTINGS, RUSTUP_HOME, RUSTUP_TOOLCHAIN};
 use niti_internal::protocol::Settings;
-use niti_internal::{write_compilation_functions, write_crate_shapes, FunctionPath};
+use niti_internal::{
+    write_compilation_functions, write_crate_artifacts, write_crate_shapes, FunctionPath,
+    LeafCrates,
+};
 
 /// What `niti` hands every compilation, as the driver uses it.
 struct ShapeDump {
@@ -54,6 +60,7 @@ struct ShapeDump {
     /// Crates whose types are expanded in a shape rather than named.
     workspace_crates: BTreeSet<String>,
     functions_dir: PathBuf,
+    crates_dir: PathBuf,
     /// The functions to hash, of every crate of the workspace.
     functions: Vec<FunctionPath>,
 }
@@ -64,6 +71,7 @@ impl ShapeDump {
             shapes_dir: settings.shapes_dir,
             workspace_crates: settings.workspace_crates.into_iter().collect(),
             functions_dir: settings.functions_dir,
+            crates_dir: settings.crates_dir,
             functions: settings.functions,
         }
     }
@@ -85,14 +93,25 @@ impl Callbacks for ShapeDump {
 }
 
 fn dump(tcx: TyCtxt<'_>, run: &ShapeDump) -> Result<(), String> {
-    let declarations = declarations::collect(tcx, &run.workspace_crates)?;
-    if declarations.is_empty() {
+    let collected = declarations::collect(tcx, &run.workspace_crates)?;
+    if collected.is_empty() {
         // A crate of no declarations writes nothing, so that a binary sharing
-        // its library's crate name does not hide the library's file.
+        // its library's crate name does not hide the library's files.
         return Ok(());
+    }
+    let mut declarations = Vec::with_capacity(collected.len());
+    let mut leaf_crates = LeafCrates::new();
+    for (declaration, crates) in collected {
+        leaf_crates
+            .entry(declaration.path().to_owned())
+            .or_default()
+            .extend(artifacts::of_crates(tcx, &crates)?);
+        declarations.push(declaration);
     }
     let crate_name = tcx.crate_name(LOCAL_CRATE);
     write_crate_shapes(&run.shapes_dir, crate_name.as_str(), &declarations)
+        .map_err(|error| error.to_string())?;
+    write_crate_artifacts(&run.crates_dir, crate_name.as_str(), &leaf_crates)
         .map_err(|error| error.to_string())
 }
 

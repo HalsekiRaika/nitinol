@@ -1,8 +1,10 @@
 {
-  "bytes": {
-    "version": "1.11.1",
-    "declarations": [
-      "nitinol.saga.schedule"
-    ]
-  }
+  "bytes": [
+    {
+      "version": "1.11.1",
+      "declarations": [
+        "nitinol.saga.schedule"
+      ]
+    }
+  ]
 }

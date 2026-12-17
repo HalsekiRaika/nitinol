@@ -14,6 +14,7 @@ fn settings(functions: Vec<FunctionPath>) -> Settings {
     Settings {
         shapes_dir: PathBuf::from("/work/target/niti/shapes"),
         functions_dir: PathBuf::from("/work/target/niti/functions"),
+        crates_dir: PathBuf::from("/work/target/niti/crates"),
         workspace_crates: vec!["niti_fixture".to_owned(), "niti_fixture_shared".to_owned()],
         functions,
     }

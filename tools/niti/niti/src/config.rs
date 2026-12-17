@@ -64,8 +64,8 @@ struct WorkspaceLock {
 }
 
 /// How `niti lock check` takes a change of a crate from outside the
-/// workspace: its version differing from the lock, its version unknown, or
-/// the crate being in only one of the lock and the leaves.
+/// workspace: its set of versions differing from the lock, or the crate
+/// being in only one of the lock and the leaves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Policy {

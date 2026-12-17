@@ -1,14 +1,15 @@
-//! The files `niti-driver` writes, the declarations one per crate and the
-//! function hashes one per compilation, and `niti` reads back.
+//! The files `niti-driver` writes, the declarations and the crates their
+//! leaves are of one per crate and the function hashes one per compilation,
+//! and `niti` reads back.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::document::Declaration;
 use crate::functions::FunctionHash;
@@ -70,6 +71,40 @@ pub fn write_crate_shapes(
     declarations: &[Declaration],
 ) -> Result<(), ShapesError> {
     write_new(dir.join(format!("{crate_name}.json")), declarations)
+}
+
+/// A crate outside the workspace a leaf of a declaration's shape is of: its
+/// name and the artifact the compiler read it from, which tells apart two
+/// crates of one name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrateArtifact {
+    pub name: String,
+    pub artifact: PathBuf,
+}
+
+/// The crates each declaration has a leaf of, by the declaration's path.
+pub type LeafCrates = BTreeMap<String, BTreeSet<CrateArtifact>>;
+
+/// Writes `dir/<crate_name>.json`, which must not exist yet.
+pub fn write_crate_artifacts(
+    dir: &Path,
+    crate_name: &str,
+    leaf_crates: &LeafCrates,
+) -> Result<(), ShapesError> {
+    write_new(dir.join(format!("{crate_name}.json")), leaf_crates)
+}
+
+/// The crates of every declaration written into `dir`, those of one path in
+/// two files together.
+pub fn read_crate_artifacts(dir: &Path) -> Result<LeafCrates, ShapesError> {
+    let mut leaf_crates = LeafCrates::new();
+    for path in files(dir)? {
+        for (declaration, crates) in read_json::<LeafCrates>(&path)? {
+            leaf_crates.entry(declaration).or_default().extend(crates);
+        }
+    }
+    Ok(leaf_crates)
 }
 
 /// Writes `dir/<crate_name>-<compilation>.json`, which must not exist yet.
@@ -236,6 +271,66 @@ mod tests {
             read,
             Err(ShapesError::DuplicateDeclaration { identity }) if identity == "event a.b.C"
         ));
+        fs::remove_dir_all(&dir).expect("remove the scratch directory");
+    }
+
+    fn artifact(name: &str, artifact: &str) -> CrateArtifact {
+        CrateArtifact {
+            name: name.to_owned(),
+            artifact: PathBuf::from(artifact),
+        }
+    }
+
+    #[test]
+    fn crates_of_one_declaration_path_in_two_files_are_read_back_together() {
+        let dir = scratch("crates");
+        let a = LeafCrates::from([
+            (
+                "a.b.C".to_owned(),
+                BTreeSet::from([
+                    artifact("jiff", "/deps/libjiff-1.rmeta"),
+                    artifact("jiff", "/deps/libjiff-2.rmeta"),
+                ]),
+            ),
+            ("a.b.D".to_owned(), BTreeSet::new()),
+        ]);
+        let b = LeafCrates::from([(
+            "a.b.C".to_owned(),
+            BTreeSet::from([
+                artifact("jiff", "/deps/libjiff-2.rmeta"),
+                artifact("bytes", "/deps/libbytes-1.rmeta"),
+            ]),
+        )]);
+        write_crate_artifacts(&dir, "a", &a).expect("write a");
+        write_crate_artifacts(&dir, "b", &b).expect("write b");
+
+        let read = read_crate_artifacts(&dir).expect("read");
+
+        assert_eq!(
+            read,
+            LeafCrates::from([
+                (
+                    "a.b.C".to_owned(),
+                    BTreeSet::from([
+                        artifact("bytes", "/deps/libbytes-1.rmeta"),
+                        artifact("jiff", "/deps/libjiff-1.rmeta"),
+                        artifact("jiff", "/deps/libjiff-2.rmeta"),
+                    ]),
+                ),
+                ("a.b.D".to_owned(), BTreeSet::new()),
+            ])
+        );
+        fs::remove_dir_all(&dir).expect("remove the scratch directory");
+    }
+
+    #[test]
+    fn crates_of_a_crate_name_written_twice_are_refused() {
+        let dir = scratch("crates-twice");
+        write_crate_artifacts(&dir, "a", &LeafCrates::new()).expect("write a");
+
+        let second = write_crate_artifacts(&dir, "a", &LeafCrates::new());
+
+        assert!(matches!(second, Err(ShapesError::CrateWrittenTwice { .. })));
         fs::remove_dir_all(&dir).expect("remove the scratch directory");
     }
 

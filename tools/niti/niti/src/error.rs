@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitStatus;
 
 use crate::toolchain::ToolchainError;
-use niti_internal::{Kind, ShapesError};
+use niti_internal::{CrateArtifact, Kind, ShapesError};
 
 #[derive(Debug)]
 pub enum NitiError {
@@ -23,6 +23,10 @@ pub enum NitiError {
         status: ExitStatus,
     },
     Metadata(serde_json::Error),
+    /// The stdout of `cargo check` could not be read.
+    CargoOutput(io::Error),
+    /// A message `cargo check` wrote as JSON is not of the form `niti` reads.
+    CargoMessage(serde_json::Error),
     /// No package of the workspace's dependency graph is nitinol-contract,
     /// whose traits make the declarations niti reads.
     NoContractDependency,
@@ -88,12 +92,16 @@ pub enum NitiError {
         path: PathBuf,
         source: serde_json::Error,
     },
-    /// A crates' lock file that is not one JSON object from crate name to its
-    /// version and declarations.
+    /// A crates' lock file that is not one JSON object from crate name to a
+    /// list of its versions, each with its declarations.
     CratesLock {
         path: PathBuf,
         source: serde_json::Error,
     },
+    /// Crates of the leaves of locked declarations read from an artifact of
+    /// no package `cargo check` names, one line each: their version is not
+    /// known.
+    UnresolvedCrateArtifacts(Vec<CrateArtifact>),
 }
 
 /// Why a path of `[lock] functions` names no function whose body `niti` can
@@ -180,6 +188,12 @@ impl fmt::Display for NitiError {
             NitiError::Metadata(source) => {
                 write!(f, "could not read the output of `cargo metadata`: {source}")
             }
+            NitiError::CargoOutput(source) => {
+                write!(f, "could not read the output of `cargo check`: {source}")
+            }
+            NitiError::CargoMessage(source) => {
+                write!(f, "could not read a message of `cargo check`: {source}")
+            }
             NitiError::NoContractDependency => {
                 write!(f, "no workspace member depends on nitinol-contract")
             }
@@ -257,9 +271,26 @@ impl fmt::Display for NitiError {
             ),
             NitiError::CratesLock { path, source } => write!(
                 f,
-                "{}: not an object from crate name to its version and declarations: {source}",
+                "{}: not an object from crate name to a list of its versions, each with its \
+                 declarations: {source}; `niti lock update` rewrites it",
                 path.display()
             ),
+            NitiError::UnresolvedCrateArtifacts(crates) => {
+                write!(
+                    f,
+                    "the version of crates the locked declarations depend on is not known, as \
+                     no package `cargo check` names has the artifact the compiler read each from:"
+                )?;
+                for crate_artifact in crates {
+                    write!(
+                        f,
+                        "\n  `{}` at {}",
+                        crate_artifact.name,
+                        crate_artifact.artifact.display()
+                    )?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -267,8 +298,11 @@ impl fmt::Display for NitiError {
 impl std::error::Error for NitiError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            NitiError::CargoSpawn(source) | NitiError::Io { source, .. } => Some(source),
+            NitiError::CargoSpawn(source)
+            | NitiError::CargoOutput(source)
+            | NitiError::Io { source, .. } => Some(source),
             NitiError::Metadata(source)
+            | NitiError::CargoMessage(source)
             | NitiError::Settings(source)
             | NitiError::LockFile { source, .. }
             | NitiError::FunctionsLock { source, .. }
@@ -286,7 +320,8 @@ impl std::error::Error for NitiError {
             | NitiError::LockFileMismatch { .. }
             | NitiError::DuplicateLockFile { .. }
             | NitiError::NotLocked(_)
-            | NitiError::Functions(_) => None,
+            | NitiError::Functions(_)
+            | NitiError::UnresolvedCrateArtifacts(_) => None,
         }
     }
 }

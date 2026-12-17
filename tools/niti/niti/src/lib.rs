@@ -22,11 +22,11 @@
 //! out. The `niti.toml` next to the `Cargo.toml` of a package names the
 //! declarations of the package left out of the lock, and the functions of
 //! the package whose bodies are hashed into the `functions.json` of the
-//! crate's directory. The version of each crate from outside the workspace
-//! that the locked declarations' shapes have a leaf of is locked in
-//! `crates.json`; a change of one is a warning unless the
-//! `[workspace.lock.crates]` of the workspace root's `niti.toml` says
-//! otherwise.
+//! crate's directory. The versions of each crate from outside the workspace
+//! that the locked declarations' shapes have a leaf of, those of the
+//! artifacts the compiler read it from, are locked in `crates.json`; a change
+//! of one is a warning unless the `[workspace.lock.crates]` of the workspace
+//! root's `niti.toml` says otherwise.
 //!
 //! The commands that read declarations refuse a workspace whose dependency
 //! graph has no nitinol-contract, and run `niti-driver`, taken from
@@ -64,9 +64,12 @@ use crate::config::CratePolicies;
 use crate::crates::Crates;
 use crate::error::NitiError;
 use crate::toolchain::Selection;
-use crate::workspace::Workspace;
+use crate::workspace::{Dependency, Workspace};
 use niti_internal::protocol::Settings;
-use niti_internal::{read_functions, read_shapes, Declaration, FunctionHash, FunctionPath};
+use niti_internal::{
+    read_crate_artifacts, read_functions, read_shapes, Declaration, FunctionHash, FunctionPath,
+    LeafCrates,
+};
 
 pub use crate::args::Cli;
 
@@ -97,10 +100,15 @@ struct LockRun {
     crate_policies: CratePolicies,
 }
 
-/// What `niti-driver` wrote of the workspace members.
+/// What `niti-driver` wrote of the workspace members, and what `cargo` said
+/// of the dependencies.
 struct Dump {
     declarations: Vec<Declaration>,
     function_hashes: Vec<FunctionHash>,
+    /// The crates outside the workspace each declaration has a leaf of.
+    leaf_crates: LeafCrates,
+    /// The package of each artifact of the dependencies, by canonical path.
+    artifacts: BTreeMap<PathBuf, Dependency>,
 }
 
 /// The toolchain niti runs, and the compiler `niti` runs on the members.
@@ -181,7 +189,7 @@ fn lock_run(selection: Selection, manifest_path: Option<&Path>) -> Result<LockRu
     let dump = dump(&toolchain, &workspace, manifest_path, &declared)?;
     let unlocked = config::unlocked(&configs.packages, &dump.declarations)?;
     let function_hashes = functions::hashes(&declared, dump.function_hashes)?;
-    let crates = crates::current(&dump.declarations, &unlocked, &workspace);
+    let crates = crates::current(&dump.leaf_crates, &unlocked, &dump.artifacts)?;
     Ok(LockRun {
         lock_dir: lock_dir(&workspace.root),
         unlocked,
@@ -216,8 +224,10 @@ fn declaring_workspace(
     }
 }
 
-/// Every declaration of the workspace members, ordered by kind and path, and a
-/// hash of each function of `functions` for every time a member defines it.
+/// Every declaration of the workspace members, ordered by kind and path, a
+/// hash of each function of `functions` for every time a member defines it,
+/// the crates of the declarations' leaves and the package of each artifact
+/// of the dependencies.
 fn dump(
     toolchain: &Toolchain,
     workspace: &Workspace,
@@ -227,18 +237,21 @@ fn dump(
     let target_dir = workspace.root.join("target").join("niti");
     let shapes_dir = target_dir.join("shapes");
     let functions_dir = target_dir.join("functions");
+    let crates_dir = target_dir.join("crates");
     // Cleaning first lets `cargo` create the target directory: it refuses to
     // clean one it did not create.
     cargo::clean_members(&toolchain.selection, workspace, &target_dir, manifest_path)?;
     reset_dir(&shapes_dir)?;
     reset_dir(&functions_dir)?;
+    reset_dir(&crates_dir)?;
     let settings = Settings {
         shapes_dir: shapes_dir.clone(),
         functions_dir: functions_dir.clone(),
+        crates_dir: crates_dir.clone(),
         workspace_crates: workspace.crate_names().map(str::to_owned).collect(),
         functions: functions.to_vec(),
     };
-    cargo::check(
+    let package_ids = cargo::check(
         &toolchain.selection,
         &DriverRun {
             driver: &toolchain.driver,
@@ -247,9 +260,19 @@ fn dump(
             manifest_path,
         },
     )?;
+    // A member's artifacts are left out: no leaf is of a member's crate.
+    let artifacts = package_ids
+        .into_iter()
+        .filter_map(|(artifact, id)| {
+            let dependency = workspace.dependencies.get(&id)?;
+            Some((artifact, dependency.clone()))
+        })
+        .collect();
     Ok(Dump {
         declarations: read_shapes(&shapes_dir)?,
         function_hashes: read_functions(&functions_dir)?,
+        leaf_crates: read_crate_artifacts(&crates_dir)?,
+        artifacts,
     })
 }
 
@@ -258,7 +281,7 @@ fn lock_dir(workspace_root: &Path) -> PathBuf {
 }
 
 /// Empties `dir`, so that a crate that no longer declares anything leaves no
-/// document or hash of an earlier run behind.
+/// document, hash or crate of an earlier run behind.
 fn reset_dir(dir: &Path) -> Result<(), NitiError> {
     let io_error = |source| NitiError::Io {
         path: dir.to_path_buf(),

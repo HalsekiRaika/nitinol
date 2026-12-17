@@ -74,7 +74,10 @@ current directory.
 
 - `lock update` writes the document of every declaration, the hashes of the
   declared functions and the versions of the crates the declarations depend
-  on to `.nitinol/lock/` under the workspace root.
+  on to `.nitinol/lock/` under the workspace root. A crate's version is that
+  of the package whose artifact the compiler read the crate from, so a crate
+  the declarations depend on in several versions is locked with each of
+  them.
 - `lock check` compares them with `.nitinol/lock/` and prints a summary.
 - `shape dump [--out <dir>]` writes the documents to stdout, or one file each
   under `<dir>`.
@@ -95,13 +98,33 @@ functions = ["shop_events::upcast::order_placed_v1"]
 ```
 
 The `niti.toml` at the workspace root also says how `lock check` reports a
-change of the version of each crate from outside the workspace that the
+change of the versions of each crate from outside the workspace that the
 locked declarations depend on. A crate it does not name is `warn`.
 
 ```toml
 [workspace.lock.crates]
 uuid = "error"   # "warn" | "error" | "ignore"
 ```
+
+The versions are those of the artifacts the compiler read the crates from,
+and `.nitinol/lock/crates.json` lists each version of a crate with the
+declarations depending on it. A crate the declarations depend on in two
+versions, here `jiff`, is listed with both:
+
+```json
+{
+  "jiff": [
+    { "version": "0.2.24", "declarations": ["shop.order.Legacy"] },
+    { "version": "1.1.1", "declarations": ["shop.order.Placed"] }
+  ]
+}
+```
+
+`lock check` compares the set of versions of each crate with the lock, and
+reports one that differs with both sets, such as
+`locked: 0.2.24, 1.1.1 -> current: 0.2.29, 1.1.1`. A `crates.json` written by
+an earlier niti, of one version per crate, stops `lock check`; `lock update`
+rewrites it.
 
 ## What niti reads from nitinol-contract
 
