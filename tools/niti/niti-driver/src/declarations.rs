@@ -42,13 +42,14 @@ const DECLARING_TRAITS: [DeclaringTrait; 3] = [
     },
 ];
 
-/// The declarations of this crate. A crate that sees a crate of a declaring
-/// trait without that trait fails: it is of a version niti cannot read, and
-/// its declarations would pass unread.
+/// The declarations of this crate, each with the crates outside the workspace
+/// its shape has a leaf of, the toolchain's aside. A crate that sees a crate
+/// of a declaring trait without that trait fails: it is of a version niti
+/// cannot read, and its declarations would pass unread.
 pub fn collect(
     tcx: TyCtxt<'_>,
     workspace_crates: &BTreeSet<String>,
-) -> Result<Vec<Declaration>, String> {
+) -> Result<Vec<(Declaration, BTreeSet<CrateNum>)>, String> {
     let mut declarations = Vec::new();
     for declaring in &DECLARING_TRAITS {
         let traits = find_traits(tcx, declaring.krate, declaring.name);
@@ -57,7 +58,7 @@ pub fn collect(
         }
         for trait_did in traits {
             for impl_did in tcx.all_impls(trait_did).filter(|did| did.is_local()) {
-                let declaration =
+                let (declaration, leaf_crates) =
                     declaration(tcx, workspace_crates, declaring, trait_did, impl_did).map_err(
                         |message| {
                             format!(
@@ -76,7 +77,7 @@ pub fn collect(
                         )
                     },
                 )?;
-                declarations.push(declaration);
+                declarations.push((declaration, leaf_crates));
             }
         }
     }
@@ -115,7 +116,7 @@ fn declaration(
     declaring: &DeclaringTrait,
     trait_did: DefId,
     impl_did: DefId,
-) -> Result<Declaration, String> {
+) -> Result<(Declaration, BTreeSet<CrateNum>), String> {
     let typing_env = ty::TypingEnv::post_analysis(tcx, impl_did);
     let trait_ref = tcx.impl_trait_ref(impl_did).instantiate_identity();
     let args = trait_ref.skip_normalization().args;
@@ -164,7 +165,8 @@ fn declaration(
         }
     };
 
-    let shape = Walker::new(tcx, typing_env, workspace_crates, impl_did).shape(self_ty)?;
+    let (shape, leaf_crates) =
+        Walker::new(tcx, typing_env, workspace_crates, impl_did).shape(self_ty)?;
     let self_adt = self_ty.ty_adt_def().map(|adt| adt.did());
     let info = Info {
         type_path: type_path(tcx, self_ty),
@@ -173,14 +175,8 @@ fn declaration(
         serialize: serde_impl(tcx, "Serialize", self_adt).to_owned(),
         deserialize: serde_impl(tcx, "Deserialize", self_adt).to_owned(),
     };
-    Ok(Declaration::new(
-        declaring.kind,
-        path,
-        revision,
-        content_type,
-        shape,
-        info,
-    ))
+    let declaration = Declaration::new(declaring.kind, path, revision, content_type, shape, info);
+    Ok((declaration, leaf_crates))
 }
 
 /// The type the impl names as `type Codec`.

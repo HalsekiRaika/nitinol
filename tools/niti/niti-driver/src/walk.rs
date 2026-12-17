@@ -4,6 +4,8 @@
 //! renaming or moving it leaves the shape as it was; a type from outside the
 //! workspace is named by the path its defining crate gives it, with its
 //! generic arguments beneath. References and owning pointers are see-through.
+//! The crate of each named type is gathered beside the shape, the toolchain's
+//! aside.
 
 use std::collections::BTreeSet;
 
@@ -12,13 +14,16 @@ use rustc_middle::ty::print::with_no_trimmed_paths;
 use rustc_middle::ty::{
     self, AdtDef, Const, GenericArgKind, GenericArgsRef, Generics, Ty, TyCtxt, Unnormalized,
 };
-use rustc_span::def_id::DefId;
+use rustc_span::def_id::{CrateNum, DefId};
 use rustc_span::sym;
 
 use niti_internal::{single_line, ArrayLen, Field, FieldName, ShapeNode, Variant};
 
 use crate::attrs;
 use crate::paths::def_path;
+
+/// The crates of the toolchain, whose types are not taken as a dependency.
+const TOOLCHAIN_CRATES: [&str; 3] = ["alloc", "core", "std"];
 
 /// Resolves type aliases and associated types, and erases lifetimes.
 pub fn normalize<'tcx>(
@@ -48,6 +53,8 @@ pub struct Walker<'a, 'tcx> {
     /// The ADTs being expanded, outermost first, each as the type its generic
     /// arguments make of it: `W<W<u8>>` is two levels of `W`, not a recursion.
     expanding: Vec<Ty<'tcx>>,
+    /// The crate of every named type met so far, the toolchain's aside.
+    leaf_crates: BTreeSet<CrateNum>,
 }
 
 impl<'a, 'tcx> Walker<'a, 'tcx> {
@@ -63,12 +70,15 @@ impl<'a, 'tcx> Walker<'a, 'tcx> {
             workspace_crates,
             generics: tcx.generics_of(impl_did),
             expanding: Vec::new(),
+            leaf_crates: BTreeSet::new(),
         }
     }
 
-    /// The shape of `ty`, which is normalized.
-    pub fn shape(mut self, ty: Ty<'tcx>) -> Result<ShapeNode, String> {
-        self.ty(ty)
+    /// The shape of `ty`, which is normalized, and the crate of each of its
+    /// named types, the toolchain's aside.
+    pub fn shape(mut self, ty: Ty<'tcx>) -> Result<(ShapeNode, BTreeSet<CrateNum>), String> {
+        let node = self.ty(ty)?;
+        Ok((node, self.leaf_crates))
     }
 
     fn ty(&mut self, ty: Ty<'tcx>) -> Result<ShapeNode, String> {
@@ -204,6 +214,9 @@ impl<'a, 'tcx> Walker<'a, 'tcx> {
     /// lifetime: a const argument is a `param` node when it is a parameter
     /// and an `other` node of its value otherwise.
     fn named(&mut self, did: DefId, args: GenericArgsRef<'tcx>) -> Result<ShapeNode, String> {
+        if !TOOLCHAIN_CRATES.contains(&self.tcx.crate_name(did.krate).as_str()) {
+            self.leaf_crates.insert(did.krate);
+        }
         let mut nodes = Vec::new();
         for arg in args.iter() {
             match arg.kind() {

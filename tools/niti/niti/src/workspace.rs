@@ -7,10 +7,9 @@ use std::path::PathBuf;
 pub struct Workspace {
     pub root: PathBuf,
     pub members: Vec<Member>,
-    /// The version of every package of the dependency graph other than the
-    /// members, by package name: one per package, so a name the graph holds
-    /// in several versions has several.
-    pub dependency_versions: BTreeMap<String, Vec<String>>,
+    /// Every package of the dependency graph other than the members, by
+    /// package id.
+    pub dependencies: BTreeMap<String, Dependency>,
 }
 
 /// A package of the workspace.
@@ -21,6 +20,13 @@ pub struct Member {
     pub dir: PathBuf,
     /// The crate name of every target of the package.
     pub crate_names: Vec<String>,
+}
+
+/// A package of the dependency graph outside the workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependency {
+    pub name: String,
+    pub version: String,
 }
 
 impl Workspace {
@@ -36,28 +42,10 @@ impl Workspace {
     /// or as a dependency.
     pub fn has_package(&self, name: &str) -> bool {
         self.members.iter().any(|member| member.name == name)
-            || self.dependency_versions.contains_key(name)
-    }
-
-    /// The version of the package outside the workspace that the crate
-    /// `crate_name` is of: that of the one package named `crate_name`, or,
-    /// with none, of the one whose name is `crate_name` with `_` written as
-    /// `-`, which a crate name cannot hold. None when no package, or more
-    /// than one, is so named, as which of them defines a type is not known.
-    pub fn dependency_version(&self, crate_name: &str) -> Option<&str> {
-        let versions: Vec<&String> = match self.dependency_versions.get(crate_name) {
-            Some(versions) => versions.iter().collect(),
-            None => self
-                .dependency_versions
-                .iter()
-                .filter(|(name, _)| name.replace('-', "_") == crate_name)
-                .flat_map(|(_, versions)| versions)
-                .collect(),
-        };
-        match versions.as_slice() {
-            [version] => Some(version),
-            _ => None,
-        }
+            || self
+                .dependencies
+                .values()
+                .any(|dependency| dependency.name == name)
     }
 }
 
@@ -66,17 +54,21 @@ mod tests {
     use super::*;
 
     fn workspace(packages: &[(&str, &str)]) -> Workspace {
-        let mut dependency_versions: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (name, version) in packages {
-            dependency_versions
-                .entry((*name).to_owned())
-                .or_default()
-                .push((*version).to_owned());
-        }
         Workspace {
             root: PathBuf::from("/workspace"),
             members: Vec::new(),
-            dependency_versions,
+            dependencies: packages
+                .iter()
+                .map(|(name, version)| {
+                    (
+                        format!("registry+https://github.com/rust-lang/crates.io-index#{name}@{version}"),
+                        Dependency {
+                            name: (*name).to_owned(),
+                            version: (*version).to_owned(),
+                        },
+                    )
+                })
+                .collect(),
         }
     }
 
@@ -93,9 +85,12 @@ mod tests {
         let mut with_member = workspace(&[("bytes", "1.11.1")]);
         with_member.members.push(member("nitinol-contract"));
         let with_dependency = workspace(&[("nitinol-contract", "0.1.0")]);
+        let with_two_versions =
+            workspace(&[("nitinol-contract", "0.1.0"), ("nitinol-contract", "0.2.0")]);
 
         assert!(with_member.has_package("nitinol-contract"));
         assert!(with_dependency.has_package("nitinol-contract"));
+        assert!(with_two_versions.has_package("nitinol-contract"));
     }
 
     #[test]
@@ -105,47 +100,5 @@ mod tests {
 
         assert!(!workspace.has_package("nitinol-contract"));
         assert!(!workspace.has_package("nitinol_contract"));
-    }
-
-    #[test]
-    fn the_one_package_of_the_crate_name_gives_its_version() {
-        let workspace = workspace(&[("bytes", "1.11.1"), ("serde", "1.0.0")]);
-
-        assert_eq!(workspace.dependency_version("bytes"), Some("1.11.1"));
-    }
-
-    #[test]
-    fn a_package_name_with_dashes_is_matched_with_underscores() {
-        let workspace = workspace(&[("serde-json", "1.0.0")]);
-
-        assert_eq!(workspace.dependency_version("serde_json"), Some("1.0.0"));
-    }
-
-    #[test]
-    fn the_exact_package_name_is_taken_before_one_with_dashes() {
-        let workspace = workspace(&[("a-b", "2.0.0"), ("a_b", "1.0.0")]);
-
-        assert_eq!(workspace.dependency_version("a_b"), Some("1.0.0"));
-    }
-
-    #[test]
-    fn a_name_in_several_versions_or_in_none_has_no_version() {
-        let workspace = workspace(&[
-            ("syn", "1.0.0"),
-            ("syn", "2.0.0"),
-            ("rand-core", "0.6.0"),
-            ("rand-core", "0.9.0"),
-        ]);
-
-        assert_eq!(workspace.dependency_version("syn"), None);
-        assert_eq!(workspace.dependency_version("rand_core"), None);
-        assert_eq!(workspace.dependency_version("jiff"), None);
-    }
-
-    #[test]
-    fn two_package_names_with_dashes_for_one_crate_name_give_no_version() {
-        let workspace = workspace(&[("a-b_c", "1.0.0"), ("a_b-c", "2.0.0")]);
-
-        assert_eq!(workspace.dependency_version("a_b_c"), None);
     }
 }

@@ -13,7 +13,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
-niti-internal = { version = "=0.1.0", path = "../niti-internal" }
+niti-internal = { version = "=0.2.0", path = "../niti-internal" }
 
 [package.metadata.rust-analyzer]
 rustc_private = true

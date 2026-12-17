@@ -2529,8 +2529,9 @@ fn path_that_cannot_be_a_file_name_exits_2_naming_it_and_update_writes_nothing()
 const CRATES_FILE: &str = "crates.json";
 
 /// The crate name of the package `niti-fixture-extern`, which the fixture is
-/// given a path dependency on by `depend_on_extern`: its name is not the
-/// package's, so its version is found under the package name with `-` for `_`.
+/// given a path dependency on by `depend_on_extern`, and a second one under
+/// another name by `depend_on_two_versions`: its name is not the package's,
+/// and its version is that of the package whose artifact the compiler read.
 const EXTERN_CRATE: &str = "niti_fixture_extern";
 const BYTES_CRATE: &str = "bytes";
 /// The version of `bytes` in the fixture's `Cargo.lock`.
@@ -2547,6 +2548,60 @@ const SECOND_EXTERN_DIR: &str = "fixture-extern-2";
 /// fields from outside the workspace: `core` of `Option`, `alloc` of `String`
 /// and `std` of `PathBuf` are left out.
 const CRATES_JSON_WITH_EXTERN_FIELDS: &str = r#"{
+  "bytes": [
+    {
+      "version": "1.11.1",
+      "declarations": [
+        "fixture.ledger.moved"
+      ]
+    }
+  ],
+  "niti_fixture_extern": [
+    {
+      "version": "1.0.0",
+      "declarations": [
+        "fixture.Envelope",
+        "fixture.ledger.moved"
+      ]
+    }
+  ]
+}
+"#;
+
+/// `crates.json` once `depend_on_two_versions` gave the declarations leaves
+/// of both versions of `niti_fixture_extern`: each version is listed with the
+/// declarations depending on it, `Envelope` under both.
+const CRATES_JSON_WITH_TWO_VERSIONS: &str = r#"{
+  "bytes": [
+    {
+      "version": "1.11.1",
+      "declarations": [
+        "fixture.ledger.moved"
+      ]
+    }
+  ],
+  "niti_fixture_extern": [
+    {
+      "version": "1.0.0",
+      "declarations": [
+        "fixture.Envelope",
+        "fixture.ledger.moved"
+      ]
+    },
+    {
+      "version": "2.0.0",
+      "declarations": [
+        "fixture.Envelope",
+        "fixture.Restamped"
+      ]
+    }
+  ]
+}
+"#;
+
+/// The lock `crates.json` had before each crate held a list of versions: one
+/// version per crate.
+const CRATES_JSON_OF_ONE_VERSION_PER_CRATE: &str = r#"{
   "bytes": {
     "version": "1.11.1",
     "declarations": [
@@ -2645,6 +2700,77 @@ fn depend_on_extern(fixture: &Fixture) -> PathBuf {
     dir
 }
 
+/// The name the root package depends on `niti-fixture-extern` 2.0.0 by, beside
+/// 1.0.0 under its own name.
+const SECOND_EXTERN_DEPENDENCY: &str = "extern_two";
+/// The field `depend_on_two_versions` adds to `Envelope`, which already has
+/// one of 1.0.0.
+const ENVELOPE_SECOND_EXTERN_FIELD: &str = "    pub second_stamp: extern_two::Stamp,\n";
+/// The declaration `depend_on_two_versions` adds, whose one field is of 2.0.0.
+const RESTAMPED: &str = "fixture.Restamped";
+const RESTAMPED_RS: &str = "src/restamped.rs";
+
+/// Gives the fixture's root package a path dependency on
+/// `niti-fixture-extern` 2.0.0 as `extern_two`, without a leaf of it.
+fn depend_on_second_extern_version(fixture: &Fixture) {
+    let dir = write_extern_package(SECOND_EXTERN_DIR, "2.0.0");
+    let path = dir.to_str().expect("the extern package's path is UTF-8");
+    add_dependency(
+        fixture,
+        &format!(
+            "{SECOND_EXTERN_DEPENDENCY} = {{ package = \"niti-fixture-extern\", path = {path:?} }}"
+        ),
+    );
+}
+
+/// Gives the fixture `depend_on_extern`'s dependency on `niti-fixture-extern`
+/// 1.0.0 and `depend_on_second_extern_version`'s on 2.0.0: `LedgerMoved` has a
+/// leaf of 1.0.0 alone, `Envelope` one of each version, and the new
+/// `Restamped` one of 2.0.0 alone.
+fn depend_on_two_versions(fixture: &Fixture) {
+    depend_on_extern(fixture);
+    depend_on_second_extern_version(fixture);
+    fixture.edit(
+        LIB_RS,
+        ENVELOPE_EXTERN_FIELD,
+        &format!("{ENVELOPE_EXTERN_FIELD}{ENVELOPE_SECOND_EXTERN_FIELD}"),
+    );
+    fixture.edit(
+        LIB_RS,
+        "pub mod wire;\n",
+        r#"pub mod wire;
+pub mod restamped;
+"#,
+    );
+    fixture.write(
+        RESTAMPED_RS,
+        r#"use nitinol::contract::Event;
+
+use crate::FixtureCodec;
+
+/// A declaration whose one leaf is of the second version of the extern crate.
+#[derive(Clone, Event)]
+#[event(family = "fixture", codec = FixtureCodec)]
+pub struct Restamped {
+    pub stamp: extern_two::Stamp,
+}
+"#,
+    );
+}
+
+/// Gives the fixture `depend_on_two_versions`'s leaves and locks it, which
+/// must succeed with both versions in `crates.json`.
+fn lock_with_two_versions(fixture: &Fixture) {
+    depend_on_two_versions(fixture);
+    let updated = update(fixture);
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(
+        crates_json(fixture).as_deref(),
+        Some(CRATES_JSON_WITH_TWO_VERSIONS),
+        "{updated}"
+    );
+}
+
 /// Gives the fixture's root package `depend_on_extern`'s fields and locks it,
 /// which must succeed. Returns the extern package's directory.
 fn lock_with_extern_fields(fixture: &Fixture) -> PathBuf {
@@ -2741,11 +2867,14 @@ fn stdout_lines_naming_crate<'a>(run: &'a Run, name: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The warning `check` writes on stdout of a crate whose version differs from
-/// its lock.
-fn version_changed(name: &str, old: &str, new: &str, declarations: &[&str]) -> String {
+/// The warning `check` writes on stdout of a crate whose set of versions
+/// differs from its lock: both sets, each sorted, and the declarations
+/// depending on any version of it.
+fn version_changed(name: &str, locked: &[&str], current: &[&str], declarations: &[&str]) -> String {
     format!(
-        "`{name}` {old} -> {new} — declarations depending on it: {}. Confirm its encoding is unchanged, then run `niti lock update`",
+        "`{name}` locked: {} -> current: {} — declarations depending on it: {}. Confirm its encoding is unchanged, then run `niti lock update`",
+        locked.join(", "),
+        current.join(", "),
         declarations.join(", ")
     )
 }
@@ -2851,8 +2980,8 @@ unlocked = [{LEDGER_MOVED:?}]
     assert_eq!(updated.code, Some(0), "{updated}");
     assert_eq!(locked_crates(&fixture), [EXTERN_CRATE]);
     assert_eq!(
-        crates_lock(&fixture)[EXTERN_CRATE]["declarations"],
-        serde_json::json!([ENVELOPE])
+        crates_lock(&fixture)[EXTERN_CRATE],
+        serde_json::json!([{ "version": "1.0.0", "declarations": [ENVELOPE] }])
     );
 }
 
@@ -2872,7 +3001,12 @@ fn raised_version_is_a_warning_and_check_exits_0_until_update() {
     assert_eq!(checked.code, Some(0), "{checked}");
     assert_stdout_has(
         &checked,
-        &version_changed(EXTERN_CRATE, "1.0.0", "1.0.1", &[ENVELOPE, LEDGER_MOVED]),
+        &version_changed(
+            EXTERN_CRATE,
+            &["1.0.0"],
+            &["1.0.1"],
+            &[ENVELOPE, LEDGER_MOVED],
+        ),
     );
     assert_eq!(
         stdout_lines_naming_crate(&checked, &format!("`{BYTES_CRATE}`")),
@@ -2891,8 +3025,14 @@ fn raised_version_is_a_warning_and_check_exits_0_until_update() {
 
     assert_eq!(updated.code, Some(0), "{updated}");
     let lock = crates_lock(&fixture);
-    assert_eq!(lock[EXTERN_CRATE]["version"], "1.0.1");
-    assert_eq!(lock[BYTES_CRATE]["version"], BYTES_VERSION);
+    assert_eq!(
+        lock[EXTERN_CRATE],
+        serde_json::json!([{ "version": "1.0.1", "declarations": [ENVELOPE, LEDGER_MOVED] }])
+    );
+    assert_eq!(
+        lock[BYTES_CRATE],
+        serde_json::json!([{ "version": BYTES_VERSION, "declarations": [LEDGER_MOVED] }])
+    );
 
     let rechecked = check(&fixture);
 
@@ -2915,7 +3055,12 @@ fn error_policy_fails_the_check_with_exit_1_for_any_change_of_its_crate() {
     assert_eq!(raised.code, Some(1), "{raised}");
     assert_stdout_has(
         &raised,
-        &version_changed(EXTERN_CRATE, "1.0.0", "1.0.1", &[ENVELOPE, LEDGER_MOVED]),
+        &version_changed(
+            EXTERN_CRATE,
+            &["1.0.0"],
+            &["1.0.1"],
+            &[ENVELOPE, LEDGER_MOVED],
+        ),
     );
 
     let updated = update(&fixture);
@@ -2968,7 +3113,10 @@ fn ignore_policy_locks_the_crate_but_reports_nothing_of_it() {
 
     let updated = update(&fixture);
     assert_eq!(updated.code, Some(0), "{updated}");
-    assert_eq!(crates_lock(&fixture)[EXTERN_CRATE]["version"], "1.0.1");
+    assert_eq!(
+        crates_lock(&fixture)[EXTERN_CRATE],
+        serde_json::json!([{ "version": "1.0.1", "declarations": [ENVELOPE, LEDGER_MOVED] }])
+    );
     opt_out_extern_declarations(&fixture, &[(EXTERN_CRATE, "ignore")]);
     let gone = check(&fixture);
 
@@ -3097,7 +3245,7 @@ fn update_drops_the_entry_of_a_crate_gone_from_the_leaves_and_then_the_file() {
     assert_eq!(locked_crates(&fixture), [BYTES_CRATE]);
     assert_eq!(
         crates_lock(&fixture)[BYTES_CRATE],
-        serde_json::json!({ "version": BYTES_VERSION, "declarations": [LEDGER_MOVED] })
+        serde_json::json!([{ "version": BYTES_VERSION, "declarations": [LEDGER_MOVED] }])
     );
 
     fixture.edit(LIB_RS, LEDGER_BYTES_FIELD, "");
@@ -3131,45 +3279,207 @@ fn leaf_crate_missing_from_crates_json_is_a_warning_and_check_exits_0() {
     assert_crate_summary(&checked, &[("crates", "2"), ("changed", "2")]);
 }
 
-/// A crate of which the dependency graph holds more than one version is
-/// locked as `unknown` and is always counted as changed, even against a lock
-/// of `unknown`: a warning by default, and exit code 1 under `error`.
+/// A crate the dependency graph holds in two versions, of which the leaves
+/// name one alone, is locked with the version of the artifact the compiler
+/// read, as it is with one version in the graph: the check right after counts
+/// nothing as changed and exits 0, under `error` too.
 #[test]
-fn crate_of_two_versions_is_locked_as_unknown_and_always_changed() {
+fn crate_in_two_versions_of_which_one_is_a_leaf_is_locked_with_that_version() {
     let fixture = Fixture::acquire();
+    write_crate_policies(&fixture, &[(EXTERN_CRATE, "error")]);
     depend_on_extern(&fixture);
-    let second = write_extern_package(SECOND_EXTERN_DIR, "2.0.0");
-    let second = second.to_str().expect("the extern package's path is UTF-8");
-    add_dependency(
-        &fixture,
-        &format!("extern_two = {{ package = \"niti-fixture-extern\", path = {second:?} }}"),
+    depend_on_second_extern_version(&fixture);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(
+        crates_json(&fixture).as_deref(),
+        Some(CRATES_JSON_WITH_EXTERN_FIELDS),
+        "{updated}"
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_crate_summary(&checked, &[("crates", "2"), ("changed", "0")]);
+}
+
+/// Each version of a crate the leaves name in two versions is
+/// locked in `crates.json`, sorted, with the declarations depending on it: a
+/// declaration with a leaf of each version is listed under both. The check
+/// right after counts nothing as changed and exits 0, and `unknown` is on no
+/// line either command writes.
+#[test]
+fn update_locks_each_version_of_a_crate_with_the_declarations_depending_on_it() {
+    let fixture = Fixture::acquire();
+    depend_on_two_versions(&fixture);
+
+    let updated = update(&fixture);
+
+    assert_eq!(updated.code, Some(0), "{updated}");
+    assert_eq!(
+        crates_json(&fixture).as_deref(),
+        Some(CRATES_JSON_WITH_TWO_VERSIONS),
+        "{updated}"
+    );
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(0), "{checked}");
+    assert_crate_summary(&checked, &[("crates", "2"), ("changed", "0")]);
+    assert_summary(&checked, &[("mismatches", "0")]);
+    for run in [&updated, &checked] {
+        assert_eq!(
+            run.lines()
+                .filter(|line| line.to_lowercase().contains("unknown"))
+                .collect::<Vec<_>>(),
+            Vec::<&str>::new(),
+            "a line names `unknown` in\n{run}"
+        );
+    }
+}
+
+/// The update right after one that compiled both versions of the extern crate
+/// compiles no dependency again, every one of them fresh to `cargo`, and still
+/// finds the version of each artifact: it exits 0 and leaves the same bytes in
+/// `crates.json`.
+#[test]
+fn second_update_with_every_dependency_fresh_finds_the_same_versions() {
+    let fixture = Fixture::acquire();
+    depend_on_two_versions(&fixture);
+    let compiled_extern = |run: &Run| -> Vec<String> {
+        run.stderr
+            .lines()
+            .map(str::trim_start)
+            .filter(|line| {
+                (line.starts_with("Checking ") || line.starts_with("Compiling "))
+                    && line.contains("niti-fixture-extern")
+            })
+            .map(str::to_owned)
+            .collect()
+    };
+    let first = update(&fixture);
+    assert_eq!(first.code, Some(0), "{first}");
+    assert_eq!(
+        compiled_extern(&first).len(),
+        2,
+        "the first update did not compile both versions of the extern crate:\n{first}"
+    );
+    let locked = crates_json(&fixture);
+    assert_eq!(
+        locked.as_deref(),
+        Some(CRATES_JSON_WITH_TWO_VERSIONS),
+        "{first}"
+    );
+
+    let second = update(&fixture);
+
+    assert_eq!(second.code, Some(0), "{second}");
+    assert_eq!(
+        compiled_extern(&second),
+        Vec::<String>::new(),
+        "the second update compiled the extern crate again:\n{second}"
+    );
+    assert_eq!(crates_json(&fixture), locked, "{second}");
+}
+
+/// Under `error`, a crate of two versions whose locked set of versions differs
+/// from that of the sources in one version, raised or missing, fails the check
+/// with exit code 1 and a report of both sets, each sorted, and of the
+/// declarations depending on any version of it; the crate of one version
+/// unchanged is not reported, and no declaration is a mismatch.
+#[test]
+fn error_policy_reports_both_sets_when_one_of_two_versions_differs_from_the_lock() {
+    let fixture = Fixture::acquire();
+    write_crate_policies(&fixture, &[(EXTERN_CRATE, "error")]);
+    lock_with_two_versions(&fixture);
+    let current = crates_lock(&fixture);
+
+    for (case, locked_versions) in [
+        ("one version raised", ["1.0.0", "1.5.0"].as_slice()),
+        ("one version missing", ["1.0.0"].as_slice()),
+    ] {
+        let mut lock = current.clone();
+        let versions = lock[EXTERN_CRATE]
+            .as_array_mut()
+            .expect("a crate's entry in crates.json is a list of versions");
+        assert_eq!(versions.len(), 2, "{case}: {current}");
+        match locked_versions {
+            [_, raised] => versions[1]["version"] = Value::from(*raised),
+            _ => {
+                versions.remove(1);
+            }
+        }
+        write_lock_entry(
+            &fixture,
+            CRATES_FILE,
+            &serde_json::to_string_pretty(&lock).expect("print the crates' lock"),
+        );
+
+        let checked = check(&fixture);
+
+        assert_eq!(checked.code, Some(1), "{case}:\n{checked}");
+        assert_eq!(
+            stdout_lines_naming_crate(&checked, &format!("`{EXTERN_CRATE}`")),
+            [version_changed(
+                EXTERN_CRATE,
+                locked_versions,
+                &["1.0.0", "2.0.0"],
+                &[ENVELOPE, RESTAMPED, LEDGER_MOVED],
+            )],
+            "{case}:\n{checked}"
+        );
+        assert_eq!(
+            stdout_lines_naming_crate(&checked, &format!("`{BYTES_CRATE}`")),
+            Vec::<&str>::new(),
+            "{case}: a crate whose version is unchanged is reported:\n{checked}"
+        );
+        assert_crate_summary(&checked, &[("crates", "2"), ("changed", "1")]);
+        assert_summary(&checked, &[("mismatches", "0")]);
+    }
+}
+
+/// `crates.json` of the form that held one version per crate stops the check
+/// with exit code 2, naming the file and `niti lock update`, which rewrites
+/// it in the form of today: the check after it exits 0.
+#[test]
+fn crates_json_of_one_version_per_crate_exits_2_until_update_rewrites_it() {
+    let fixture = Fixture::acquire();
+    lock_with_extern_fields(&fixture);
+    write_lock_entry(&fixture, CRATES_FILE, CRATES_JSON_OF_ONE_VERSION_PER_CRATE);
+
+    let checked = check(&fixture);
+
+    assert_eq!(checked.code, Some(2), "{checked}");
+    let error = checked
+        .stderr
+        .lines()
+        .skip_while(|line| !(line.starts_with("niti: ") && line.contains(CRATES_FILE)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !error.is_empty(),
+        "{CRATES_FILE} is not named in\n{checked}"
+    );
+    assert!(
+        error.contains("niti lock update"),
+        "the error does not name `niti lock update`:\n{checked}"
     );
 
     let updated = update(&fixture);
 
     assert_eq!(updated.code, Some(0), "{updated}");
-    let lock = crates_lock(&fixture);
-    assert_eq!(lock[EXTERN_CRATE]["version"], "unknown");
-    assert_eq!(lock[BYTES_CRATE]["version"], BYTES_VERSION);
-
-    let checked = check(&fixture);
-
-    assert_eq!(checked.code, Some(0), "{checked}");
-    assert_stdout_has(
-        &checked,
-        &version_changed(
-            EXTERN_CRATE,
-            "unknown",
-            "unknown",
-            &[ENVELOPE, LEDGER_MOVED],
-        ),
+    assert_eq!(
+        crates_json(&fixture).as_deref(),
+        Some(CRATES_JSON_WITH_EXTERN_FIELDS),
+        "{updated}"
     );
-    assert_crate_summary(&checked, &[("crates", "2"), ("changed", "1")]);
 
-    write_crate_policies(&fixture, &[(EXTERN_CRATE, "error")]);
-    let failed = check(&fixture);
+    let rechecked = check(&fixture);
 
-    assert_eq!(failed.code, Some(1), "{failed}");
+    assert_eq!(rechecked.code, Some(0), "{rechecked}");
+    assert_crate_summary(&rechecked, &[("changed", "0")]);
 }
 
 /// Crates (5): `[workspace.lock.crates]` in the `niti.toml` of a member other

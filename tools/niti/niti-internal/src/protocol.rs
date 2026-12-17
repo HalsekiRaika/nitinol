@@ -15,6 +15,10 @@ pub struct Settings {
     /// The directory `niti-driver` writes the hashes of the functions each
     /// compilation finds into, one file per compilation.
     pub functions_dir: PathBuf,
+    /// The directory `niti-driver` writes one `<crate>.json` per crate into,
+    /// of the crates outside the workspace each declaration has a leaf of and
+    /// the artifact the compiler read each of them from.
+    pub crates_dir: PathBuf,
     /// The crate names of every target of every workspace member. Their
     /// types are expanded in a shape rather than named.
     pub workspace_crates: Vec<String>,

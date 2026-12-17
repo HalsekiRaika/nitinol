@@ -1,55 +1,56 @@
 //! The crates' lock: `crates.json` in the lock directory, one JSON object
 //! from the name of each crate outside the workspace that a leaf of a locked
-//! declaration's shape is of, `alloc`, `core` and `std` aside, to the version
-//! of its package and the paths of the locked declarations depending on it,
-//! which `niti lock update` writes and `niti lock check` compares the crates
-//! of the sources with.
+//! declaration's shape is of, `alloc`, `core` and `std` aside, to a list of
+//! its versions, each with the paths of the locked declarations depending on
+//! it, which `niti lock update` writes and `niti lock check` compares the
+//! crates of the sources with.
 //!
-//! A shape does not show how such a crate encodes its types, so its version
-//! stands in for its encoding: a version that differs is a warning to
-//! confirm the encoding by hand, as a new version need not change it. A
-//! crate the dependency graph holds in more than one version is locked as
-//! `unknown`, which never matches.
+//! The version of a crate is that of the package whose artifact the compiler
+//! read the crate from: `niti-driver` names the artifact of each leaf's
+//! crate, and `cargo check` the package of each artifact it compiled or found
+//! fresh. A crate the leaves have of two packages of one name, such as two
+//! versions of it, is listed with each version; a crate whose artifact is of
+//! no package `cargo check` names stops the run.
+//!
+//! A shape does not show how such a crate encodes its types, so its versions
+//! stand in for its encoding: a set of versions that differs is a warning to
+//! confirm the encoding by hand, as a new version need not change it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use niti_internal::{Declaration, ShapeNode};
+use niti_internal::LeafCrates;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{CratePolicies, Policy};
 use crate::error::NitiError;
 use crate::layout::{self, read_if_present, CRATES_FILE};
 use crate::lock::print;
-use crate::workspace::Workspace;
+use crate::workspace::Dependency;
 
-/// The version of a crate whose package is not known for certain.
-const UNKNOWN_VERSION: &str = "unknown";
-
-/// The crates of the toolchain, whose types are not taken as a dependency.
-const TOOLCHAIN_CRATES: [&str; 3] = ["alloc", "core", "std"];
-
-/// What the lock holds of a crate, its keys in the order they are written.
+/// What the lock holds of a version of a crate, its keys in the order they
+/// are written.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
     version: String,
     /// The paths of the locked declarations whose shapes have a leaf of the
-    /// crate.
+    /// crate of this version.
     declarations: BTreeSet<String>,
 }
 
-/// Every crate by name.
-pub type Crates = BTreeMap<String, Entry>;
+/// Every crate by name, with each of its versions.
+pub type Crates = BTreeMap<String, Vec<Entry>>;
 
 /// How a crate of the sources or of the lock stands against the other.
 enum Status<'a> {
     Matching,
-    /// The versions differ, or either is unknown.
+    /// The sets of versions differ.
     VersionChanged {
-        locked: &'a str,
-        current: &'a str,
-        declarations: &'a BTreeSet<String>,
+        locked: BTreeSet<&'a str>,
+        current: BTreeSet<&'a str>,
+        /// The declarations depending on any version of the crate.
+        declarations: BTreeSet<&'a str>,
     },
     /// A crate of the leaves without an entry in the lock.
     NotInLock,
@@ -67,13 +68,11 @@ impl Status<'_> {
                 current,
                 declarations,
             } => Some(format!(
-                "`{name}` {locked} -> {current} — declarations depending on it: {}. Confirm \
-                 its encoding is unchanged, then run `niti lock update`\n",
-                declarations
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                "`{name}` locked: {} -> current: {} — declarations depending on it: {}. \
+                 Confirm its encoding is unchanged, then run `niti lock update`\n",
+                joined(locked),
+                joined(current),
+                joined(declarations)
             )),
             Status::NotInLock => Some(format!(
                 "`{name}` is not in {CRATES_FILE} — run `niti lock update`\n"
@@ -85,6 +84,10 @@ impl Status<'_> {
     }
 }
 
+fn joined(items: &BTreeSet<&str>) -> String {
+    items.iter().copied().collect::<Vec<_>>().join(", ")
+}
+
 /// The reports of the crates that changed, and how many did.
 struct Changes {
     text: String,
@@ -93,43 +96,56 @@ struct Changes {
     errors: usize,
 }
 
-/// Every crate a leaf of a declaration not opted out is of, with the version
-/// of its package and the declarations depending on it.
+/// Every crate a leaf of a declaration not opted out is of, with each version
+/// of it and the declarations depending on that version. `leaf_crates` names
+/// the artifact the compiler read each crate from, and `artifacts` the
+/// package each artifact of the dependencies is of; a crate whose artifact is
+/// not among them fails, naming the crate and the artifact.
 pub fn current(
-    declarations: &[Declaration],
+    leaf_crates: &LeafCrates,
     unlocked: &BTreeSet<String>,
-    workspace: &Workspace,
-) -> Crates {
-    let mut dependents: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    for declaration in declarations
+    artifacts: &BTreeMap<PathBuf, Dependency>,
+) -> Result<Crates, NitiError> {
+    let mut crates: BTreeMap<&str, BTreeMap<&str, BTreeSet<String>>> = BTreeMap::new();
+    let mut unresolved = BTreeSet::new();
+    for (declaration, leaves) in leaf_crates
         .iter()
-        .filter(|declaration| !unlocked.contains(declaration.path()))
+        .filter(|(declaration, _)| !unlocked.contains(*declaration))
     {
-        let mut names = BTreeSet::new();
-        leaf_crates(declaration.shape(), &mut names);
-        for name in names {
-            dependents
-                .entry(name)
-                .or_default()
-                .insert(declaration.path().to_owned());
+        for leaf in leaves {
+            match artifacts.get(&leaf.artifact) {
+                Some(dependency) => {
+                    crates
+                        .entry(&leaf.name)
+                        .or_default()
+                        .entry(&dependency.version)
+                        .or_default()
+                        .insert(declaration.clone());
+                }
+                None => {
+                    unresolved.insert(leaf.clone());
+                }
+            }
         }
     }
-    dependents
+    if !unresolved.is_empty() {
+        return Err(NitiError::UnresolvedCrateArtifacts(
+            unresolved.into_iter().collect(),
+        ));
+    }
+    Ok(crates
         .into_iter()
-        .map(|(name, declarations)| {
-            let version = workspace
-                .dependency_version(name)
-                .unwrap_or(UNKNOWN_VERSION)
-                .to_owned();
-            (
-                name.to_owned(),
-                Entry {
-                    version,
+        .map(|(name, versions)| {
+            let entries = versions
+                .into_iter()
+                .map(|(version, declarations)| Entry {
+                    version: version.to_owned(),
                     declarations,
-                },
-            )
+                })
+                .collect();
+            (name.to_owned(), entries)
         })
-        .collect()
+        .collect())
 }
 
 /// Writes the crates as the lock unless it already holds the same bytes, and
@@ -175,20 +191,30 @@ pub fn check(
     Ok(changes.errors)
 }
 
-/// The status of every crate of the sources and of the lock, by name.
+/// The status of every crate of the sources and of the lock, by name: a crate
+/// matches when the lock holds the same set of its versions.
 fn statuses<'a>(locked: &'a Crates, crates: &'a Crates) -> BTreeMap<&'a str, Status<'a>> {
     let mut statuses = BTreeMap::new();
     for (name, current) in crates {
         let status = match locked.get(name) {
             None => Status::NotInLock,
-            Some(lock) if lock.version == current.version && current.version != UNKNOWN_VERSION => {
-                Status::Matching
+            Some(lock) => {
+                let locked = versions(lock);
+                let current_versions = versions(current);
+                if locked == current_versions {
+                    Status::Matching
+                } else {
+                    Status::VersionChanged {
+                        locked,
+                        current: current_versions,
+                        declarations: current
+                            .iter()
+                            .flat_map(|entry| &entry.declarations)
+                            .map(String::as_str)
+                            .collect(),
+                    }
+                }
             }
-            Some(lock) => Status::VersionChanged {
-                locked: &lock.version,
-                current: &current.version,
-                declarations: &current.declarations,
-            },
         };
         statuses.insert(name.as_str(), status);
     }
@@ -196,6 +222,10 @@ fn statuses<'a>(locked: &'a Crates, crates: &'a Crates) -> BTreeMap<&'a str, Sta
         statuses.insert(name.as_str(), Status::NoLongerDependedOn);
     }
     statuses
+}
+
+fn versions(entries: &[Entry]) -> BTreeSet<&str> {
+    entries.iter().map(|entry| entry.version.as_str()).collect()
 }
 
 fn changes(locked: &Crates, crates: &Crates, policies: &CratePolicies) -> Changes {
@@ -221,49 +251,11 @@ fn changes(locked: &Crates, crates: &Crates, policies: &CratePolicies) -> Change
     changes
 }
 
-/// Adds the crate of every `type` leaf of `node`, its arguments included, to
-/// `names`, but the toolchain's.
-fn leaf_crates<'a>(node: &'a ShapeNode, names: &mut BTreeSet<&'a str>) {
-    match node {
-        ShapeNode::Struct { fields, .. } | ShapeNode::Union { fields, .. } => {
-            for field in fields {
-                leaf_crates(&field.ty, names);
-            }
-        }
-        ShapeNode::Enum { variants, .. } => {
-            for field in variants.iter().flat_map(|variant| &variant.fields) {
-                leaf_crates(&field.ty, names);
-            }
-        }
-        ShapeNode::Type { path, args } => {
-            let name = path
-                .split_once("::")
-                .map_or(path.as_str(), |(name, _)| name);
-            if !TOOLCHAIN_CRATES.contains(&name) {
-                names.insert(name);
-            }
-            for arg in args {
-                leaf_crates(arg, names);
-            }
-        }
-        ShapeNode::Array { elem, .. } | ShapeNode::Slice { elem } => leaf_crates(elem, names),
-        ShapeNode::Tuple { elems } => {
-            for elem in elems {
-                leaf_crates(elem, names);
-            }
-        }
-        ShapeNode::Prim { .. }
-        | ShapeNode::Param { .. }
-        | ShapeNode::Recursive { .. }
-        | ShapeNode::Other { .. } => {}
-    }
-}
-
-/// The lock as serde_json pretty-prints it, its crates sorted, followed by
-/// one LF.
+/// The lock as serde_json pretty-prints it, its crates and their versions
+/// sorted, followed by one LF.
 fn to_json(crates: &Crates) -> String {
     let mut json =
-        serde_json::to_string_pretty(crates).expect("a map of strings and sets serializes");
+        serde_json::to_string_pretty(crates).expect("a map of strings, lists and sets serializes");
     json.push('\n');
     json
 }
@@ -277,61 +269,39 @@ fn parse(file: &Path, bytes: &[u8]) -> Result<Crates, NitiError> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use niti_internal::{ArrayLen, Field, FieldName, Info, Kind, Variant};
+    use niti_internal::CrateArtifact;
 
     use super::*;
 
-    fn leaf(path: &str, args: Vec<ShapeNode>) -> ShapeNode {
-        ShapeNode::Type {
-            path: path.to_owned(),
-            args,
+    fn leaf(name: &str, artifact: &str) -> CrateArtifact {
+        CrateArtifact {
+            name: name.to_owned(),
+            artifact: PathBuf::from(artifact),
         }
     }
 
-    fn field(name: &str, ty: ShapeNode) -> Field {
-        Field {
-            name: FieldName::Name(name.to_owned()),
-            attrs: Vec::new(),
-            ty,
-        }
+    fn leaf_crates<const N: usize>(declarations: [(&str, &[CrateArtifact]); N]) -> LeafCrates {
+        declarations
+            .into_iter()
+            .map(|(path, leaves)| (path.to_owned(), leaves.iter().cloned().collect()))
+            .collect()
     }
 
-    fn declaration(path: &str, shape: ShapeNode) -> Declaration {
-        Declaration::new(
-            Kind::Event,
-            path.to_owned(),
-            1,
-            path.to_owned(),
-            shape,
-            Info {
-                type_path: format!("fixture::{path}"),
-                codec: "json".to_owned(),
-                crate_name: "fixture".to_owned(),
-                serialize: "derived".to_owned(),
-                deserialize: "derived".to_owned(),
-            },
-        )
-    }
-
-    fn workspace(packages: &[(&str, &[&str])]) -> Workspace {
-        Workspace {
-            root: PathBuf::from("/workspace"),
-            members: Vec::new(),
-            dependency_versions: packages
-                .iter()
-                .map(|(name, versions)| {
-                    (
-                        (*name).to_owned(),
-                        versions
-                            .iter()
-                            .map(|version| (*version).to_owned())
-                            .collect(),
-                    )
-                })
-                .collect(),
-        }
+    fn artifacts<const N: usize>(
+        packages: [(&str, &str, &str); N],
+    ) -> BTreeMap<PathBuf, Dependency> {
+        packages
+            .into_iter()
+            .map(|(artifact, name, version)| {
+                (
+                    PathBuf::from(artifact),
+                    Dependency {
+                        name: name.to_owned(),
+                        version: version.to_owned(),
+                    },
+                )
+            })
+            .collect()
     }
 
     fn entry(version: &str, declarations: &[&str]) -> Entry {
@@ -341,162 +311,221 @@ mod tests {
         }
     }
 
-    fn crates<const N: usize>(entries: [(&str, Entry); N]) -> Crates {
+    fn crates<const N: usize>(entries: [(&str, Vec<Entry>); N]) -> Crates {
         entries
             .into_iter()
-            .map(|(name, entry)| (name.to_owned(), entry))
+            .map(|(name, entries)| (name.to_owned(), entries))
             .collect()
     }
 
-    #[test]
-    fn every_leaf_crate_but_the_toolchains_is_found_at_any_depth() {
-        let shape = ShapeNode::Enum {
-            attrs: Vec::new(),
-            variants: vec![Variant {
-                name: "A".to_owned(),
-                attrs: Vec::new(),
-                fields: vec![
-                    field(
-                        "option",
-                        leaf(
-                            "core::option::Option",
-                            vec![leaf("jiff::Timestamp", vec![])],
-                        ),
-                    ),
-                    field(
-                        "array",
-                        ShapeNode::Array {
-                            len: ArrayLen::Value(2),
-                            elem: Box::new(ShapeNode::Tuple {
-                                elems: vec![
-                                    leaf("alloc::string::String", vec![]),
-                                    ShapeNode::Slice {
-                                        elem: Box::new(leaf("bytes::bytes::Bytes", vec![])),
-                                    },
-                                ],
-                            }),
-                        },
-                    ),
-                    field("path", leaf("std::path::PathBuf", vec![])),
-                    field("bare", leaf("uuid", vec![])),
-                ],
-            }],
-        };
-        let mut names = BTreeSet::new();
-
-        leaf_crates(&shape, &mut names);
-
-        assert_eq!(names, BTreeSet::from(["bytes", "jiff", "uuid"]));
-    }
+    const JIFF_02: &str = "/target/deps/libjiff-02.rmeta";
+    const JIFF_1: &str = "/target/deps/libjiff-1.rmeta";
+    const BYTES: &str = "/target/deps/libbytes-1.rmeta";
+    const UUID: &str = "/target/deps/libuuid-1.rmeta";
 
     #[test]
-    fn crates_list_the_declarations_not_opted_out_with_the_package_version() {
-        let declarations = [
-            declaration(
-                "a.moved",
-                ShapeNode::Struct {
-                    attrs: Vec::new(),
-                    fields: vec![
-                        field("at", leaf("jiff::Timestamp", vec![])),
-                        field("body", leaf("bytes::Bytes", vec![])),
-                    ],
-                },
-            ),
-            declaration(
-                "a.created",
-                ShapeNode::Struct {
-                    attrs: Vec::new(),
-                    fields: vec![
-                        field("at", leaf("jiff::Timestamp", vec![])),
-                        field("again", leaf("jiff::Timestamp", vec![])),
-                    ],
-                },
-            ),
-            declaration(
-                "a.hidden",
-                ShapeNode::Struct {
-                    attrs: Vec::new(),
-                    fields: vec![field("id", leaf("uuid::Uuid", vec![]))],
-                },
-            ),
-        ];
+    fn crates_list_each_version_of_the_artifacts_with_the_declarations_not_opted_out() {
+        let leaves = leaf_crates([
+            ("a.moved", &[leaf("jiff", JIFF_1), leaf("bytes", BYTES)]),
+            ("a.created", &[leaf("jiff", JIFF_1), leaf("jiff", JIFF_02)]),
+            ("a.legacy", &[leaf("jiff", JIFF_02)]),
+            ("a.plain", &[]),
+            ("a.hidden", &[leaf("uuid", UUID)]),
+        ]);
         let unlocked = BTreeSet::from(["a.hidden".to_owned()]);
-        let workspace = workspace(&[("jiff", &["0.2.5"]), ("bytes", &["1.0.0", "1.1.0"])]);
+        let artifacts = artifacts([
+            (JIFF_02, "jiff", "0.2.24"),
+            (JIFF_1, "jiff", "1.1.1"),
+            (BYTES, "bytes", "1.11.1"),
+        ]);
 
-        let crates = current(&declarations, &unlocked, &workspace);
+        let found = current(&leaves, &unlocked, &artifacts).expect("every artifact is known");
 
         assert_eq!(
-            crates,
-            BTreeMap::from([
-                ("bytes".to_owned(), entry(UNKNOWN_VERSION, &["a.moved"])),
-                ("jiff".to_owned(), entry("0.2.5", &["a.created", "a.moved"])),
+            found,
+            crates([
+                ("bytes", vec![entry("1.11.1", &["a.moved"])]),
+                (
+                    "jiff",
+                    vec![
+                        entry("0.2.24", &["a.created", "a.legacy"]),
+                        entry("1.1.1", &["a.created", "a.moved"]),
+                    ]
+                ),
             ])
         );
     }
 
     #[test]
-    fn the_lock_is_pretty_json_with_the_version_before_the_declarations() {
-        let json = to_json(&crates([("bytes", entry("1.10.1", &["b", "a"]))]));
+    fn two_artifacts_of_one_version_are_one_entry() {
+        let leaves = leaf_crates([
+            ("a.moved", &[leaf("jiff", JIFF_1)]),
+            ("a.created", &[leaf("jiff", JIFF_02)]),
+        ]);
+        let artifacts = artifacts([(JIFF_02, "jiff", "1.1.1"), (JIFF_1, "jiff", "1.1.1")]);
+
+        let found =
+            current(&leaves, &BTreeSet::new(), &artifacts).expect("every artifact is known");
+
+        assert_eq!(
+            found,
+            crates([("jiff", vec![entry("1.1.1", &["a.created", "a.moved"])])])
+        );
+    }
+
+    #[test]
+    fn an_artifact_of_no_package_fails_naming_the_crate_and_the_artifact() {
+        let leaves = leaf_crates([
+            ("a.moved", &[leaf("jiff", JIFF_1), leaf("bytes", BYTES)]),
+            ("a.created", &[leaf("jiff", JIFF_02)]),
+            ("a.hidden", &[leaf("uuid", UUID)]),
+        ]);
+        let unlocked = BTreeSet::from(["a.hidden".to_owned()]);
+        let artifacts = artifacts([(JIFF_02, "jiff", "0.2.24")]);
+
+        let error =
+            current(&leaves, &unlocked, &artifacts).expect_err("two artifacts are of no package");
+
+        let NitiError::UnresolvedCrateArtifacts(unresolved) = &error else {
+            panic!("the artifacts of no package are the error, got {error:?}");
+        };
+        assert_eq!(unresolved, &[leaf("bytes", BYTES), leaf("jiff", JIFF_1)]);
+        let message = error.to_string();
+        for crate_artifact in [leaf("bytes", BYTES), leaf("jiff", JIFF_1)] {
+            assert!(
+                message.contains(&format!("`{}`", crate_artifact.name))
+                    && message.contains(&crate_artifact.artifact.display().to_string()),
+                "{message}"
+            );
+        }
+        assert!(!message.contains("uuid"), "{message}");
+    }
+
+    #[test]
+    fn the_lock_is_pretty_json_of_each_version_before_its_declarations() {
+        let json = to_json(&crates([(
+            "jiff",
+            vec![entry("0.2.24", &["b", "a"]), entry("1.1.1", &["c"])],
+        )]));
 
         assert_eq!(
             json,
             r#"{
-  "bytes": {
-    "version": "1.10.1",
-    "declarations": [
-      "a",
-      "b"
-    ]
-  }
+  "jiff": [
+    {
+      "version": "0.2.24",
+      "declarations": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "version": "1.1.1",
+      "declarations": [
+        "c"
+      ]
+    }
+  ]
 }
 "#
         );
         assert_eq!(
             parse(Path::new("crates.json"), json.as_bytes()).expect("the lock parses back"),
-            crates([("bytes", entry("1.10.1", &["a", "b"]))])
+            crates([(
+                "jiff",
+                vec![entry("0.2.24", &["a", "b"]), entry("1.1.1", &["c"])]
+            )])
         );
+    }
+
+    #[test]
+    fn a_lock_of_one_version_per_crate_is_refused_naming_niti_lock_update() {
+        let parsed = parse(
+            Path::new("crates.json"),
+            br#"{
+  "bytes": {
+    "version": "1.11.1",
+    "declarations": [
+      "a"
+    ]
+  }
+}
+"#,
+        );
+
+        let error = parsed.expect_err("the form of one version per crate is refused");
+        assert!(matches!(error, NitiError::CratesLock { .. }));
+        let message = error.to_string();
+        assert!(message.starts_with("crates.json: "), "{message}");
+        assert!(message.contains("`niti lock update`"), "{message}");
     }
 
     #[test]
     fn each_kind_of_change_is_reported_and_counted() {
         let locked = crates([
-            ("gone", entry("1.0.0", &["a"])),
-            ("raised", entry("1.0.0", &["a"])),
-            ("same", entry("1.0.0", &["a"])),
-            ("unsure", entry(UNKNOWN_VERSION, &["a"])),
+            ("gone", vec![entry("1.0.0", &["a"])]),
+            ("raised", vec![entry("1.0.0", &["a"])]),
+            ("same", vec![entry("1.0.0", &["a"])]),
+            (
+                "same_two",
+                vec![entry("2.0.0", &["a"]), entry("1.0.0", &["b"])],
+            ),
+            (
+                "one_of_two",
+                vec![entry("0.2.24", &["a"]), entry("1.1.1", &["b"])],
+            ),
+            ("added", vec![entry("1.0.0", &["a"])]),
         ]);
         let current = crates([
-            ("new", entry("1.0.0", &["a"])),
-            ("raised", entry("1.0.1", &["a", "b"])),
-            ("same", entry("1.0.0", &["b"])),
-            ("unsure", entry(UNKNOWN_VERSION, &["a"])),
+            (
+                "added",
+                vec![entry("1.0.0", &["a"]), entry("2.0.0", &["b"])],
+            ),
+            ("new", vec![entry("1.0.0", &["a"])]),
+            (
+                "one_of_two",
+                vec![entry("0.2.29", &["a"]), entry("1.1.1", &["b", "c"])],
+            ),
+            ("raised", vec![entry("1.0.1", &["a", "b"])]),
+            ("same", vec![entry("1.0.0", &["b"])]),
+            (
+                "same_two",
+                vec![entry("1.0.0", &["a"]), entry("2.0.0", &["b"])],
+            ),
         ]);
 
         let changes = changes(&locked, &current, &CratePolicies::new());
 
         assert_eq!(
             changes.text,
-            r#"`gone` is no longer depended on — run `niti lock update`
+            r#"`added` locked: 1.0.0 -> current: 1.0.0, 2.0.0 — declarations depending on it: a, b. Confirm its encoding is unchanged, then run `niti lock update`
+`gone` is no longer depended on — run `niti lock update`
 `new` is not in crates.json — run `niti lock update`
-`raised` 1.0.0 -> 1.0.1 — declarations depending on it: a, b. Confirm its encoding is unchanged, then run `niti lock update`
-`unsure` unknown -> unknown — declarations depending on it: a. Confirm its encoding is unchanged, then run `niti lock update`
+`one_of_two` locked: 0.2.24, 1.1.1 -> current: 0.2.29, 1.1.1 — declarations depending on it: a, b, c. Confirm its encoding is unchanged, then run `niti lock update`
+`raised` locked: 1.0.0 -> current: 1.0.1 — declarations depending on it: a, b. Confirm its encoding is unchanged, then run `niti lock update`
 "#
         );
-        assert_eq!(changes.changed, 4);
+        assert_eq!(changes.changed, 5);
         assert_eq!(changes.errors, 0);
     }
 
     #[test]
     fn an_error_crate_that_changed_is_counted_and_an_ignored_one_is_not_reported() {
         let locked = crates([
-            ("ignored", entry("1.0.0", &["a"])),
-            ("strict", entry("1.0.0", &["a"])),
-            ("strict_same", entry("1.0.0", &["a"])),
+            ("ignored", vec![entry("1.0.0", &["a"])]),
+            (
+                "strict",
+                vec![entry("1.0.0", &["a"]), entry("2.0.0", &["a"])],
+            ),
+            ("strict_same", vec![entry("1.0.0", &["a"])]),
         ]);
         let current = crates([
-            ("ignored", entry("2.0.0", &["a"])),
-            ("strict", entry("2.0.0", &["a"])),
-            ("strict_same", entry("1.0.0", &["a"])),
+            ("ignored", vec![entry("2.0.0", &["a"])]),
+            (
+                "strict",
+                vec![entry("1.0.0", &["a"]), entry("2.0.1", &["a"])],
+            ),
+            ("strict_same", vec![entry("1.0.0", &["a"])]),
         ]);
         let policies = CratePolicies::from([
             ("ignored".to_owned(), Policy::Ignore),
@@ -511,7 +540,9 @@ mod tests {
             "an ignored crate is reported:\n{}",
             changes.text
         );
-        assert!(changes.text.contains("`strict` 1.0.0 -> 2.0.0"));
+        assert!(changes
+            .text
+            .contains("`strict` locked: 1.0.0, 2.0.0 -> current: 1.0.0, 2.0.1"));
         assert_eq!(changes.changed, 1);
         assert_eq!(changes.errors, 1);
     }
