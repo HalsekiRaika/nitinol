@@ -12,9 +12,9 @@ clauses, each against a schema of its own.
 
 ```toml
 [dependencies]
-nitinol = { version = "0.11", features = ["postgres"] }
+nitinol = { version = "0.12", features = ["postgres"] }
 # or, without the umbrella:
-# nitinol-sqlx = "0.8"
+# nitinol-sqlx = "0.9"
 ```
 
 ```rust,ignore
@@ -167,7 +167,7 @@ as its own dependency — this crate does not re-export it:
 
 ```toml
 [dependencies]
-nitinol = { version = "0.11", features = ["postgres", "eventsource"] }
+nitinol = { version = "0.12", features = ["postgres", "eventsource"] }
 async-trait = "0.1"
 ```
 
