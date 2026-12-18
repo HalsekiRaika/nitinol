@@ -13,7 +13,7 @@ No features are enabled by default. Add the crate with the features you need:
 
 ```toml
 [dependencies]
-nitinol = { version = "0.11", features = ["eventsource"] }
+nitinol = { version = "0.12", features = ["eventsource"] }
 ```
 
 ## Feature flags

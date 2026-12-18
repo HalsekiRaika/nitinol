@@ -27,7 +27,7 @@ async-trait = "0.1"
 bytes = "1"
 futures-core = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-jiff = "0.2"
+jiff = "1"
 thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"

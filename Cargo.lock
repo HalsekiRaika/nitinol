@@ -1582,13 +1582,38 @@ version = "0.2.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f00b5dbd620d61dfdcb6007c9c1f6054ebd75319f163d886a9055cec1155073d"
 dependencies = [
- "jiff-static",
- "jiff-tzdb-platform",
+ "jiff-static 0.2.24",
+ "jiff-tzdb-platform 0.1.3",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core",
+ "jiff-static 1.1.1",
+ "jiff-tzdb-platform 1.0.0",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
 ]
 
 [[package]]
@@ -1603,10 +1628,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.5",
+]
+
+[[package]]
 name = "jiff-tzdb"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c900ef84826f1338a557697dc8fc601df9ca9af4ac137c7fb61d4c6f2dfd3076"
+
+[[package]]
+name = "jiff-tzdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
 
 [[package]]
 name = "jiff-tzdb-platform"
@@ -1614,7 +1657,16 @@ version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
 dependencies = [
- "jiff-tzdb",
+ "jiff-tzdb 0.1.6",
+]
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
+dependencies = [
+ "jiff-tzdb 1.0.0",
 ]
 
 [[package]]
@@ -1865,7 +1917,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
- "jiff",
+ "jiff 1.1.1",
  "nitinol-contract",
  "nitinol-persistence",
  "thiserror",
@@ -1888,7 +1940,7 @@ dependencies = [
  "criterion",
  "futures-core",
  "futures-util",
- "jiff",
+ "jiff 1.1.1",
  "nitinol-conformance",
  "nitinol-contract",
  "nitinol-persistence",
@@ -1924,7 +1976,7 @@ dependencies = [
  "criterion",
  "futures-core",
  "futures-util",
- "jiff",
+ "jiff 1.1.1",
  "linkme",
  "nitinol-contract",
  "smallvec",
@@ -1952,7 +2004,7 @@ dependencies = [
  "criterion",
  "futures-core",
  "futures-util",
- "jiff",
+ "jiff 1.1.1",
  "nitinol",
  "nitinol-eventsource",
  "nitinol-macros",
@@ -1977,7 +2029,7 @@ dependencies = [
  "criterion",
  "futures-core",
  "futures-util",
- "jiff",
+ "jiff 1.1.1",
  "nitinol-eventsource",
  "nitinol-persistence",
  "nitinol-runtime",
@@ -1998,7 +2050,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
- "jiff",
+ "jiff 1.1.1",
  "nitinol-persistence",
  "tokio",
 ]
@@ -2885,7 +2937,7 @@ dependencies = [
  "hex",
  "indexmap 1.9.3",
  "indexmap 2.14.0",
- "jiff",
+ "jiff 0.2.24",
  "schemars 0.9.0",
  "schemars 1.2.2",
  "serde_core",
