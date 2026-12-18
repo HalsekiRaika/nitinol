@@ -1894,7 +1894,7 @@ checksum = "1d87ecb2933e8aeadb3e3a02b828fed80a7528047e68b4f424523a0981a3a084"
 
 [[package]]
 name = "nitinol"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "bytes",
  "linkme",
@@ -1911,7 +1911,7 @@ dependencies = [
 
 [[package]]
 name = "nitinol-conformance"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1933,7 +1933,7 @@ dependencies = [
 
 [[package]]
 name = "nitinol-eventsource"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1955,7 +1955,7 @@ dependencies = [
 
 [[package]]
 name = "nitinol-macros"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bytes",
  "nitinol",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "nitinol-persistence"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1997,7 +1997,7 @@ dependencies = [
 
 [[package]]
 name = "nitinol-saga"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "nitinol-sqlx"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "nitinol-store-conformance"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "bytes",
