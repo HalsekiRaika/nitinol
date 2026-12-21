@@ -33,16 +33,38 @@ use crate::process::{Process, ProcessContext};
 /// [`combine_drivers!`](crate::combine_drivers) macro). The lifecycle loop
 /// still drives a single Driver — multiplexing is the Driver tree's job.
 ///
-/// `ProcessSystem::spawn(props)` automatically composes the following drivers:
+/// `ProcessSystem::spawn(props)` composes a fixed tree of drivers around the
+/// one installed via [`Props::with_driver`](crate::process::Props::with_driver):
+/// - `StashDriver`   — backs `ctx.stash` / `ctx.unstash_all`
 /// - `MessageDriver` — mailbox receive (`tell` / `ask`)
 /// - `PipeDriver`    — backs `ctx.pipe_to_self`
-/// - `StashDriver`   — backs `ctx.stash` / `ctx.unstash_all`
+/// - the user driver, in a single slot on top of the three
 ///
-/// The driver installed via [`Props::with_driver`](crate::process::Props::with_driver)
-/// occupies a single slot composed on top of the three built-in drivers
-/// (`MessageDriver`, `PipeDriver`, `StashDriver`). For multi-driver
-/// composition, build a single combined driver with
+/// For multi-driver composition, build a single combined driver with
 /// [`combine_drivers!`](crate::combine_drivers) and pass it to `with_driver`.
+///
+/// # Precedence
+///
+/// When more than one source is ready at once, the lifecycle loop takes from
+/// them in this order, and only this order:
+///
+/// 1. system signals (`Stop`, `Poison`, watch bookkeeping)
+/// 2. `StashDriver` — messages moved back by `unstash*`
+/// 3. `MessageDriver` — the mailbox
+/// 4. `PipeDriver` — `pipe_to_self` results
+/// 5. the driver installed via `Props::with_driver`
+///
+/// The order is a strict priority, not a weighting or a round robin: the
+/// loop's `select!` and every [`Combine`] in the tree are `biased`, so a
+/// lower source is polled only while every higher one is pending. A process
+/// whose mailbox never empties therefore never takes from its user driver.
+/// The three built-in drivers cannot be left out, and the user driver sits
+/// below them however it is composed inside its own slot. A user driver that
+/// wants several sources served fairly composes them itself and decides their
+/// order inside that one driver; `combine_drivers!` keeps the left operand
+/// first. A user driver that is exhausted (`next` returns `None`) does not end
+/// the process: the loop keeps serving the three built-in drivers until a
+/// `Stop` or `Poison` signal.
 pub trait Driver<P: Process>: Send + 'static {
     /// One unit of work delivered by `next` and consumed by `apply`.
     type Event: Send;

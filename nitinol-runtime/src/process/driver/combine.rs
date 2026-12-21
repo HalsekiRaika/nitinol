@@ -14,6 +14,9 @@ use crate::process::{Process, ProcessContext};
 /// 2+ Drivers at the call site; it right-folds into nested `Combine`s
 /// (`combine_drivers!(A, B, C)` → `Combine::new(A, Combine::new(B, C))`).
 ///
+/// - `next` is a `biased` `select!`: the left child is polled first, and the
+///   right one only while the left is pending. The lifecycle loop's strict
+///   precedence (see *Precedence* on [`Driver`]) is built from this.
 /// - `supports_idle_timeout` is the AND of both children: one child that
 ///   returns `false` disables the idle timer for the whole loop.
 /// - `pipe_handle` returns the first non-`None` child handle, preferring the
@@ -74,6 +77,11 @@ where
 /// - `combine_drivers!(A, B)` is `Combine::new(A, B)`.
 /// - `combine_drivers!(A, B, C, ...)` right-folds:
 ///   `Combine::new(A, Combine::new(B, Combine::new(C, ...)))`.
+///
+/// The order of the arguments is the order of precedence: `A` is polled
+/// before `B`, and `B` before `C`, because every [`Combine`] polls its left
+/// child first. See *Precedence* on [`Driver`](crate::process::Driver) for
+/// where the combined driver then sits in the process's tree.
 ///
 /// The macro is `#[macro_export]`ed at the crate root.
 #[macro_export]

@@ -108,6 +108,13 @@ impl<P: Process, D> Props<P, D> {
     /// `with_driver` call. The runtime then composes the user driver on top
     /// of the three built-in drivers (`MessageDriver`, `PipeDriver`,
     /// `StashDriver`) via [`Combine`](crate::process::Combine).
+    ///
+    /// The three built-in drivers cannot be left out, and the tree polls them
+    /// before `driver`, as a strict priority: system signals, then the stash,
+    /// the mailbox and `pipe_to_self`, and `driver` last (see *Precedence* on
+    /// [`Driver`]). While the mailbox has messages, `driver` is not taken
+    /// from. A `driver` whose `next` returns `None` does not end the process;
+    /// the built-in drivers keep it alive until it is stopped.
     pub fn with_driver<D2>(self, driver: D2) -> Props<P, D2>
     where
         D2: Driver<P>,
