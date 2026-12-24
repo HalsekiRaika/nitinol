@@ -65,6 +65,21 @@ use crate::process::{Process, ProcessContext};
 /// first. A user driver that is exhausted (`next` returns `None`) does not end
 /// the process: the loop keeps serving the three built-in drivers until a
 /// `Stop` or `Poison` signal.
+///
+/// # What a driver may hold
+///
+/// A driver's fields are lost when its process ends, and nothing brings them
+/// back when the process is built again. A driver therefore holds only what
+/// may be lost without changing what the process means: how long to wait
+/// before its next event, a flag for its first turn, the waker it was handed,
+/// the messages or futures in flight through it. The three built-in drivers
+/// keep to this too: a mailbox, a stash and a pipe hold what is in transit,
+/// and a message in transit when the process ends is dropped, as the
+/// at-most-once mailbox says. Progress a process must not lose — a cursor, an
+/// offset, an index — belongs to the process's state, and it is the process
+/// that restores it when it starts. A layer above this crate may define
+/// drivers that rebuild their state from a journal before they are installed;
+/// such a driver still owes this clause for everything it does not rebuild.
 pub trait Driver<P: Process>: Send + 'static {
     /// One unit of work delivered by `next` and consumed by `apply`.
     type Event: Send;
